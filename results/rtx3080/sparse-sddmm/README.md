@@ -20,3 +20,5 @@ The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the
 [Bipartite reordering before Tensor Core tile selection](reordered-tiles/)
 
 [Vectorized static tile planning](vector-plan/)
+
+[Tensor Core density threshold sweep](density-sweep/)
