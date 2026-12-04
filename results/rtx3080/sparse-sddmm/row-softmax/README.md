@@ -28,3 +28,5 @@ The reference computes FP64 dots rounded to FP32 before an FP64 softmax. FP16, B
 python sparse_row_softmax_bench.py --phase 1 --out results/local/sddmm-row-softmax/synthetic-1
 python sparse_row_softmax_bench.py --matrix cage12.tar.gz --phase 1 --out results/local/sddmm-row-softmax/cage12.tar.gz-1
 ```
+
+[Degree-bucketed fused row softmax](degree-buckets/)

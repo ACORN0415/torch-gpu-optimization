@@ -1,0 +1,35 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 4096,
+  "columns": 4096,
+  "nnz": 30720,
+  "max_degree": 16,
+  "phase": 3,
+  "matrix": "mixed-density",
+  "profile": null,
+  "bands": [
+    [
+      4,
+      0,
+      2048
+    ],
+    [
+      8,
+      2048,
+      1024
+    ],
+    [
+      16,
+      3072,
+      1024
+    ]
+  ],
+  "active_rows": 4096,
+  "row_plan_bytes": 16384,
+  "bucket_prepare_us": 600.6440089549869,
+  "commit": "1b56166b426f33dd89899b083d2f4d3403888ff0"
+}
