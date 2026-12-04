@@ -1,0 +1,13 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 2,
+  "profile": null,
+  "rows": 4096,
+  "columns": 4096,
+  "nnz": 65536,
+  "matrix": "shuffled-blocks",
+  "sha256": null,
+  "commit": "57576f7d3b4a4e70356c91d04e44965b3ea96fc5"
+}
