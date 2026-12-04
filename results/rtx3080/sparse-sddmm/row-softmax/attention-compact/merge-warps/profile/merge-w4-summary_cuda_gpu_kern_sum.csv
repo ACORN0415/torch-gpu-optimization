@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+93.5,1023958,32,31998.7,31776.0,31679,36544,846.7,_packed_attention
+6.5,71711,32,2241.0,2240.0,2207,2304,19.1,_merge_attention_partials

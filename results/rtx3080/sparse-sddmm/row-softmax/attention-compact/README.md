@@ -32,3 +32,5 @@ done
 [Direct BF16 output with FP32 partials](bf16-output/)
 
 [Aligned FP32 partial workspace comparison](aligned-workspace/)
+
+[Final reduction warp count](merge-warps/)
