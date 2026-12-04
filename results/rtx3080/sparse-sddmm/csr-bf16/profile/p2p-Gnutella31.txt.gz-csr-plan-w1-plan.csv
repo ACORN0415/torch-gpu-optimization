@@ -1,0 +1,3 @@
+method,tiles,tail_nnz,plan_bytes,prepare_us,max_abs
+edge,0,147892,591568,0,3.814697265625e-06
+csr-plan-w1,0,147892,133336,26992.33,3.814697265625e-06

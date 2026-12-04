@@ -1,0 +1,3 @@
+torch.float16 CSR empty rows, segments, odd width and replay passed
+torch.bfloat16 CSR empty rows, segments, odd width and replay passed
+torch.float32 CSR empty rows, segments, odd width and replay passed
