@@ -15,6 +15,7 @@ from transformers.models.granitemoe.modeling_granitemoe import (
 from granite_dense_int8_bench import CALIBRATION, HELD_OUT, WINDOW
 from granite_model_bench import evaluate, measure
 from granite_prepare import benchmark_provenance
+from granite_rope import rotary_single
 from linear_int8 import linear_int8, linear_int8_single, quantize_rows_int8
 from linear_int8_dynamic_bench import torch_quantize
 
@@ -55,6 +56,7 @@ class PackedInt8Attention(torch.nn.Module):
 
     def __init__(self, original, packed, sizes):
         super().__init__()
+        self.fuse_rope = False
         self.qkv = packed
         self.qkv_sizes = sizes
         self.o_proj = original.o_proj
@@ -73,7 +75,10 @@ class PackedInt8Attention(torch.nn.Module):
         head_shape = (*input_shape, -1, self.head_dim)
         q, k, v = (part.view(head_shape).transpose(1, 2)
                    for part in self.qkv(hidden_states).split(self.qkv_sizes, dim=-1))
-        q, k = apply_rotary_pos_emb(q, k, *position_embeddings)
+        if self.fuse_rope and input_shape == (1, 1) and q.dtype == torch.bfloat16:
+            q, k = rotary_single(q, k, *position_embeddings)
+        else:
+            q, k = apply_rotary_pos_emb(q, k, *position_embeddings)
         if past_key_values is not None:
             k, v = past_key_values.update(k, v, self.layer_idx)
         attention = ALL_ATTENTION_FUNCTIONS.get_interface(
