@@ -30,8 +30,11 @@ def record_inputs(model, tokens):
     weights, inputs, hooks = {}, {}, []
 
     def record(name):
-        def hook(_module, args):
-            inputs[name].append(args[0].reshape(-1, args[0].shape[-1]).clone())
+        def hook(module, args):
+            x = args[0].reshape(-1, args[0].shape[-1])
+            if x.shape != (WINDOW, module.in_features) or x.dtype != torch.bfloat16:
+                raise RuntimeError(f"Unexpected captured input shape or dtype: {name}")
+            inputs[name].append(x.clone())
         return hook
 
     for layer in sorted({0, layers // 2, layers - 1}):
@@ -44,13 +47,13 @@ def record_inputs(model, tokens):
             inputs[path] = []
             hooks.append(module.register_forward_pre_hook(record(path)))
     try:
-        for offset in (*CALIBRATION, *HELD_OUT):
+        for index, offset in enumerate((*CALIBRATION, *HELD_OUT), 1):
             model(input_ids=tokens[offset:offset + WINDOW].unsqueeze(0), use_cache=False, logits_to_keep=1)
+            if any(len(rows) != index for rows in inputs.values()):
+                raise RuntimeError("Each projection must be observed exactly once per token window")
     finally:
         for hook in hooks:
             hook.remove()
-    if any(len(rows) != len(CALIBRATION) + len(HELD_OUT) for rows in inputs.values()):
-        raise RuntimeError("Each projection must be observed exactly once per token window")
     return weights, inputs
 
 
@@ -121,8 +124,8 @@ def main():
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
     with (cli.out / "accuracy.csv").open("w", newline="") as f, (cli.out / "latency.csv").open("w", newline="") as g:
         errors, timings = csv.writer(f, lineterminator="\n"), csv.writer(g, lineterminator="\n")
-        errors.writerow(("layer", "offset", "method", "relative_l2_bf16", "max_abs_bf16"))
-        timings.writerow(("layer", "rows", "method", "clock", "repeat", "us"))
+        errors.writerow(("layer", "offset", "rows", "method", "relative_l2_bf16", "max_abs_bf16"))
+        timings.writerow(("layer", "rows", "method", "clock", "repeat", "us", "peak_allocated_delta_bytes"))
         for name, w in weights.items():
             activations = inputs[name]
             calibration = torch.cat(activations[:len(CALIBRATION)])
@@ -141,14 +144,27 @@ def main():
                 finally:
                     torch.cuda.profiler.stop()
                 return
-            for offset, x in zip(HELD_OUT, held_out):
-                ref = methods["bf16"](x).float()
-                for mode in METHODS[1:]:
-                    delta = methods[mode](x).float() - ref
-                    errors.writerow((name, offset, mode, (delta.norm() / ref.norm()).item(),
-                                     delta.abs().max().item()))
+            for offset, activations_window in zip(HELD_OUT, held_out):
+                for m in (16, WINDOW):
+                    x = activations_window[:m].contiguous()
+                    ref = methods["bf16"](x).float()
+                    torch.testing.assert_close(methods["both-grouped"](x), methods["both-grouped-packed"](x),
+                                               atol=0, rtol=0)
+                    for mode in METHODS[1:]:
+                        delta = methods[mode](x).float() - ref
+                        errors.writerow((name, offset, m, mode, (delta.norm() / ref.norm()).item(),
+                                         delta.abs().max().item()))
             for m in (16, WINDOW):
                 x = held_out[cli.phase % len(held_out)][:m].contiguous()
+                peaks = {}
+                for mode, fn in methods.items():
+                    torch.cuda.synchronize()
+                    baseline = torch.cuda.memory_allocated()
+                    torch.cuda.reset_peak_memory_stats()
+                    output = fn(x)
+                    torch.cuda.synchronize()
+                    peaks[mode] = torch.cuda.max_memory_allocated() - baseline
+                    del output
                 graphs = {mode: capture(lambda fn=fn: fn(x)) for mode, fn in methods.items()}
                 for clock in ("graph-gpu", "eager-wall"):
                     for repeat in range(len(METHODS)):
@@ -156,7 +172,7 @@ def main():
                         for mode in METHODS[i:] + METHODS[:i]:
                             call = graphs[mode].replay if clock == "graph-gpu" else lambda: methods[mode](x)
                             us = sample(call, clock, 12, start, end)
-                            timings.writerow((name, m, mode, clock, repeat + 1, round(us, 4)))
+                            timings.writerow((name, m, mode, clock, repeat + 1, round(us, 4), peaks[mode]))
             f.flush()
             g.flush()
             print(name, "passed", flush=True)
