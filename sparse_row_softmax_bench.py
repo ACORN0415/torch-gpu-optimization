@@ -68,6 +68,33 @@ def check_wide_fallback():
     print("Degree 513 two-pass fallback and FP32 scale validation passed", flush=True)
 
 
+def check_bucket_edges():
+    degrees = torch.tensor((0, 1, 4, 5, 8, 9, 16, 17, 33, 0), dtype=torch.int32)
+    offsets_cpu = torch.cat((degrees.new_zeros(1), degrees.cumsum(0, dtype=torch.int32)))
+    offsets = offsets_cpu.cuda()
+    cols = torch.cat([torch.arange(n, dtype=torch.int32) for n in degrees.tolist()]).cuda()
+    rows = torch.arange(len(degrees), dtype=torch.int32).repeat_interleave(degrees).cuda()
+    plan = make_row_buckets(offsets_cpu).to("cuda")
+    assert torch.equal(plan.row_ids.sort().values.cpu(), torch.nonzero(degrees, as_tuple=True)[0].int())
+    for dtype in (torch.float16, torch.bfloat16, torch.float32):
+        a, b = (torch.randn((n, 73), device="cuda", dtype=dtype) for n in (len(degrees), 33))
+        for single in (False, True):
+            run = lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, one_tile=single)
+            run()
+            torch.cuda.synchronize()
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                actual = run()
+            a.mul_(0.75)
+            actual.fill_(float("nan"))
+            graph.replay()
+            expected = expected_probabilities(a, b, rows, cols, degrees.cuda())
+            torch.testing.assert_close(actual, expected, atol=2e-6, rtol=2e-5)
+        empty = make_row_buckets(torch.zeros(2, dtype=torch.int32)).to("cuda")
+        assert sampled_csr_softmax_bucketed(a[:1], b, torch.zeros_like(offsets[:2]), cols[:0], empty).numel() == 0
+        print(dtype, "bucket and active replay, empty rows and odd feature width passed", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
