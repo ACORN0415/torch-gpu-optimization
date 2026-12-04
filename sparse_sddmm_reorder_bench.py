@@ -72,6 +72,8 @@ def check_edges():
     assert not torch.equal(tile.destinations, csr.destinations)
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
     a, b = (torch.randn((size, 73), device="cuda", dtype=torch.float16) for size in (m, n))
+    torch.testing.assert_close(sampled_dot_hybrid(a, b, tile).view(torch.int32),
+                               sampled_dot_hybrid(a, b, csr).view(torch.int32), atol=0, rtol=0)
     for plan in plans:
         sampled_dot_hybrid(a, b, plan)
         torch.cuda.synchronize()
