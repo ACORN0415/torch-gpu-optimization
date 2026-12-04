@@ -30,7 +30,11 @@ def _block_linear(a, w, sa, sw, out, M: tl.constexpr, N: tl.constexpr,
 
 
 def block_linear(a, w, sa, sw, *, group=128, tile=(32, 64), num_warps=4, transposed_scales=False):
-    """Apply per-group FP32 scales, optionally storing weight scales group first."""
+    """Apply per-group FP32 scales.
+
+    Weight scales are [N, K / group] by default or [K / group, N] when
+    transposed_scales is enabled.
+    """
     if (a.ndim != 2 or w.ndim != 2 or group not in (64, 128, 256)
             or a.shape[1] != w.shape[1] or not a.shape[1] or a.shape[1] % group):
         raise ValueError("Expected matching matrices with a reduction width divisible by the group size")
@@ -39,6 +43,8 @@ def block_linear(a, w, sa, sw, *, group=128, tile=(32, 64), num_warps=4, transpo
     weight_shape = (k // group, n) if transposed_scales else (n, k // group)
     if sa.shape != (m, k // group) or sw.shape != weight_shape:
         raise ValueError("Expected one scale per row and reduction group")
+    if transposed_scales and sw.numel() > 2**31:
+        raise ValueError("Group-major weight scales exceed the supported index range")
     for tensor, dtype in ((a, torch.int8), (w, torch.int8), (sa, torch.float32), (sw, torch.float32)):
         if not tensor.is_cuda or tensor.device != a.device or tensor.dtype != dtype or not tensor.is_contiguous():
             raise ValueError("Expected contiguous CUDA INT8 matrices and FP32 scales on the same device")
