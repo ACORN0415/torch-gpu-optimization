@@ -163,7 +163,7 @@ def check_dispatch_limits():
     print("Single occupied band and 1024-edge mixed bands passed", flush=True)
 
 
-def check_attention():
+def check_attention(value_dtype=torch.float32):
     for lengths, width, features in (((0, 1, 5, 0), 19, 17), ((0,) * 37, 137, 17),
                                       ((513,), 65, 17), ((513,), 65, 33)):
         offsets_cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
@@ -172,7 +172,7 @@ def check_attention():
         cols = torch.arange(sum(lengths), device="cuda", dtype=torch.int32) % 7
         a = torch.randn((len(lengths), features), device="cuda", dtype=torch.float16)
         b = torch.randn((7, features), device="cuda", dtype=torch.float16)
-        values = torch.randn((7, width), device="cuda")
+        values = torch.randn((7, width), device="cuda", dtype=value_dtype)
 
         empty_rows = torch.nonzero(offsets_cpu.diff() == 0).flatten().int().cuda()
 
@@ -193,11 +193,12 @@ def check_attention():
         weights = expected_probabilities(a, b, rows, cols, offsets.diff())
         expected = torch.segment_reduce(weights.double()[:, None] * values[cols].double(),
                                         "sum", lengths=offsets.diff()).float()
+        assert out.dtype == torch.float32
         torch.testing.assert_close(out, expected, atol=4e-6, rtol=2e-5)
     print("Attention replay, empty rows, odd widths, wide tiled fusion and fallback passed", flush=True)
 
 
-def check_attention_packing():
+def check_attention_packing(value_dtype=torch.float32):
     lengths = (0, 1, 1, 5, 4, 0, 17, 16, 1, 35, 65)
     offsets_cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
     plan = make_row_buckets(offsets_cpu).to("cuda")
@@ -205,7 +206,7 @@ def check_attention_packing():
     cols = (torch.arange(sum(lengths), device="cuda", dtype=torch.int32) % 9).contiguous()
     a = torch.randn((len(lengths), 17), device="cuda", dtype=torch.float16)
     b = torch.randn((9, 17), device="cuda", dtype=torch.float16)
-    values = torch.randn((9, 19), device="cuda")
+    values = torch.randn((9, 19), device="cuda", dtype=value_dtype)
     empty = torch.tensor((0, 5), device="cuda", dtype=torch.int32)
     for packed, degree in ((2, 4), (4, 16), (4, 32), (4, 64)):
         def run():
@@ -220,11 +221,12 @@ def check_attention_packing():
         out.fill_(float("nan"))
         graph.replay()
         expected = sampled_csr_attention(a, b, values, offsets, cols, plan)
+        assert out.dtype == torch.float32
         torch.testing.assert_close(out, expected, atol=4e-6, rtol=2e-5)
     print("Packed attention replay, partial bands, mixed degree and empty rows passed", flush=True)
 
 
-def check_online_attention(*, parallel=False, cutoff=None, compact=False):
+def check_online_attention(*, parallel=False, cutoff=None, compact=False, value_dtype=torch.float32):
     lengths = (0, 1, 17, 65, 257, 513, 900, 0) if compact else (0, 1, 17, 65, 513, 0)
     cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
     cpu_plan = make_row_buckets(cpu)
@@ -234,7 +236,7 @@ def check_online_attention(*, parallel=False, cutoff=None, compact=False):
     columns = torch.arange(sum(lengths), device="cuda", dtype=torch.int32)
     a = torch.randn((len(lengths), 65), device="cuda", dtype=torch.float16) * 3
     b = torch.randn((len(columns), 65), device="cuda", dtype=torch.float16) * 3
-    values = torch.randn((len(columns), 67), device="cuda")
+    values = torch.randn((len(columns), 67), device="cuda", dtype=value_dtype)
     empty = torch.tensor((0, len(lengths) - 1), device="cuda", dtype=torch.int32)
 
     def run():
@@ -254,11 +256,12 @@ def check_online_attention(*, parallel=False, cutoff=None, compact=False):
     weights = expected_probabilities(a, b, rows, columns, offsets.diff())
     expected = torch.segment_reduce(weights.double()[:, None] * values.double(),
                                     "sum", lengths=offsets.diff()).float()
+    assert actual.dtype == torch.float32
     torch.testing.assert_close(actual, expected, atol=5e-6, rtol=2e-5)
     a.zero_()
     values.fill_(2e38)
     graph.replay()
-    expected[rows.unique()] = 2e38
+    expected[rows.unique()] = values[0, 0].float()
     torch.testing.assert_close(actual, expected, atol=0, rtol=2e-5)
     print("Online attention replay, partial and empty rows, odd widths and large finite values passed", flush=True)
 
