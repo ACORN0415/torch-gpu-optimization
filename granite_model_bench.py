@@ -14,6 +14,7 @@ from torch import nn
 from torch.nn import functional as F
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+from experiments.claude_grouped_gemm.grouped_gemm import DEFAULT_CONFIG
 from granite_prepare import benchmark_provenance
 from moe_forward import moe_forward
 from moe_quantization import pack_int4_expert_weights, quantize_expert_weights
@@ -21,6 +22,7 @@ from moe_quantization import pack_int4_expert_weights, quantize_expert_weights
 
 INT4_MODES = ("int4", "int4-up", "int4-down")
 QUANTIZED_MODES = (*INT4_MODES, "int8", "w8a8", "gemv", "gemv-ordered")
+INT4_UP_PREFILL = dict(BLOCK_M=32, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2, GROUP_M=1)
 
 
 def pack_projection(weights, int4_group):
@@ -29,13 +31,17 @@ def pack_projection(weights, int4_group):
 
 
 class ProjectExperts(nn.Module):
-    def __init__(self, original, mode, *, int4_group=64):
+    def __init__(self, original, mode, *, int4_group=64, tune_int4_prefill=False):
         super().__init__()
         up = original.gate_up_proj.detach().transpose(-1, -2)
         down = original.down_proj.detach().transpose(-1, -2)
         self.mode = mode
         self.up_group = int4_group if mode in ("int4", "int4-up") else 0
         self.down_group = int4_group if mode in ("int4", "int4-down") else 0
+        self.tune_int4_prefill = (
+            tune_int4_prefill and self.up_group == 64 and self.down_group == 0
+            and up.shape == (32, 1024, 1024) and down.shape == (32, 512, 1024)
+        )
         if mode in QUANTIZED_MODES:
             up, up_scale = pack_projection(up, self.up_group)
             down, down_scale = pack_projection(down, self.down_group)
@@ -46,6 +52,7 @@ class ProjectExperts(nn.Module):
 
     def forward(self, hidden_states, expert_ids, probabilities):
         scales = (self.up_scale, self.down_scale) if self.mode in QUANTIZED_MODES else None
+        tune_prefill = self.tune_int4_prefill and hidden_states.shape[0] == 512 and expert_ids.shape[1] == 8
         return moe_forward(
             hidden_states, self.up, self.down, expert_ids, probabilities,
             fused_swiglu=True, route_kernel_sort=True, weight_scales=scales,
@@ -53,6 +60,8 @@ class ProjectExperts(nn.Module):
             combine_chunk_cols=256 if self.mode == "chunked" else None,
             activation_int8=self.mode == "w8a8",
             int4_group=self.up_group, down_int4_group=self.down_group,
+            config=INT4_UP_PREFILL if tune_prefill else None,
+            down_config=DEFAULT_CONFIG if tune_prefill else None,
             single_token_gemv="ordered" if self.mode == "gemv-ordered" else self.mode == "gemv",
         )
 
@@ -98,6 +107,8 @@ def main():
     parser.add_argument("--mode", choices=("upstream", "ordered", "chunked", "atomic", "int8", "w8a8", *INT4_MODES), required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--int4-group", type=int, choices=(32, 64, 128), default=64)
+    parser.add_argument("--tune-int4-prefill", action="store_true",
+                        help="Use the experimental 512-token gate/up tile on the tested Granite shape.")
     parser.add_argument("--int4-layers", type=int, nargs="+",
                         help="Zero-based layers using INT4; other expert layers use INT8.")
     parser.add_argument("--eval-chunks", type=int, default=8)
@@ -106,6 +117,8 @@ def main():
     args = parser.parse_args()
     if args.eval_chunks < 1 or args.repeats < 1 or args.eval_offset < 0:
         parser.error("positive evaluation chunks and repeats and a nonnegative evaluation offset are required")
+    if args.tune_int4_prefill and (args.mode != "int4-up" or args.int4_group != 64):
+        parser.error("--tune-int4-prefill requires --mode int4-up --int4-group 64")
     if args.int4_layers is not None and args.mode not in INT4_MODES:
         parser.error("--int4-layers requires an INT4 mode")
     torch.set_num_threads(2)
@@ -127,7 +140,8 @@ def main():
         for index, layer in enumerate(layers):
             moe = layer.block_sparse_moe
             mode = "int8" if args.mode in INT4_MODES and index not in int4_layers else args.mode
-            moe.experts = ProjectExperts(moe.experts, mode, int4_group=args.int4_group)
+            moe.experts = ProjectExperts(moe.experts, mode, int4_group=args.int4_group,
+                                         tune_int4_prefill=args.tune_int4_prefill)
     model.cuda()
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
@@ -155,6 +169,7 @@ def main():
     if args.mode in INT4_MODES:
         result["int4_group"] = args.int4_group
         result["int4_layers"] = sorted(int4_layers)
+        result["tune_int4_prefill"] = args.tune_int4_prefill
     result["quality"] = evaluate(model, ids[args.eval_offset:stop], args.eval_chunks, length)
     print("WikiText sample NLL:", result["quality"]["nll"], flush=True)
 
