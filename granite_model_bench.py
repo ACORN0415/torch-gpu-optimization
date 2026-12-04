@@ -114,9 +114,12 @@ def main():
     parser.add_argument("--eval-chunks", type=int, default=8)
     parser.add_argument("--eval-offset", type=int, default=0, help="Token offset for the quality sample.")
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--long-greedy", type=int, help="Also compare fixed WikiText prompts at this generation length.")
     args = parser.parse_args()
     if args.eval_chunks < 1 or args.repeats < 1 or args.eval_offset < 0:
         parser.error("positive evaluation chunks and repeats and a nonnegative evaluation offset are required")
+    if args.long_greedy is not None and args.long_greedy < 1:
+        parser.error("--long-greedy must be positive")
     if args.tune_int4_prefill and (args.mode != "int4-up" or args.int4_group != 64):
         parser.error("--tune-int4-prefill requires --mode int4-up --int4-group 64")
     if args.int4_layers is not None and args.mode not in INT4_MODES:
@@ -152,9 +155,13 @@ def main():
     host_ids = tokenizer(whole, add_special_tokens=False, verbose=False)["input_ids"]
     length = 128
     stop = args.eval_offset + args.eval_chunks * length + 1
-    if len(host_ids) < max(stop, 768):
+    greedy_prompts = ((0, 128), (4096, 128), (8192, 512), (12288, 512), (16384, 2048), (20480, 2048))
+    required = max(stop, 768)
+    if args.long_greedy:
+        required = max(required, max(offset + size for offset, size in greedy_prompts))
+    if len(host_ids) < required:
         raise ValueError("The corpus has too few input tokens")
-    ids = torch.tensor(host_ids[:max(stop, 768)], device="cuda")
+    ids = torch.tensor(host_ids[:required], device="cuda")
     digest = hashlib.sha256(json.dumps(host_ids, separators=(",", ":")).encode()).hexdigest()
     result = {
         "mode": args.mode,
@@ -187,6 +194,15 @@ def main():
     )
     result["generation"] = dict(**perf, tokens=generated[0, prompt.shape[1]:].tolist())
     print("Generation", perf, flush=True)
+    if args.long_greedy:
+        result["long_greedy"] = []
+        for offset, size in greedy_prompts:
+            prompt = ids[offset:offset + size].unsqueeze(0)
+            generated = model.generate(prompt, attention_mask=torch.ones_like(prompt), do_sample=False,
+                                       max_new_tokens=args.long_greedy, min_new_tokens=args.long_greedy,
+                                       pad_token_id=tokenizer.eos_token_id)
+            result["long_greedy"].append(dict(
+                offset=offset, prompt_tokens=size, generated=generated[0, size:].tolist()))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result, indent=2) + "\n")
 
