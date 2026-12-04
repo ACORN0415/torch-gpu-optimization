@@ -34,3 +34,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Grouped neighbors for Tensor Core SpMM](clustered-windows/)
 
 [Row-relative byte gather maps](byte-gather-map/)
+
+[Prepared fixed CSR weights and warp comparison](prepared-weights/)

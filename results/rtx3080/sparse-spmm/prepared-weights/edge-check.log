@@ -1,0 +1,2 @@
+torch.float16 absolute/compact packing, width 67 graph replay and repacking passed
+torch.bfloat16 absolute/compact packing, width 67 graph replay and repacking passed
