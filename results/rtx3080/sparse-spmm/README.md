@@ -12,3 +12,5 @@ Three processes, five samples per process, pooled medians in µs. All methods us
 The hybrid path writes short rows directly and splits rows longer than 64 entries using FP32 atomic adds. Deterministic mode selects the row kernel. Planning assumes CPU-resident static offsets. The CSV records plan upload time separately. Nsight Systems identified four CUDA kernels per PyTorch call, one for the row path, and two for hybrid in the skewed width-64 case. GPU performance counters were unavailable on this host.
 
 [RSH-SpMM](https://arxiv.org/abs/2603.08734) motivates splitting by row length. This experiment uses Triton FP32 SIMT kernels and synthetic matrices.
+
+[Row tile depth and warp count sweep](row-tiles/)
