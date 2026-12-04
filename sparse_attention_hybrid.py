@@ -59,13 +59,16 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile
         begin, end = bounds[start], bounds[start + 16]
         if end - begin < minimum:
             continue
-        unique, inverse = np.unique(indices[begin:end], return_inverse=True)
+        local_keys = indices[begin:end]
+        unique = np.unique(local_keys)
         if len(unique) > key_tile:
             continue
         size = max(32, triton.next_power_of_2(len(unique))) if adaptive_keys else key_tile
         starts, keys, masks = groups[size]
         col = np.full(size, -1, dtype=np.int32)
         col[:len(unique)] = unique
+        # Rejected windows need only the distinct key count.
+        inverse = np.searchsorted(unique, local_keys)
         words = inverse // 32
         lanes = (inverse % 32).astype(np.uint32)
         bits = np.zeros((16, size // 32), dtype=np.uint32)
