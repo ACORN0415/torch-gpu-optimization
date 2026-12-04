@@ -8,9 +8,11 @@ import triton.language as tl
 @triton.jit
 def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
              SPLITS: tl.constexpr):
-    rows = tl.program_id(0) * BM + tl.arange(0, BM)
-    cols = tl.program_id(1) * BN + tl.arange(0, BN)
-    split = tl.program_id(2)
+    tile = tl.program_id(0)
+    n_tiles = tl.cdiv(n, BN)
+    rows = tile // n_tiles * BM + tl.arange(0, BM)
+    cols = tile % n_tiles * BN + tl.arange(0, BN)
+    split = tl.program_id(1)
     inner = tl.arange(0, BK)
     blocks = tl.cdiv(k, BK)
     chunk = tl.cdiv(blocks, SPLITS)
@@ -53,7 +55,7 @@ def linear_splitk(a, weight, *, splits=1):
         return output.zero_()
     with torch.cuda.device(a.device):
         partial = a.new_empty((splits, m, n), dtype=torch.float32) if splits > 1 else output
-        _partial[(triton.cdiv(m, 16), triton.cdiv(n, 64), splits)](
+        _partial[(triton.cdiv(m, 16) * triton.cdiv(n, 64), splits)](
             a, weight, partial, m, n, k, 16, 64, 32, splits, num_warps=4,
         )
         if splits > 1:

@@ -57,7 +57,10 @@ def main():
                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
-    with (args.out / "latency.csv").open("w", newline="") as file:
+    with ((args.out / "latency.csv").open("w", newline="") as file,
+          (args.out / "quality.csv").open("w", newline="") as quality_file):
+        quality = csv.writer(quality_file, lineterminator="\n")
+        quality.writerow(("m", "n", "k", "dtype", "method", "max_abs", "rms", "mismatches"))
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("m", "n", "k", "dtype", "clock", "method", "repeat", "us", "workspace_bytes"))
         for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
@@ -67,8 +70,14 @@ def main():
                 methods.update({f"k{s}": lambda s=s: linear_splitk(a, w, splits=s) for s in SPLITS})
                 reference = (a.double() @ w.double().T).to(dtype)
                 tol = 0.002 if dtype == torch.float16 else 0.008
-                for run in methods.values():
-                    torch.testing.assert_close(run(), reference, atol=tol, rtol=tol)
+                for name, run in methods.items():
+                    result = run()
+                    torch.testing.assert_close(result, reference, atol=tol, rtol=tol)
+                    error = result.float() - reference.float()
+                    quality.writerow((m, n, k, str(dtype), name, error.abs().max().item(),
+                                      error.square().mean().sqrt().item(), (error != 0).sum().item()))
+                    if name != "torch":
+                        torch.testing.assert_close(run(), result, atol=0, rtol=0)
                 if args.profile:
                     torch.cuda.synchronize()
                     torch.cuda.profiler.start()
