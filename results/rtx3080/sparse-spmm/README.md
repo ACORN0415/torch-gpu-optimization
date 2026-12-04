@@ -54,3 +54,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Direct BF16 output stores](bf16-store/)
 
 [BF16 activations across two SpMM layers](bf16-chain/)
+
+[Direct BF16 stores at both SpMM layer boundaries](bf16-final/)
