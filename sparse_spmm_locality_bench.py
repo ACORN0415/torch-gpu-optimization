@@ -35,16 +35,26 @@ def load_matrix(path):
 
     if path.name.endswith(".tar.gz"):
         with tarfile.open(path, "r:gz") as archive:
-            member = next(item for item in archive if item.isfile() and item.name.endswith(".mtx"))
-            matrix = mmread(archive.extractfile(member)).tocsr()
+            expected = path.name.removesuffix(".tar.gz") + ".mtx"
+            members = [item for item in archive if item.isfile() and Path(item.name).name == expected]
+            if len(members) != 1:
+                raise ValueError(f"Expected exactly one {expected} in the matrix archive")
+            matrix = sparse.csr_matrix(mmread(archive.extractfile(members[0])))
     else:
         with gzip.open(path, "rt") as stream:
-            edges = np.loadtxt(stream, dtype=np.int32)
+            edges = np.loadtxt(stream, dtype=np.int64, ndmin=2)
+        if not edges.size or edges.shape[1] != 2 or edges.min() < 0 or edges.max() >= np.iinfo(np.int32).max:
+            raise ValueError("Expected a nonempty two-column SNAP edge list with nonnegative int32 IDs")
         size = int(edges.max()) + 1
         matrix = sparse.csr_matrix(
             (np.ones(len(edges), dtype=np.float32), (edges[:, 0], edges[:, 1])),
             shape=(size, size),
         )
+    if np.iscomplexobj(matrix.data):
+        raise ValueError("Complex Matrix Market inputs are unsupported")
+    if max(*matrix.shape, matrix.nnz) > np.iinfo(np.int32).max:
+        raise ValueError("Matrix dimensions and nonzero count must fit in int32")
+    matrix.sum_duplicates()
     matrix.sort_indices()
     return (torch.from_numpy(matrix.indptr).int(), torch.from_numpy(matrix.indices).int(),
             torch.from_numpy(matrix.data).float(), matrix.shape)
