@@ -6,6 +6,7 @@ import csv
 import torch
 from torch.nn import functional as F
 
+from experiments.claude_grouped_gemm.grouped_gemm import grouped_gemm_direct
 from grouped_gemm_bench import measure
 from moe_forward import moe_forward
 from moe_quantization import pack_int4_expert_weights, quantize_expert_weights
@@ -60,8 +61,33 @@ def check_scale_fit():
     print("MSE scale fits improve their reconstruction objectives and retain the INT4 layout.", flush=True)
 
 
+def check_scale_after_dot():
+    for dtype, group in ((torch.float16, 32), (torch.bfloat16, 64), (torch.bfloat16, 128)):
+        a = torch.randn((15, 135), device="cuda", dtype=dtype) / 4
+        weights = torch.randn((2, 135, 98), device="cuda", dtype=dtype) / 4
+        packed, scales = pack_int4_expert_weights(weights, group)
+        dense = unpack_reference(packed, scales, 135, group, torch.float32)
+        offsets = torch.tensor([7, 15], device="cuda", dtype=torch.int32)
+        args = (a, packed, offsets)
+        options = dict(config={"BLOCK_K": group}, weight_scales=scales, int4_group=group,
+                       int4_scale_after_dot=True, swiglu=True)
+        grouped_gemm_direct(*args, **options)
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            actual = grouped_gemm_direct(*args, **options)
+        for split in (7, 4):
+            offsets[0].fill_(split)
+            graph.replay()
+            preactivation = torch.cat((a[:split].float() @ dense[0], a[split:].float() @ dense[1])).to(dtype)
+            gate, up = preactivation.chunk(2, dim=-1)
+            torch.testing.assert_close(actual, F.silu(gate) * up, atol=0.003, rtol=0.015)
+    print("Post-dot INT4 precision, SwiGLU and changed-route replay passed.", flush=True)
+
+
 def check():
     check_scale_fit()
+    check_scale_after_dot()
     for dtype, up_group, down_group in (
         (torch.float16, 32, 32), (torch.float16, 64, 64), (torch.bfloat16, 128, 128),
         (torch.float16, 32, 0), (torch.bfloat16, 0, 64), (torch.bfloat16, 32, 64),
