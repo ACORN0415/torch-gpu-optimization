@@ -13,6 +13,7 @@ from sparse_row_softmax import RowBuckets, _packed_attention, make_row_buckets, 
 class AttentionWindowPlan(NamedTuple):
     shape: tuple
     covered_edges: int
+    tile_groups: tuple
     starts: torch.Tensor
     columns: torch.Tensor
     masks: torch.Tensor
@@ -23,7 +24,7 @@ class AttentionWindowPlan(NamedTuple):
 
     def to(self, device):
         return AttentionWindowPlan(
-            self.shape, self.covered_edges, self.starts.to(device), self.columns.to(device),
+            self.shape, self.covered_edges, self.tile_groups, self.starts.to(device), self.columns.to(device),
             self.masks.to(device), self.offsets.to(device), self.remaining.to(device),
             self.buckets.to(device), self.empty_rows.to(device),
         )
@@ -34,11 +35,12 @@ class AttentionWindowPlan(NamedTuple):
         return sum(t.numel() * t.element_size() for t in tensors)
 
 
-def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile=32):
-    """Select full 16-row windows that fit the static key tile."""
+def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile=32, adaptive_keys=False):
+    """Select 16-row windows and optionally group them by the smallest key tile."""
     m, n = shape
     if (offsets.shape != (m + 1,) or columns.ndim != 1 or min(m, n) < 0
             or any(t.device.type != "cpu" or t.dtype != torch.int32 for t in (offsets, columns))
+            or type(adaptive_keys) is not bool
             or type(key_tile) is not int or key_tile not in (32, 64, 128)
             or type(minimum) is not int or not 1 <= minimum <= 16 * key_tile):
         raise ValueError("Expected CPU int32 CSR, a supported key tile and a valid edge minimum")
@@ -52,7 +54,7 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile
         raise ValueError("Expected sorted distinct columns in each row")
     keep = np.ones(len(indices), dtype=bool)
     empty_rows = degree == 0
-    starts, keys, masks = [], [], []
+    groups = {size: ([], [], []) for size in (32, 64, 128) if size <= key_tile}
     for start in range(0, m - 15, 16):
         begin, end = bounds[start], bounds[start + 16]
         if end - begin < minimum:
@@ -60,11 +62,13 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile
         unique, inverse = np.unique(indices[begin:end], return_inverse=True)
         if len(unique) > key_tile:
             continue
-        col = np.full(key_tile, -1, dtype=np.int32)
+        size = max(32, triton.next_power_of_2(len(unique))) if adaptive_keys else key_tile
+        starts, keys, masks = groups[size]
+        col = np.full(size, -1, dtype=np.int32)
         col[:len(unique)] = unique
         words = inverse // 32
         lanes = (inverse % 32).astype(np.uint32)
-        bits = np.zeros((16, key_tile // 32), dtype=np.uint32)
+        bits = np.zeros((16, size // 32), dtype=np.uint32)
         np.bitwise_or.at(bits, (rows[begin:end] - start, words), np.left_shift(np.uint32(1), lanes))
         starts.append(start)
         keys.append(col)
@@ -73,10 +77,20 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile
         empty_rows[start:start + 16] = False
         keep[begin:end] = False
     remaining_offsets = torch.from_numpy(np.concatenate(([0], np.cumsum(degree))).astype(np.int32))
+    tile_groups = []
+    starts, keys, masks = [], [], []
+    for size, (group_starts, group_keys, group_masks) in groups.items():
+        if group_starts:
+            tile_groups.append((size, len(group_starts), len(starts), sum(col.size for col in keys)))
+            starts.extend(group_starts)
+            keys.extend(group_keys)
+            masks.extend(group_masks)
+    flat_keys = np.concatenate(keys) if keys else np.empty(0, dtype=np.int32)
+    flat_masks = np.concatenate([bits.ravel() for bits in masks]) if masks else np.empty(0, dtype=np.int32)
     return AttentionWindowPlan(
-        shape, int((~keep).sum()), torch.tensor(starts, dtype=torch.int32),
-        torch.from_numpy(np.asarray(keys, dtype=np.int32).reshape(-1, key_tile)),
-        torch.from_numpy(np.asarray(masks, dtype=np.int32).reshape(len(starts), 16, key_tile // 32)),
+        shape, int((~keep).sum()), tuple(tile_groups), torch.tensor(starts, dtype=torch.int32),
+        torch.from_numpy(flat_keys),
+        torch.from_numpy(flat_masks),
         remaining_offsets, torch.from_numpy(indices[keep]), make_row_buckets(remaining_offsets),
         torch.from_numpy(np.flatnonzero(empty_rows).astype(np.int32)),
     )
@@ -84,13 +98,14 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile
 
 @triton.jit
 def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: tl.constexpr,
-                      BV: tl.constexpr, KEYS: tl.constexpr):
-    tile = tl.program_id(0).to(tl.int64)
+                      BV: tl.constexpr, KEYS: tl.constexpr, FIRST: tl.constexpr = 0,
+                      KEY_BASE: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0):
+    tile = (tl.program_id(0) - PID_OFFSET).to(tl.int64)
     lane = tl.arange(0, 16)
-    row = tl.load(starts + tile).to(tl.int64) + lane
+    row = tl.load(starts + FIRST + tile).to(tl.int64) + lane
     slot = tl.arange(0, KEYS)
-    col = tl.load(columns + tile * KEYS + slot).to(tl.int64)
-    words = masks + (tile * 16 + lane[:, None]) * (KEYS // 32) + slot[None, :] // 32
+    col = tl.load(columns + KEY_BASE + tile * KEYS + slot).to(tl.int64)
+    words = masks + KEY_BASE // 2 + (tile * 16 + lane[:, None]) * (KEYS // 32) + slot[None, :] // 32
     bits = tl.load(words).to(tl.uint32)
     valid = ((bits >> (slot[None, :] % 32)) & 1) != 0
     active = tl.sum(valid.to(tl.int32), axis=1) != 0
@@ -120,9 +135,15 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
                             row_ends, grid_ends, empty, empty_count, active_grid,
                             WINDOWS: tl.constexpr, TILES: tl.constexpr, LIMIT: tl.constexpr,
                             D: tl.constexpr, F: tl.constexpr, W: tl.constexpr, V: tl.constexpr,
-                            BV: tl.constexpr, KEYS: tl.constexpr):
+                            BV: tl.constexpr, GROUPS: tl.constexpr):
     if tl.program_id(0) < WINDOWS:
-        _attention_window(q, k, v, starts, columns, masks, out, D, W, BV, KEYS)
+        for group in tl.static_range(len(GROUPS)):
+            size: tl.constexpr = GROUPS[group][0]
+            count: tl.constexpr = GROUPS[group][1]
+            first: tl.constexpr = GROUPS[group][2]
+            key_base: tl.constexpr = GROUPS[group][3]
+            if (tl.program_id(0) >= first) & (tl.program_id(0) < first + count):
+                _attention_window(q, k, v, starts, columns, masks, out, D, W, BV, size, first, key_base, first)
     else:
         _packed_attention(
             q, k, v, offsets, remaining, out, rows, row_ends, grid_ends,
@@ -147,10 +168,9 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         raise ValueError("Expected two or four remainder warps")
     windows = plan.starts.numel()
     width = v.shape[1]
-    key_tile = plan.columns.shape[1]
     covered_rows = windows * 16
     needs_remainder = bool(plan.remaining.numel() or plan.empty_rows.numel())
-    if single_launch and windows and needs_remainder:
+    if single_launch and windows and (needs_remainder or len(plan.tile_groups) > 1):
         feature_tile = triton.next_power_of_2(q.shape[1])
         full_value_tile = triton.next_power_of_2(width)
         value_tile = min(64, full_value_tile)
@@ -173,7 +193,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     result, plan.buckets.row_ids, tuple(row_ends), tuple(grid_ends),
                     plan.empty_rows if zero_tiles else None, empty_count, grid,
                     windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
-                    max(16, full_value_tile), key_tile, num_warps=remainder_warps,
+                    max(16, full_value_tile), plan.tile_groups, num_warps=remainder_warps,
                 )
             return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
@@ -189,10 +209,11 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         result = torch.empty((q.shape[0], v.shape[1]), device=q.device, dtype=torch.float32)
     else:
         result = torch.zeros((q.shape[0], v.shape[1]), device=q.device, dtype=torch.float32)
-    if plan.starts.numel():
+    if windows:
         with torch.cuda.device(q.device):
-            _attention_window[(plan.starts.numel(),)](
-                q, k, v, plan.starts, plan.columns, plan.masks, result, q.shape[1], v.shape[1],
-                max(16, triton.next_power_of_2(v.shape[1])), key_tile, num_warps=4,
-            )
+            for size, count, first, key_base in plan.tile_groups:
+                _attention_window[(count,)](
+                    q, k, v, plan.starts, plan.columns, plan.masks, result, q.shape[1], width,
+                    max(16, triton.next_power_of_2(width)), size, first, key_base, num_warps=4,
+                )
     return result

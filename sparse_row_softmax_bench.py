@@ -345,6 +345,8 @@ def main():
     parser.add_argument("--attention-pack-sweep", action="store_true")
     parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
+    parser.add_argument("--window-adaptive-keys", action="store_true")
+    parser.add_argument("--window-min-edges", type=int, default=128)
     parser.add_argument("--window-key-tile", type=int, choices=(32, 64, 128), default=32)
     parser.add_argument("--window-launch-sweep", action="store_true")
     parser.add_argument("--attention-windows", action="store_true")
@@ -462,7 +464,10 @@ def main():
     if windows:
         torch.cuda.synchronize()
         started = perf_counter()
-        window_plan = make_attention_window_plan(offsets, cols, (m, n), key_tile=args.window_key_tile).to("cuda")
+        window_plan = make_attention_window_plan(
+            offsets, cols, (m, n), key_tile=args.window_key_tile, minimum=args.window_min_edges,
+            adaptive_keys=args.window_adaptive_keys,
+        ).to("cuda")
         torch.cuda.synchronize()
         window_prepare_us = (perf_counter() - started) * 1e6
     offsets, cols, degrees = offsets.cuda(), cols.cuda(), degrees.cuda()
@@ -637,7 +642,9 @@ def main():
                 phase=args.phase, matrix=args.matrix.name if args.matrix else args.window_fixture or "mixed-density",
                 requested_clustered_windows=args.clustered_windows,
                 window_plan=dict(windows=window_plan.starts.numel(), covered_edges=window_plan.covered_edges,
-                                 key_tile=args.window_key_tile,
+                                 key_tile=args.window_key_tile, minimum=args.window_min_edges,
+                                 adaptive=args.window_adaptive_keys,
+                                 groups=[(size, count) for size, count, _, _ in window_plan.tile_groups],
                                  bytes=window_plan.nbytes, prepare_us=window_prepare_us) if windows else None,
                 profile=args.profile, profile_clock=args.profile_clock if args.profile else None, attention_tiles={
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
