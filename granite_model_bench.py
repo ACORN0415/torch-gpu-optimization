@@ -2,11 +2,9 @@
 
 import argparse
 import hashlib
-import importlib.metadata
 import json
 import math
 from pathlib import Path
-import subprocess
 from statistics import median
 from time import perf_counter
 
@@ -16,7 +14,7 @@ from torch import nn
 from torch.nn import functional as F
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from granite_prepare import CORPUS_REV, MODEL_REV
+from granite_prepare import benchmark_provenance
 from moe_forward import moe_forward
 from moe_quantization import quantize_expert_weights
 
@@ -120,16 +118,8 @@ def main():
     digest = hashlib.sha256(json.dumps(host_ids, separators=(",", ":")).encode()).hexdigest()
     result = {
         "mode": args.mode,
-        "model_revision": MODEL_REV,
-        "corpus_revision": CORPUS_REV,
-        "source_commit": subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent, text=True,
-        ).strip(),
-        "driver": subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], text=True,
-        ).strip(),
+        **benchmark_provenance(args.model, args.corpus),
         "torch": str(torch.__version__),
-        "transformers": importlib.metadata.version("transformers"),
         "device": torch.cuda.get_device_name(),
         "corpus_token_hash": digest,
         "expert_backend": getattr(model.config, "_experts_implementation", None),

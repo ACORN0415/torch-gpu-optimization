@@ -297,15 +297,15 @@ Each mode runs in a separate process. The default evaluates 8,192 WikiText token
 
 [RTX 3080 real-model results](results/rtx3080/granite-moe/README.md) cover all six modes. Column-chunked FP16 preserved all 8,192 ordered next-token choices and traded latency for a smaller workspace. W8A16 saved 1,146 MiB of resident model memory. The native W8A8 path is opt-in and had higher latency and perplexity than W8A16 in this run.
 
-[RTX 4090 real-model results](results/rtx4090/granite-moe/README.md) reproduce the same checkpoint and 8,192-token evaluation. W8A8 improved 512-token prefill versus W8A16 on this GPU, with slower generation and higher perplexity.
+[RTX 4090 real-model results](results/rtx4090/granite-moe/README.md) reproduce the same checkpoint and 8,192-token evaluation. An initial 512-token prefill result favored W8A8, but the [repeated decode experiment](results/rtx4090/granite-decode/README.md) did not reproduce a consistent first-token benefit. W8A8 also had slower decode and higher perplexity in the measured workloads.
 
 ### Single-token W8A16 decode
 
-Pass `single_token_gemv=True` to `moe_forward` to opt into GEMV for a single token with INT8 weights, per-output scales, fused SwiGLU, and ordered combination. The grouped path handles longer inputs and configurations that do not use this combination. The option defaults to off.
+Pass `single_token_gemv=True` to `moe_forward` to opt into GEMV for a single token with INT8 weights, per-output scales, fused SwiGLU, and ordered combination. The grouped path handles longer inputs and configurations that do not use this combination. The option defaults to off. Reduction GEMV uses the grouped path when either projection K exceeds 4,096. Select `single_token_gemv="ordered"` to use the grouped GEMM accumulation order with direct assignment. Benchmark outputs record local input hashes and runtime versions.
 
 After preparing the pinned Granite inputs above, run `granite_decode_gemv_test.py` and add `--gemv --greedy` to `granite_decode_bench.py` to compare cached decode latency, fixed-continuation logit error, and free-running greedy choices. [RTX 4090 experiment](results/rtx4090/granite-gemv/README.md)
 
-[RTX 3080 runtime validation](results/rtx3080/granite-gemv/README.md) measured an 8.1–9.2% decode latency reduction and identical greedy continuations for all 12 prompts.
+[RTX 3080 runtime validation](results/rtx3080/granite-gemv/README.md) measured an 8.1–9.2% decode latency reduction and identical greedy continuations for all 12 prompts at 12 generated tokens. At 128 generated tokens, 11 of 12 matched in full.
 
 The [RTX 4090 runtime follow-up](results/rtx4090/granite-gemv/runtime128/README.md) reduced cached decode latency by 14.8–15.5%. At 128 free-running tokens per prompt, 10 of 12 continuations matched grouped W8A16 in full.
 

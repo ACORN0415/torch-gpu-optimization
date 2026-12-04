@@ -296,14 +296,14 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 
 [RTX 3080 실제 모델 결과](results/rtx3080/granite-moe/README.md)에 여섯 경로를 모두 기록했습니다. 열 분할 FP16은 고정 순서 경로와 8,192개 토큰 선택이 모두 일치했고, 실행 시간 대신 임시 메모리를 줄였습니다. W8A16은 모델 상주 메모리를 1,146 MiB 줄였습니다. 네이티브 W8A8은 이번 실행에서 W8A16보다 느리고 perplexity가 높아 선택 옵션으로 둡니다.
 
-[RTX 4090 실모델 결과](results/rtx4090/granite-moe/README.md)는 같은 체크포인트와 8,192토큰 평가를 재현했습니다. 4090에서 W8A8은 W8A16보다 512토큰 프리필이 빨랐지만, 생성은 느렸고 perplexity는 높았습니다.
+[RTX 4090 실모델 결과](results/rtx4090/granite-moe/README.md)는 같은 체크포인트와 8,192토큰 평가를 재현했습니다. 초기 512토큰 프리필에서는 W8A8이 빨랐지만, [후속 반복 실험](results/rtx4090/granite-decode/README.md)에서 첫 토큰 지연 개선은 일관되게 재현되지 않았습니다. 실측한 워크로드에서 디코드는 더 느렸고 perplexity는 높았습니다.
 
 ### 단일 토큰 W8A16 디코드
 
-`moe_forward`에서 `single_token_gemv=True`를 지정하면 INT8 가중치, 출력 채널별 스케일, 융합 SwiGLU, 고정 순서 병합을 사용하는 단일 토큰 입력에 GEMV를 적용합니다. 여러 토큰 입력과 다른 구성은 기존 grouped 경로를 사용합니다. 기본값은 꺼짐입니다.
+`moe_forward`에서 `single_token_gemv=True`를 지정하면 INT8 가중치, 출력 채널별 스케일, 융합 SwiGLU, 고정 순서 병합을 사용하는 단일 토큰 입력에 GEMV를 적용합니다. 여러 토큰 입력과 다른 구성은 기존 grouped 경로를 사용합니다. 기본값은 꺼짐입니다. 두 투영 중 하나라도 K가 4,096을 넘으면 reduction GEMV는 기존 grouped 경로를 사용합니다. `single_token_gemv="ordered"`는 grouped GEMM의 누산 순서를 유지하면서 할당을 직접 처리합니다. 벤치마크는 입력 파일 해시와 런타임 버전을 기록합니다.
 
 위 절차로 Granite 입력을 준비한 뒤 `granite_decode_gemv_test.py`를 실행하고, `granite_decode_bench.py`에 `--gemv --greedy`를 추가하면 캐시를 사용한 디코드 지연, 동일 후속 토큰에서의 로짓 오차, 자유 생성 토큰을 비교할 수 있습니다. [RTX 4090 실험](results/rtx4090/granite-gemv/README.md)
 
-[RTX 3080 공용 경로 검증](results/rtx3080/granite-gemv/README.md)에서 디코드 지연이 8.1–9.2% 줄었고, 프롬프트 12개 모두에서 자유 생성 토큰이 일치했습니다.
+[RTX 3080 공용 경로 검증](results/rtx3080/granite-gemv/README.md)에서 디코드 지연이 8.1–9.2% 줄었고, 12토큰 자유 생성은 프롬프트 12개 모두 일치했고, 128토큰 생성은 12개 중 11개가 완전히 일치했습니다.
 
 [RTX 4090 런타임 후속 검증](results/rtx4090/granite-gemv/runtime128/README.md)에서 캐시 디코드 지연이 14.8–15.5% 줄었습니다. 프롬프트마다 128토큰을 자유 생성했을 때 12개 중 10개 응답이 기존 grouped W8A16과 끝까지 일치했습니다.

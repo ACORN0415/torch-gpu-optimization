@@ -201,6 +201,8 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
             or probabilities.dtype not in (torch.float16, torch.bfloat16, torch.float32)
             or not a.is_cuda or any(t.device != a.device for t in (gate_up, down, expert_ids, probabilities))):
         raise ValueError("Incompatible CUDA MoE tensors")
+    if single_token_gemv is not False and single_token_gemv is not True and single_token_gemv != "ordered":
+        raise ValueError('single_token_gemv must be False, True, or "ordered"')
     hidden, intermediate = a.shape[1], gate_up.shape[2] // 2
     expected_up, expected_down = (triton.cdiv(hidden, 2), triton.cdiv(intermediate, 2)) if int4_group else (
         hidden, intermediate)
@@ -234,6 +236,8 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
                 and not activation_int8 and not int4_group and not fused_combine
                 and combine_chunk_cols is None and fused_swiglu and route is None
                 and config is None and down_config is None
+                # Keep the whole-K reduction tile bounded; grouped GEMM tiles K.
+                and (single_token_gemv == "ordered" or max(hidden, intermediate) <= 4096)
                 and expert_ids.dtype in (torch.int32, torch.int64)
                 and gate_up.dtype == down.dtype == torch.int8
                 and all(scale.device == a.device and scale.dtype == torch.float32

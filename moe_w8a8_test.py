@@ -47,6 +47,12 @@ def main():
         p = torch.rand(17, 3, device="cuda").softmax(1)
         args = (a, q1, q2, ids, p)
         opts = dict(weight_scales=(s1, s2), fused_swiglu=True, route_kernel_sort=True, activation_int8=True)
+        try:
+            moe_forward(*args, **opts, config={"BLOCK_K": 16})
+        except ValueError as error:
+            assert str(error) == "W8A8 requires BLOCK_K >= 32"
+        else:
+            raise AssertionError("W8A8 accepted BLOCK_K=16")
         moe_forward(*args, **opts)
         torch.cuda.synchronize()
         graph = torch.cuda.CUDAGraph()

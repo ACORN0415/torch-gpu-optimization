@@ -1,6 +1,10 @@
 """Check the single-token W8A16 prototype against ordered grouped GEMM."""
 
+from unittest.mock import patch
+
 import torch
+
+from granite_decode_gemv import single_token
 
 from moe_forward import moe_forward
 from moe_quantization import quantize_expert_weights
@@ -22,7 +26,9 @@ def main():
             args = (a, up, down, expert_ids, probs)
             kwargs = dict(weight_scales=scales, fused_swiglu=True, route_kernel_sort=True)
             for variant, atol, rtol in ((True, 0.003, 0.004), ("ordered", 0, 0)):
-                moe_forward(*args, **kwargs, single_token_gemv=variant)
+                with patch("granite_decode_gemv.single_token", wraps=single_token) as dispatch:
+                    moe_forward(*args, **kwargs, single_token_gemv=variant)
+                    dispatch.assert_called_once_with(*args[:3], scales, *args[3:], ordered=variant == "ordered")
                 graph = torch.cuda.CUDAGraph()
                 with torch.cuda.graph(graph):
                     out = moe_forward(*args, **kwargs, single_token_gemv=variant)
@@ -36,6 +42,17 @@ def main():
                     moe_forward(*batched, **kwargs, single_token_gemv=variant),
                     moe_forward(*batched, **kwargs), atol=0, rtol=0,
                 )
+    hidden = (1 << 17) + 1
+    a = torch.zeros((1, hidden), device="cuda", dtype=torch.float16)
+    up = torch.zeros((1, hidden, 2), device="cuda", dtype=torch.int8)
+    down = torch.zeros((1, 1, hidden), device="cuda", dtype=torch.int8)
+    ids = torch.zeros((1, 1), device="cuda", dtype=torch.int32)
+    kwargs = dict(weight_scales=(torch.ones((1, 2), device="cuda"),
+                                 torch.ones((1, hidden), device="cuda")), fused_swiglu=True)
+    with patch("granite_decode_gemv.single_token") as dispatch:
+        result = moe_forward(a, up, down, ids, ids.float().fill_(1), **kwargs, single_token_gemv=True)
+        dispatch.assert_not_called()
+    torch.testing.assert_close(result, a, atol=0, rtol=0)
     print("Both variants passed FP16/BF16 odd dimensions, changed-route replay, and multi-token fallback.")
 
 

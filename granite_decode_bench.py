@@ -16,7 +16,7 @@ from torch.profiler import ProfilerActivity, profile, record_function
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from granite_model_bench import ProjectExperts
-from granite_prepare import CORPUS_REV, MODEL_REV
+from granite_prepare import benchmark_provenance
 from moe_quantization import quantize_activation_rows
 
 
@@ -172,14 +172,13 @@ def main():
     corpus = torch.tensor(ids, device="cuda")
     args.out.mkdir(parents=True, exist_ok=True)
     metadata = dict(device=torch.cuda.get_device_name(), torch=str(torch.__version__),
-                    model_revision=MODEL_REV, corpus_revision=CORPUS_REV,
+                    **benchmark_provenance(args.model, args.corpus),
                     corpus_token_hash=hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest(),
                     offsets=OFFSETS, lengths=LENGTHS, new_tokens=NEW_TOKENS, repeats=args.repeats)
     if args.quality_tokens != NEW_TOKENS:
         metadata["quality_tokens"] = args.quality_tokens
     if args.greedy:
         metadata["greedy_tokens"] = args.greedy_tokens
-    (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
     profiles = []
     quality = []
     greedy = []
@@ -188,6 +187,8 @@ def main():
         modes = ("int8", "gemv", "gemv-ordered")
     elif args.gemv:
         modes = ("int8", "gemv")
+    metadata["modes"] = modes
+    (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
     with (args.out / "latency.csv").open("w", newline="") as sink:
         writer = csv.writer(sink, lineterminator="\n")
         writer.writerow(("prompt_offset", "prompt_tokens", "repeat", "mode", "first_ms", "decode_ms_per_token"))
