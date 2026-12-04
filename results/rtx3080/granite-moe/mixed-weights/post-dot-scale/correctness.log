@@ -1,0 +1,5 @@
+/home/python-gpu-audit/.venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+MSE scale fits improve their reconstruction objectives and retain the INT4 layout.
+Post-dot INT4 precision, SwiGLU and changed-route replay passed.
+Packed and mixed INT4/INT8, odd K, zero channels, combine variants and changed-route replay passed.
