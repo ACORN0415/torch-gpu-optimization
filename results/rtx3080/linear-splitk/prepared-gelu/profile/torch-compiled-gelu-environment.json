@@ -1,0 +1,10 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 0,
+  "profile": "torch-compiled-gelu",
+  "gelu": true,
+  "reduced_precision_reduction": false,
+  "commit": "300d2f0cb36076017cf760adb35adaeb302c88ad"
+}

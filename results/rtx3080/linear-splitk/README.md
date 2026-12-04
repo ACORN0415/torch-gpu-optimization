@@ -38,3 +38,5 @@ done
 [Prepared linear API with validated fixed buffers](prepared/)
 
 [Prepared linear with fused bias](prepared-bias/)
+
+[Prepared linear with fused GELU](prepared-gelu/)

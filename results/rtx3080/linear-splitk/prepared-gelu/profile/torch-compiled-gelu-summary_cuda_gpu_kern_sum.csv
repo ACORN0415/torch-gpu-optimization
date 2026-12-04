@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+96.1,1422849,32,44464.0,44419.0,44259,45091,161.3,ampere_fp16_s16816gemm_fp16_64x64_sliced1x2_ldg8_relu_f2f_stages_64x6_tn
+3.9,57058,32,1783.1,1792.0,1760,1824,16.7,triton_poi_fused_gelu_0
