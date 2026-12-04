@@ -28,3 +28,5 @@ Run a fresh phase with `.venv/bin/python linear_int8_bench.py --phase 1 --out re
 [Group-scaled INT8 comparison for shifted and dispersed outliers](group-scaling/)
 
 [Replay on real Granite attention projections and held-out WikiText inputs](granite-projections/)
+
+[Granite whole-model prefill and quality with all query and output projections quantized](granite-model/)
