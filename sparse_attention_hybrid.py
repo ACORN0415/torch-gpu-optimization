@@ -22,17 +22,42 @@ class AttentionWindowPlan(NamedTuple):
     buckets: RowBuckets
     empty_rows: torch.Tensor
 
-    def to(self, device):
+    def _tensors(self):
+        return (self.starts, self.columns, self.masks, self.offsets, self.remaining,
+                self.buckets.row_ids, self.empty_rows)
+
+    def to(self, device, *, packed=False):
+        """Move the plan, optionally using one aligned CPU-to-CUDA copy."""
+        tensors = self._tensors()
+        if packed:
+            if torch.device(device).type != "cuda" or any(t.device.type != "cpu" for t in tensors):
+                raise ValueError("Packed upload requires a CPU plan and CUDA destination")
+            starts, total = [], 0
+            for tensor in tensors:
+                offset = triton.cdiv(total, 128) * 128
+                starts.append(offset)
+                total = offset + tensor.numel() * tensor.element_size()
+            staged = torch.empty(total, dtype=torch.uint8)
+            host_bytes = staged.numpy()
+            for offset, tensor in zip(starts, tensors, strict=True):
+                raw = tensor.numpy().reshape(-1).view(np.uint8)
+                host_bytes[offset:offset + raw.size] = raw
+            uploaded = staged.to(device)
+            moved = []
+            for offset, tensor in zip(starts, tensors, strict=True):
+                size = tensor.numel() * tensor.element_size()
+                moved.append(uploaded.narrow(0, offset, size).view(tensor.dtype).reshape(tensor.shape))
+        else:
+            moved = [tensor.to(device) for tensor in tensors]
+        starts, columns, masks, offsets, remaining, row_ids, empty_rows = moved
         return AttentionWindowPlan(
-            self.shape, self.covered_edges, self.tile_groups, self.starts.to(device), self.columns.to(device),
-            self.masks.to(device), self.offsets.to(device), self.remaining.to(device),
-            self.buckets.to(device), self.empty_rows.to(device),
+            self.shape, self.covered_edges, self.tile_groups, starts, columns, masks,
+            offsets, remaining, self.buckets._replace(row_ids=row_ids), empty_rows,
         )
 
     @property
     def nbytes(self):
-        tensors = (self.starts, self.columns, self.masks, self.offsets, self.remaining, self.buckets.row_ids, self.empty_rows)
-        return sum(t.numel() * t.element_size() for t in tensors)
+        return sum(t.numel() * t.element_size() for t in self._tensors())
 
 
 def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile=32, adaptive_keys=False, compact_keys=False):
