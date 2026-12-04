@@ -2,7 +2,7 @@
 
 This experiment uses the same [pinned checkpoint and WikiText inputs](../granite-moe/README.md) as the earlier Granite runs. The RTX 4090 was shared and ran driver 560.28.03, PyTorch 2.14.1+cu126, and Triton 3.8.0.
 
-The prototype processes each top-k assignment directly, in the router's original order. Each program reads contiguous INT8 columns of weights, converts codes into FP32 registers, reduces products over K, then applies the per-output scale. It preserves the existing SwiGLU rounding and ordered FP32 weighted combination. A single-token assignment does not need the grouped sorter. The prototype is exposed only by the benchmark. Prefill and runtime defaults use the existing paths.
+The prototype processes each top-k assignment directly, in the router's original order. Each program reads contiguous INT8 columns of weights, converts codes into FP32 registers, reduces products over K, then applies the per-output scale. It preserves the existing SwiGLU rounding and ordered FP32 weighted combination. A single-token assignment does not need the grouped sorter. These measurements describe the original benchmark prototype. The [merged runtime follow-up](runtime128/README.md) evaluates the runtime opt-in and longer outputs.
 
 ## Projection breakdown
 
@@ -28,7 +28,7 @@ The benchmark interleaves W8A16 and GEMV on four prompts at three lengths. Each 
 
 All 144 teacher-forced next-token argmax choices matched in each process. Maximum relative L2 error across prompt continuations was **1.793%**, maximum absolute logit error was **0.7114**, and mean NLL changed by **−0.00082**. The experiment covers one model and a small set of continuations. FP16/BF16, odd dimensions, top-1 and duplicate expert IDs, changed-route graph replay, and the existing grouped GEMM test suite passed.
 
-This is a candidate for RTX 3080 regression testing. The available workstation has one RTX 4090, so 3080 testing remains pending and the prototype stays opt-in within the benchmark.
+The original prototype was subsequently checked on [RTX 3080](../../rtx3080/granite-gemv/README.md) and exposed as an opt-in runtime path. The [RTX 4090 runtime follow-up](runtime128/README.md) records longer output comparisons.
 
 [Run 1](run-1/latency.csv) · [Run 2](run-2/latency.csv) · [Run 3](run-3/latency.csv) · [Logit errors](run-3/quality.json) · [GEMV correctness](correctness.log) · [Grouped GEMM regression](grouped-gemm-test.log) · [GPU telemetry](gpu-telemetry.csv)
 

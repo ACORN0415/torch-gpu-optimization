@@ -305,3 +305,5 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 위 절차로 Granite 입력을 준비한 뒤 `granite_decode_gemv_test.py`를 실행하고, `granite_decode_bench.py`에 `--gemv --greedy`를 추가하면 캐시를 사용한 디코드 지연, 동일 후속 토큰에서의 로짓 오차, 자유 생성 토큰을 비교할 수 있습니다. [RTX 4090 실험](results/rtx4090/granite-gemv/README.md)
 
 [RTX 3080 공용 경로 검증](results/rtx3080/granite-gemv/README.md)에서 디코드 지연이 8.1–9.2% 줄었고, 프롬프트 12개 모두에서 자유 생성 토큰이 일치했습니다.
+
+[RTX 4090 런타임 후속 검증](results/rtx4090/granite-gemv/runtime128/README.md)에서 캐시 디코드 지연이 14.8–15.5% 줄었습니다. 프롬프트마다 128토큰을 자유 생성했을 때 12개 중 10개 응답이 기존 grouped W8A16과 끝까지 일치했습니다.
