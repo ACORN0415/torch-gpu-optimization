@@ -64,7 +64,7 @@ def main():
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("m", "n", "k", "dtype", "clock", "method", "repeat", "us", "workspace_bytes"))
         for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
-            for m, n, k in ((SHAPES[1],) if args.profile else SHAPES):
+            for m, n, k in ((SHAPES[2],) if args.profile else SHAPES):
                 a, w = inputs((m, n, k), dtype)
                 methods = {"torch": lambda: torch.nn.functional.linear(a, w)}
                 methods.update({f"k{s}": lambda s=s: linear_splitk(a, w, splits=s) for s in SPLITS})
