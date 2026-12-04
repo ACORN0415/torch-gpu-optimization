@@ -36,6 +36,8 @@ def main():
     output_modes = ("out16-w4-n64", "out32-w4-n64", "out16-w2-n128", "out32-w2-n128",
                     "out16-copy-w4-n64", "out16-sum-w4-n64", "contiguous-sum-w4-n64")
     epilogue_modes = ("epilogue-fused", "epilogue-eager", "epilogue-inplace", "epilogue-compiled")
+    cast_modes = ("bf16-fused", "bf16-cast", "bf16-compiled")
+    parser.add_argument("--cast-sweep", action="store_true")
     parser.add_argument("--epilogue-sweep", action="store_true")
     parser.add_argument("--output-pitch-sweep", action="store_true")
     parser.add_argument("--tail-sweep", action="store_true")
@@ -44,7 +46,7 @@ def main():
     parser.add_argument("--fill-sweep", action="store_true")
     parser.add_argument("--split-sweep", action="store_true")
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs, *pitch_configs, "pitch16-copy-w4-n32", *tail_configs, *output_modes, *epilogue_modes))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs, *pitch_configs, "pitch16-copy-w4-n32", *tail_configs, *output_modes, *epilogue_modes, *cast_modes))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -84,7 +86,8 @@ def main():
         assert plan.bases.numel() and plan.residual.numel()
     pitch_sweep = args.pitch_sweep or args.profile in (*pitch_configs, "pitch16-copy-w4-n32")
     output_sweep = args.output_pitch_sweep or args.profile in output_modes
-    epilogue_sweep = args.epilogue_sweep or args.profile in epilogue_modes
+    cast_sweep = args.cast_sweep or args.profile in cast_modes
+    epilogue_sweep = cast_sweep or args.epilogue_sweep or args.profile in epilogue_modes
     tail_sweep = epilogue_sweep or output_sweep or args.tail_sweep or args.profile in tail_configs
     channel_sweep = tail_sweep or pitch_sweep or args.channel_sweep or args.profile in channel_configs
     fill_plan = None
@@ -204,19 +207,36 @@ def main():
         methods["epilogue-eager"] = lambda: (multiply() + bias).relu_()
         methods["epilogue-inplace"] = lambda: multiply().add_(bias).relu_()
         methods["epilogue-compiled"] = lambda: compiled(multiply(), bias)
+    if cast_sweep:
+        def pointwise_bf16(product, shift):
+            return torch.relu(product + shift).to(torch.bfloat16)
+
+        compiled_bf16 = torch.compile(pointwise_bf16, fullgraph=True)
+        methods["bf16-fused"] = lambda: hybrid_spmm(
+            offsets, columns, values, dense, fill_plan, num_warps=4, block_n=64,
+            small_tail=True, bias=bias, relu=True, output_dtype=torch.bfloat16,
+        )
+        methods["bf16-cast"] = lambda: methods["epilogue-fused"]().to(torch.bfloat16)
+        methods["bf16-compiled"] = lambda: compiled_bf16(multiply(), bias)
     expected = methods["torch-csr"]()
     epilogue_reference = torch.relu(expected + bias) if epilogue_sweep else None
+    rounded_mismatches = {}
     max_error = {}
     for name, method in methods.items():
         actual = method()
         reference = epilogue_reference if name in epilogue_modes else (
             expected.sum(dim=1) if "-sum-" in name else expected
         )
-        torch.testing.assert_close(actual, reference, atol=2e-4 if "-sum-" in name else 1e-4, rtol=2e-5)
+        if name in cast_modes:
+            reference = epilogue_reference.to(torch.bfloat16)
+            rounded_mismatches[name] = (actual != reference).sum().item()
+            torch.testing.assert_close(actual, reference, atol=1e-4, rtol=8e-3)
+        else:
+            torch.testing.assert_close(actual, reference, atol=2e-4 if "-sum-" in name else 1e-4, rtol=2e-5)
         max_error[name] = (actual - reference).abs().max().item()
     del actual
     if epilogue_sweep:
-        for name in epilogue_modes:
+        for name in (*epilogue_modes, *(cast_modes if cast_sweep else ())):
             torch.cuda.synchronize()
             before = torch.cuda.memory_allocated()
             torch.cuda.reset_peak_memory_stats()
@@ -250,6 +270,7 @@ def main():
                         "copy_batch_us_per_call": copy_us[alignment]}
             for alignment, tensor in pitched.items()
         },
+        "bf16_mismatches_vs_rounded_reference": rounded_mismatches,
         "epilogue_peak_tensor_bytes": epilogue_peak,
         "output_storage": {
             alignment: {"stride": (args.width + alignment - 1) // alignment * alignment,

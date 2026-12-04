@@ -230,7 +230,8 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                              ONLY_RESIDUAL, empty_rows, empty_count, residual_count, BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU)
 
 
-def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64, small_tail=False, output_alignment=1, bias=None, relu=False):
+def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64, small_tail=False, output_alignment=1, bias=None, relu=False,
+                output_dtype=torch.float32):
     """Multiply finite low-precision operands with FP32 output.
 
     Supply the unmodified plan prepared from these CSR indices. Columns
@@ -243,7 +244,8 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     between them, with contiguous channels. Output alignment pads rows to
     a multiple of the requested element count while preserving shape. The
     default result is contiguous. An optional FP32 channel bias is added
-    before the optional ReLU, including on empty rows.
+    before the optional ReLU, including on empty rows. FP16 and BF16
+    output options round only on store after FP32 accumulation.
     """
     if (dense.ndim != 2 or values.shape != columns.shape or columns.ndim != 1
             or offsets.ndim != 1 or not offsets.numel() or not dense.is_cuda
@@ -274,8 +276,10 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
         raise ValueError("Invalid row tile plan or output width")
     if type(output_alignment) is not int or output_alignment not in (1, 16, 32):
         raise ValueError("Expected output alignment of 1, 16 or 32 elements")
+    if output_dtype not in (torch.float32, torch.float16, torch.bfloat16):
+        raise ValueError("Expected FP32, FP16 or BF16 output dtype")
     out_stride = triton.cdiv(width, output_alignment) * output_alignment
-    result = torch.empty((rows, out_stride), dtype=torch.float32, device=dense.device)
+    result = torch.empty((rows, out_stride), dtype=output_dtype, device=dense.device)
     if out_stride != width:
         result = result[:, :width]
     if result.numel():
