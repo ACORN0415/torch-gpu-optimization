@@ -26,7 +26,7 @@ class AttentionWindowPlan(NamedTuple):
         return (self.starts, self.columns, self.masks, self.offsets, self.remaining,
                 self.buckets.row_ids, self.empty_rows)
 
-    def to(self, device, *, packed=False):
+    def to(self, device, *, packed=False, non_blocking=False):
         """Move the plan, optionally using one aligned CPU-to-CUDA copy."""
         tensors = self._tensors()
         if packed:
@@ -37,7 +37,7 @@ class AttentionWindowPlan(NamedTuple):
                 offset = triton.cdiv(total, 128) * 128
                 starts.append(offset)
                 total = offset + tensor.numel() * tensor.element_size()
-            staged = torch.empty(total, dtype=torch.uint8)
+            staged = torch.empty(total, dtype=torch.uint8, device="cpu")
             host_bytes = staged.numpy()
             end = 0
             for offset, tensor in zip(starts, tensors, strict=True):
@@ -45,13 +45,13 @@ class AttentionWindowPlan(NamedTuple):
                 host_bytes[end:offset] = 0
                 end = offset + raw.size
                 host_bytes[offset:end] = raw
-            uploaded = staged.to(device)
+            uploaded = staged.to(device, non_blocking=non_blocking)
             moved = []
             for offset, tensor in zip(starts, tensors, strict=True):
                 size = tensor.numel() * tensor.element_size()
                 moved.append(uploaded.narrow(0, offset, size).view(tensor.dtype).reshape(tensor.shape))
         else:
-            moved = [tensor.to(device) for tensor in tensors]
+            moved = [tensor.to(device, non_blocking=non_blocking) for tensor in tensors]
         starts, columns, masks, offsets, remaining, row_ids, empty_rows = moved
         return AttentionWindowPlan(
             self.shape, self.covered_edges, self.tile_groups, starts, columns, masks,
