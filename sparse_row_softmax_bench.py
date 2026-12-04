@@ -18,7 +18,7 @@ from sparse_spmm_locality_bench import load_matrix
 METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
 
 
-def expected_probabilities(a, b, offsets, rows, cols, degrees):
+def expected_probabilities(a, b, rows, cols, degrees):
     logits = reference(a, b, rows, cols).double() * a.shape[1]**-0.5
     maxima = torch.segment_reduce(logits, "max", lengths=degrees, initial=-float("inf"))
     numerators = (logits - maxima[rows]).exp()
@@ -42,10 +42,26 @@ def check_edges():
         a.mul_(8)
         result.fill_(float("nan"))
         graph.replay()
-        expected = expected_probabilities(a, b, offsets, rows, cols, degrees.cuda())
+        expected = expected_probabilities(a, b, rows, cols, degrees.cuda())
         torch.testing.assert_close(result, expected, atol=2e-6, rtol=2e-5)
         assert sampled_csr_softmax(a[:0], b, offsets[:1], cols[:0], 0).numel() == 0
         print(dtype, "empty rows, odd feature width, stable softmax and replay passed", flush=True)
+
+
+def check_wide_fallback():
+    a = torch.zeros((1, 128), dtype=torch.bfloat16, device="cuda")
+    b = torch.ones((513, 128), dtype=a.dtype, device=a.device)
+    offsets = torch.tensor([0, 513], dtype=torch.int32, device=a.device)
+    cols = torch.arange(513, dtype=torch.int32, device=a.device)
+    result = sampled_csr_softmax(a, b, offsets, cols, 513)
+    torch.testing.assert_close(result, torch.full_like(result, 1 / 513))
+    try:
+        csr_row_softmax(result, offsets, 513, scale=1e100)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted a scale exceeding FP32")
+    print("Degree 513 two-pass fallback and FP32 scale validation passed", flush=True)
 
 
 @torch.inference_mode()
@@ -67,7 +83,9 @@ def main():
         offsets, cols = torch.from_numpy(mask.indptr).int(), torch.from_numpy(mask.indices).int()
     degrees = offsets.diff()
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(degrees).cuda()
-    maximum = degrees.max().item()
+    maximum = degrees.max().item() if degrees.numel() else 0
+    if maximum > 512:
+        parser.error("This K=64 fusion benchmark supports row degrees up to 512")
     offsets, cols, degrees = offsets.cuda(), cols.cuda(), degrees.cuda()
     a, b = (torch.randn((count, 64), dtype=torch.bfloat16, device="cuda") for count in (m, n))
     scale = a.shape[1]**-0.5
@@ -84,14 +102,14 @@ def main():
                 profile=args.profile,
                 commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
-    expected = expected_probabilities(a, b, offsets, rows, cols, degrees)
+    expected = expected_probabilities(a, b, rows, cols, degrees)
     with (args.out / "quality.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "max_abs", "peak_tensor_bytes"))
         for name, run in methods.items():
             output = run()
             torch.testing.assert_close(output, expected, atol=2e-6, rtol=2e-5)
-            max_abs = (output - expected).abs().max().item()
+            max_abs = (output - expected).abs().max().item() if output.numel() else 0
             del output
             torch.cuda.synchronize()
             before = torch.cuda.memory_allocated()
