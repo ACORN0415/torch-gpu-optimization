@@ -64,10 +64,14 @@ def linear_int8(a, w, scale_a, scale_w, bias, *, tile=(32, 64, 64), integer_outp
 
 
 @triton.jit
-def _quantize_rows(a, q, scales, K: tl.constexpr, BLOCK: tl.constexpr):
+def _quantize_rows(a, channel_scale, q, scales, K: tl.constexpr, BLOCK: tl.constexpr,
+                   SMOOTH: tl.constexpr):
     row = tl.program_id(0).to(tl.int64)
     col = tl.arange(0, BLOCK)
     x = tl.load(a + row * K + col, col < K, 0).to(tl.float32)
+    if SMOOTH:
+        inverse = tl.load(channel_scale + col, col < K, 1.0)
+        x = x * inverse
     peak = tl.max(tl.abs(x), 0)
     scale = tl.where(peak == 0, 1.0, tl.maximum(peak * (1.0 / 127.0), 1.1754943508222875e-38))
     rounded = tl.extra.cuda.libdevice.rint(tl.div_rn(x, scale))
@@ -76,17 +80,28 @@ def _quantize_rows(a, q, scales, K: tl.constexpr, BLOCK: tl.constexpr):
     tl.store(scales + row, scale)
 
 
-def quantize_rows_int8(a):
-    """Quantize finite contiguous CUDA BF16 rows with symmetric nearest-even rounding."""
+def quantize_rows_int8(a, *, inverse_channel_scale=None):
+    """Quantize finite BF16 rows, optionally after multiplying by channel scales.
+
+    If provided, inverse_channel_scale must contain positive, finite FP32
+    factors whose product with the activation is finite.
+    """
     if a.ndim != 2 or not a.is_cuda or not a.is_contiguous() or a.dtype != torch.bfloat16:
         raise ValueError("Expected a contiguous CUDA BF16 matrix")
     m, k = a.shape
     if not 1 <= k <= 65536:
         raise ValueError("Activation width must be in [1, 65536]")
+    if inverse_channel_scale is not None and (
+        inverse_channel_scale.shape != (k,) or inverse_channel_scale.dtype != torch.float32
+        or inverse_channel_scale.device != a.device or not inverse_channel_scale.is_contiguous()
+    ):
+        raise ValueError("Expected one contiguous CUDA FP32 factor per activation channel")
     q = torch.empty_like(a, dtype=torch.int8)
     scales = torch.empty((m,), device=a.device, dtype=torch.float32)
     if m:
         with torch.cuda.device(a.device):
-            _quantize_rows[(m,)](a, q, scales, k, triton.next_power_of_2(k),
-                                 num_warps=8 if k > 4096 else 4)
+            _quantize_rows[(m,)](
+                a, inverse_channel_scale, q, scales, k, triton.next_power_of_2(k),
+                inverse_channel_scale is not None, num_warps=8 if k > 4096 else 4,
+            )
     return q, scales
