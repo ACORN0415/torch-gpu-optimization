@@ -1,0 +1,5 @@
+Time (%),Total Time (ns),Num Calls,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+91.2,2781119,72,38626.7,27407.5,15429,100483,25648.9,cudaMemcpyAsync
+4.6,140399,12,11699.9,8737.0,5160,22413,6092.8,cudaDeviceSynchronize
+3.1,95174,72,1321.9,706.0,531,5851,1482.5,cudaStreamIsCapturing_v10000
+1.0,31180,1,31180.0,31180.0,31180,31180,0.0,cuProfilerStart
