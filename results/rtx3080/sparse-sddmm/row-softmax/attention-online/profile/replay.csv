@@ -1,0 +1,5 @@
+trace,calls,kernels_per_call,median_kernel_us,grid_x,block_threads,registers_per_thread
+email-Eu-core.txt.gz-attention-online64-qk32,32,1,12.816,303,128,96
+email-Eu-core.txt.gz-attention-qk32-w4-v16-d64,32,1,13.889,303,128,128
+wiki-Vote.txt.gz-attention-online64-qk32,32,1,48.401,1982,128,96
+wiki-Vote.txt.gz-attention-qk16-w4-v16-d64,32,1,62.087,1982,128,168
