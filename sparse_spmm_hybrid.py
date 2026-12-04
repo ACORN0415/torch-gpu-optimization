@@ -162,7 +162,7 @@ def prepare_spmm_weights(offsets, values, plan):
 
 
 @triton.jit
-def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
+def _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
                   residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None, COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False,
                   ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False,
                   empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64, DENSE_STRIDE: tl.constexpr = 0):
@@ -171,7 +171,7 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
         dense_tile = pid.to(tl.int64)
         row = tl.arange(0, 16)
         k = tl.arange(0, 64)
-        n = tl.program_id(1) * BLOCK_N + tl.arange(0, BLOCK_N)
+        n = channel * BLOCK_N + tl.arange(0, BLOCK_N)
         if tile_rows is None:
             out_row = tl.load(bases + dense_tile).to(tl.int64) + row
         else:
@@ -195,15 +195,40 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
     else:
         index = pid - tile_count
         if empty_rows is not None and index >= residual_count:
-            fill = (index - residual_count) * tl.cdiv(N, BLOCK_N) + tl.program_id(1)
+            fill = (index - residual_count) * tl.cdiv(N, BLOCK_N) + channel
             _store_spmm_zeros(fill, out, empty_rows, empty_count, N, 16, BLOCK_N)
         else:
-            tile = index * tl.cdiv(N, BLOCK_N) + tl.program_id(1)
+            tile = index * tl.cdiv(N, BLOCK_N) + channel
             _compute_spmm_tile(tile, offsets, cols, values, dense, out, None, residual, DENSE_STRIDE,
                                N, BLOCK_N, 8, 0, True)
 
 
-def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64):
+@triton.jit
+def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
+                  residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None,
+                  COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False,
+                  ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False,
+                  empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64,
+                  DENSE_STRIDE: tl.constexpr = 0, TAIL_N: tl.constexpr = 0):
+    channel = tl.program_id(1)
+    if TAIL_N:
+        if channel == N // BLOCK_N:
+            _hybrid_channel_tile(N // BLOCK_N * BLOCK_N // TAIL_N, offsets, cols, values, dense, out,
+                                 bases, neighbors, mapping, residual, tile_count, M, N, tile_rows,
+                                 COMPACT, PREPARED, ONLY_TILES, ONLY_RESIDUAL,
+                                 empty_rows, empty_count, residual_count, TAIL_N, DENSE_STRIDE)
+        else:
+            _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
+                                 residual, tile_count, M, N, tile_rows, COMPACT, PREPARED,
+                                 ONLY_TILES, ONLY_RESIDUAL, empty_rows, empty_count, residual_count,
+                                 BLOCK_N, DENSE_STRIDE)
+    else:
+        _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
+                             residual, tile_count, M, N, tile_rows, COMPACT, PREPARED, ONLY_TILES,
+                             ONLY_RESIDUAL, empty_rows, empty_count, residual_count, BLOCK_N, DENSE_STRIDE)
+
+
+def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64, small_tail=False):
     """Multiply finite low-precision operands with FP32 output.
 
     Supply the unmodified plan prepared from these CSR indices. Columns
@@ -211,7 +236,8 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     prepared plan, values and the prepared weights must represent the same
     fixed CSR values. Supplying residual_warps uses independent launches
     and warp counts for the two disjoint row groups. block_n controls
-    the output channel tile for all branches. Dense rows may have padding
+    the output channel tile for all branches. small_tail optionally uses
+    a smaller tile for the final partial channel block. Dense rows may have padding
     between them, with contiguous channels. The result is contiguous.
     """
     if (dense.ndim != 2 or values.shape != columns.shape or columns.ndim != 1
@@ -239,6 +265,10 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     result = torch.empty((rows, width), dtype=torch.float32, device=dense.device)
     if result.numel():
         channels = triton.cdiv(width, block_n)
+        tail = width % block_n
+        tail_n = max(16, triton.next_power_of_2(tail)) if small_tail and tail else 0
+        if tail_n >= block_n:
+            tail_n = 0
         residual = plan.residual.numel()
         empty = plan.empty_rows.numel()
         fill = triton.cdiv(empty, 16)
@@ -251,16 +281,16 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
             if residual_warps is None:
                 _hybrid_spmm[(windows + residual + fill, channels)](
                     *operands, windows, *layout, empty_rows=empty_rows,
-                    empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), num_warps=num_warps,
+                    empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, num_warps=num_warps,
                 )
             else:
                 if windows:
                     _hybrid_spmm[(windows, channels)](
-                        *operands, windows, *layout, ONLY_TILES=True, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), num_warps=num_warps,
+                        *operands, windows, *layout, ONLY_TILES=True, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, num_warps=num_warps,
                     )
                 if residual or fill:
                     _hybrid_spmm[(residual + fill, channels)](
                         *operands, 0, *layout, ONLY_RESIDUAL=True, empty_rows=empty_rows,
-                        empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), num_warps=residual_warps,
+                        empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, num_warps=residual_warps,
                     )
     return result

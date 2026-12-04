@@ -31,12 +31,15 @@ def main():
         f"pitch{pitch}-w{warps}-n{tile}": (pitch, warps, tile)
         for pitch in (16, 32) for warps, tile in ((4, 32), (2, 64), (2, 128))
     }
+    tail_configs = {f"tail-w{warps}-n{tile}": (warps, tile)
+                    for warps, tile in ((4, 32), (2, 64), (4, 64), (2, 128))}
+    parser.add_argument("--tail-sweep", action="store_true")
     parser.add_argument("--pitch-sweep", action="store_true")
     parser.add_argument("--channel-sweep", action="store_true")
     parser.add_argument("--fill-sweep", action="store_true")
     parser.add_argument("--split-sweep", action="store_true")
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs, *pitch_configs, "pitch16-copy-w4-n32"))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs, *pitch_configs, "pitch16-copy-w4-n32", *tail_configs))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -75,7 +78,8 @@ def main():
     if args.matrix is None:
         assert plan.bases.numel() and plan.residual.numel()
     pitch_sweep = args.pitch_sweep or args.profile in (*pitch_configs, "pitch16-copy-w4-n32")
-    channel_sweep = pitch_sweep or args.channel_sweep or args.profile in channel_configs
+    tail_sweep = args.tail_sweep or args.profile in tail_configs
+    channel_sweep = tail_sweep or pitch_sweep or args.channel_sweep or args.profile in channel_configs
     fill_plan = None
     fill_prepare_us = None
     if channel_sweep or args.fill_sweep or args.profile in (*fill_configs, *fill_controls):
@@ -134,6 +138,11 @@ def main():
         for name, (warps, tile) in channel_configs.items():
             methods[name] = lambda warps=warps, tile=tile: hybrid_spmm(
                 offsets, columns, values, dense, fill_plan, num_warps=warps, block_n=tile,
+            )
+    if tail_sweep:
+        for name, (warps, tile) in tail_configs.items():
+            methods[name] = lambda warps=warps, tile=tile: hybrid_spmm(
+                offsets, columns, values, dense, fill_plan, num_warps=warps, block_n=tile, small_tail=True,
             )
     pitched = {}
     copy_us = {}
