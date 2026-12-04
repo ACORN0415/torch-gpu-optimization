@@ -36,3 +36,5 @@ done
 [Output reuse and fixed-argument eager launch](output-reuse/)
 
 [Prepared linear API with validated fixed buffers](prepared/)
+
+[Prepared linear with fused bias](prepared-bias/)
