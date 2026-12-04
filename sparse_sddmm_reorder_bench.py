@@ -88,6 +88,19 @@ def check_edges():
         torch.testing.assert_close(output, reference(a, b, rows, cols.cuda()), atol=2e-5, rtol=2e-5)
 
 
+def check_simt_edges():
+    rows = torch.arange(37, device="cuda", dtype=torch.int32).remainder(9)
+    cols = torch.arange(37, device="cuda", dtype=torch.int32).remainder(11)
+    for dtype in (torch.float16, torch.bfloat16, torch.float32):
+        for width in (1, 73, 1024):
+            a, b = (torch.randn((n, width), device="cuda", dtype=dtype) for n in (9, 11))
+            expected = reference(a, b, rows, cols)
+            for edges, warps in ((4, 1), (32, 1), (32, 2), (32, 4)):
+                result = sampled_dot(a, b, rows, cols, edges_per_program=edges, num_warps=warps)
+                torch.testing.assert_close(result, expected, atol=5e-5, rtol=2e-5)
+    print("SIMT extremes passed for FP16, BF16 and FP32 at widths 1, 73 and 1024", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -100,6 +113,9 @@ def main():
     parser.add_argument("--simt-sweep", action="store_true")
     args = parser.parse_args()
     simt_sweep = args.simt_sweep or args.profile in SIMT_TILES
+    if simt_sweep and (args.density_sweep or args.tail_sweep
+                       or args.profile not in (None, "edge", *SIMT_TILES)):
+        parser.error("The SIMT sweep requires a direct edge profile and cannot be combined with hybrid sweeps")
     sweep = args.density_sweep or args.profile in DENSITIES
     tail_sweep = args.tail_sweep or args.profile in TAIL_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
