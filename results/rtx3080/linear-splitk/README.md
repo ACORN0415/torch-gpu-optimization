@@ -40,3 +40,5 @@ done
 [Prepared linear with fused bias](prepared-bias/)
 
 [Prepared linear with fused GELU](prepared-gelu/)
+
+[Prepared two-layer MLP with an in-place GELU control](prepared-mlp/)
