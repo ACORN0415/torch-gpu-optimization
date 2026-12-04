@@ -30,7 +30,8 @@ def sampled_dot(a, b, rows, cols):
             raise ValueError("Expected contiguous FP32 features and int32 IDs on the same CUDA device")
     out = torch.empty(rows.shape, device=a.device, dtype=a.dtype)
     if rows.numel():
-        _sampled_dot[(triton.cdiv(rows.numel(), 8),)](
-            a, b, rows, cols, out, rows.numel(), a.shape[1], 8, triton.next_power_of_2(a.shape[1])
-        )
+        with torch.cuda.device(a.device):
+            _sampled_dot[(triton.cdiv(rows.numel(), 8),)](
+                a, b, rows, cols, out, rows.numel(), a.shape[1], 8, triton.next_power_of_2(a.shape[1])
+            )
     return out

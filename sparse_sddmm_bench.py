@@ -30,16 +30,23 @@ def check_edges():
     def call():
         return sampled_dot(a, b, rows, cols)
 
-    output = call()
+    call()
     torch.cuda.synchronize()
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
         output = call()
     a.add_(0.25)
     b.mul_(0.5)
+    rows.copy_(rows.roll(1))
+    cols.copy_(cols.roll(-1))
     graph.replay()
     torch.testing.assert_close(output, (a[rows] * b[cols]).sum(1), atol=2e-5, rtol=2e-5)
     assert sampled_dot(a, b, rows[:0], cols[:0]).numel() == 0
+    for width in (1, 1024):
+        x = torch.randn((3, width), device=a.device)
+        y = torch.randn((4, width), device=b.device)
+        ref = (x[rows].double() * y[cols].double()).sum(1).float()
+        torch.testing.assert_close(sampled_dot(x, y, rows, cols), ref, atol=2e-5, rtol=2e-5)
 
 
 @torch.inference_mode()
