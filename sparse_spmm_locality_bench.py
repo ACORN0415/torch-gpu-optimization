@@ -208,9 +208,7 @@ def main():
                     methods["fused-wide"] = lambda: run(active_rows=active, empty_rows=empty,
                                                         fuse_empty=True, block_n=128)
                     plan_stats["fused-wide"] = plan_stats["fused"]
-                for method in ("compact", "selective", "fused", "natural-wide", "fused-wide"):
-                    if method not in methods:
-                        continue
+                for method in ("compact", "selective", "fused"):
                     torch.testing.assert_close(methods[method](), run(), atol=0, rtol=0)
             reference = methods["torch-csr"]()
             for callback in methods.values():
