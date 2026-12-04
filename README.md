@@ -276,3 +276,23 @@ On RTX 3080, the selected path reduced median CUDA Graph time in all ten eligibl
 [RTX 3080 transition data](results/rtx3080/tile-policy/transition/) · [Held-out validation](results/rtx3080/tile-policy/held-out/)
 
 The [matched 3080/4090 crossover results](results/rtx3080/tile-policy/crossover/README.md) show that graph timing at 576 and 640 tokens depends on routing distribution on both GPUs. The runtime policy is unchanged.
+
+### Real Granite MoE checkpoint validation
+
+The harness runs the public [Granite 3.0 1B A400M Instruct](https://huggingface.co/ibm-granite/granite-3.0-1b-a400m-instruct) checkpoint with its original router, attention, and generation code. It compares the upstream expert implementation with this project's ordered FP16, column-chunked FP16, atomic FP16, W8A16, and native W8A8 experts. Model and [WikiText test data](https://huggingface.co/datasets/Salesforce/wikitext) revisions are pinned in `granite_prepare.py`.
+
+Use a Python 3.10 environment with PyTorch 2.14.1+cu126 and Triton 3.8.0 on both GPUs. Extra dependencies can be isolated from the existing benchmark environment as shown. The checkpoint is downloaded once and reused for all modes.
+
+```bash
+mkdir -p results/local
+.venv/bin/python -m pip install --target results/local/granite-deps \
+  'transformers==5.20.0' 'tokenizers==0.23.3' 'huggingface-hub==2.5.0' \
+  'pyarrow==25.0.0' 'safetensors==0.8.0'
+export PYTHONPATH="$PWD/results/local/granite-deps"
+HF_HUB_DISABLE_XET=1 .venv/bin/python granite_prepare.py results/local/granite-input
+bash granite_validate.sh results/local/granite-input results/local/granite-validation
+```
+
+Each mode runs in a separate process. The default evaluates 8,192 WikiText tokens. The latency samples cover 128/512-token prefill and greedy generation of 12 tokens from a 128-token prompt, including prefill. The measured allocator footprint is PyTorch CUDA memory within the process. WikiText perplexity covers the sampled text; the greedy run uses one prompt.
+
+[RTX 3080 real-model results](results/rtx3080/granite-moe/README.md) cover all six modes. Column-chunked FP16 preserved all 8,192 ordered next-token choices and traded latency for a smaller workspace. W8A16 saved 1,146 MiB of resident model memory. The native W8A8 path is opt-in and had higher latency and perplexity than W8A16 in this run.

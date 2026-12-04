@@ -275,3 +275,23 @@ RTX 3080에서 자동 선택이 적용된 별도 검증 10개 조건 모두 CUDA
 [RTX 3080 전환 구간 측정](results/rtx3080/tile-policy/transition/) · [별도 입력 검증](results/rtx3080/tile-policy/held-out/)
 
 [3080·4090 동일 조건 전환 구간 비교](results/rtx3080/tile-policy/crossover/README.md)에서 두 GPU 모두 576·640토큰의 CUDA Graph 타일 순위가 라우팅 분포에 따라 달랐습니다. 자동 선택 규칙은 그대로 유지했습니다.
+
+### 실제 Granite MoE 체크포인트 검증
+
+공개 [Granite 3.0 1B A400M Instruct](https://huggingface.co/ibm-granite/granite-3.0-1b-a400m-instruct)의 라우터, 어텐션, 생성 코드를 그대로 사용하고 전문가 연산만 교체합니다. 원본 모델의 전문가 경로와 이 프로젝트의 FP16 고정 순서·열 분할·원자적 합산, W8A16, 네이티브 W8A8을 비교합니다. 모델과 [WikiText 테스트 데이터](https://huggingface.co/datasets/Salesforce/wikitext)의 리비전은 `granite_prepare.py`에 고정했습니다.
+
+두 GPU에서 Python 3.10, PyTorch 2.14.1+cu126, Triton 3.8.0을 사용합니다. 아래처럼 기존 벤치마크 환경을 유지하면서 추가 라이브러리를 별도 디렉터리에 설치할 수 있습니다. 모델은 한 번만 내려받아 모든 경로에서 재사용합니다.
+
+```bash
+mkdir -p results/local
+.venv/bin/python -m pip install --target results/local/granite-deps \
+  'transformers==5.20.0' 'tokenizers==0.23.3' 'huggingface-hub==2.5.0' \
+  'pyarrow==25.0.0' 'safetensors==0.8.0'
+export PYTHONPATH="$PWD/results/local/granite-deps"
+HF_HUB_DISABLE_XET=1 .venv/bin/python granite_prepare.py results/local/granite-input
+bash granite_validate.sh results/local/granite-input results/local/granite-validation
+```
+
+모드는 서로 다른 프로세스에서 실행합니다. 기본값으로 WikiText 8,192토큰의 perplexity를 측정합니다. 속도 측정은 128·512토큰 프리필과 128토큰 프롬프트에서 12토큰을 생성하는 전체 시간입니다. 메모리 수치는 프로세스의 PyTorch CUDA 할당량이며, 생성 비교는 프롬프트 한 건을 대상으로 합니다.
+
+[RTX 3080 실제 모델 결과](results/rtx3080/granite-moe/README.md)에 여섯 경로를 모두 기록했습니다. 열 분할 FP16은 고정 순서 경로와 8,192개 토큰 선택이 모두 일치했고, 실행 시간 대신 임시 메모리를 줄였습니다. W8A16은 모델 상주 메모리를 1,146 MiB 줄였습니다. 네이티브 W8A8은 이번 실행에서 W8A16보다 느리고 perplexity가 높아 선택 옵션으로 둡니다.
