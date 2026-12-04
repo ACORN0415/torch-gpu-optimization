@@ -22,8 +22,10 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--phase", type=int, default=1)
     parser.add_argument("--width", type=int, default=64)
+    split_configs = {"split-2-1": (2, 1), "split-2-2": (2, 2), "split-4-1": (4, 1), "split-4-2": (4, 2)}
+    parser.add_argument("--split-sweep", action="store_true")
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr"))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -88,6 +90,11 @@ def main():
         "csr2": lambda: csr_spmm(offsets, columns, values32, dense32, num_warps=2),
         "torch-csr": lambda: matrix @ dense32,
     }
+    if args.split_sweep or args.profile in split_configs:
+        for name, (tc, csr) in split_configs.items():
+            methods[name] = lambda tc=tc, csr=csr: hybrid_spmm(
+                offsets, columns, values, dense, compact_plan, num_warps=tc, residual_warps=csr,
+            )
     expected = methods["torch-csr"]()
     max_error = {}
     for name, method in methods.items():

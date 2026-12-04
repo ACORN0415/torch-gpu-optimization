@@ -151,9 +151,10 @@ def prepare_spmm_weights(offsets, values, plan):
 
 @triton.jit
 def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
-                  residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None, COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False):
+                  residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None, COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False,
+                  ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False):
     pid = tl.program_id(0)
-    if pid < tile_count:
+    if ONLY_TILES or (not ONLY_RESIDUAL and pid < tile_count):
         dense_tile = pid.to(tl.int64)
         row = tl.arange(0, 16)
         k = tl.arange(0, 64)
@@ -184,13 +185,14 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                            N, 64, 8, 0, True)
 
 
-def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4):
+def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None):
     """Multiply finite low-precision operands with FP32 output.
 
     Supply the unmodified plan prepared from these CSR indices. Columns
     must be within the dense operand, and values follow CSR order. With a
     prepared plan, values and the prepared weights must represent the same
-    fixed CSR values.
+    fixed CSR values. Supplying residual_warps uses independent launches
+    and warp counts for the two disjoint row groups.
     """
     if (dense.ndim != 2 or values.shape != columns.shape or columns.ndim != 1
             or offsets.ndim != 1 or not offsets.numel() or not dense.is_cuda
@@ -202,6 +204,8 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4):
         raise ValueError("Expected contiguous CUDA CSR inputs, low-precision operands and a matching plan")
     if type(num_warps) is not int or num_warps not in (2, 4):
         raise ValueError("Expected two or four warps")
+    if residual_warps is not None and (type(residual_warps) is not int or residual_warps not in (1, 2, 4)):
+        raise ValueError("Expected one, two or four residual warps")
     rows, width = offsets.numel() - 1, dense.shape[1]
     windows = plan.bases.numel()
     if (plan.bases.ndim != 1 or plan.residual.ndim != 1
@@ -211,11 +215,24 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4):
         raise ValueError("Invalid row tile plan or output width")
     result = torch.empty((rows, width), dtype=torch.float32, device=dense.device)
     if result.numel():
+        channels = triton.cdiv(width, 64)
+        residual = plan.residual.numel()
+        operands = (offsets, columns, values, dense, result, plan.bases, plan.neighbors,
+                    plan.mapping, plan.residual)
+        layout = (rows, width, plan.tile_rows if plan.tile_rows.numel() else None,
+                  plan.mapping.dtype == torch.int8, plan.mapping.dtype == values.dtype)
         with torch.cuda.device(dense.device):
-            _hybrid_spmm[(plan.bases.numel() + plan.residual.numel(), triton.cdiv(width, 64))](
-                offsets, columns, values, dense, result, plan.bases, plan.neighbors,
-                plan.mapping, plan.residual, windows, rows, width,
-                plan.tile_rows if plan.tile_rows.numel() else None, plan.mapping.dtype == torch.int8, plan.mapping.dtype == values.dtype,
-                num_warps=num_warps,
-            )
+            if residual_warps is None:
+                _hybrid_spmm[(windows + residual, channels)](
+                    *operands, windows, *layout, num_warps=num_warps,
+                )
+            else:
+                if windows:
+                    _hybrid_spmm[(windows, channels)](
+                        *operands, windows, *layout, ONLY_TILES=True, num_warps=num_warps,
+                    )
+                if residual:
+                    _hybrid_spmm[(residual, channels)](
+                        *operands, 0, *layout, ONLY_RESIDUAL=True, num_warps=residual_warps,
+                    )
     return result
