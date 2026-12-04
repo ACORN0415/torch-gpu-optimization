@@ -14,11 +14,11 @@ from residual_rms_norm import prepare_residual_rms_norm
 
 EPS = 1e-6
 SCALE = 0.22
-SHAPES = ((1, 2048), (16, 4096), (128, 4096), (512, 2048), (3, 73), (512, 73), (2048, 256))
+SHAPES = ((1, 2048), (16, 4096), (128, 4096), (512, 2048), (3, 73), (512, 73), (2048, 256), (2048, 4096))
 GROUPS = {"triton-rows2": 2, "triton-rows4": 4}
 WARP_TILES = {f"triton-rows{rows}-w{warps}": (rows, warps)
               for rows in (1, 2, 4) for warps in (1, 2)}
-METHODS = ("torch-eager", "torch-compiled", "torch-out", "triton-prepared", *GROUPS, *WARP_TILES)
+METHODS = ("torch-eager", "torch-compiled", "torch-out", "triton-prepared", "triton-normalized", *GROUPS, *WARP_TILES)
 
 
 def eager(update, residual, weight):
@@ -26,6 +26,10 @@ def eager(update, residual, weight):
     fp32 = combined.float()
     normalized = fp32 * torch.rsqrt(fp32.square().mean(dim=-1, keepdim=True) + EPS)
     return combined, normalized.to(combined.dtype) * weight
+
+
+def eager_normalized(update, residual, weight):
+    return eager(update, residual, weight)[1]
 
 
 def operands(shape, dtype):
@@ -81,16 +85,20 @@ def main():
     parser.add_argument("--profile-case", type=int, choices=range(len(SHAPES)), default=1)
     parser.add_argument("--profile-dtype", choices=("fp16", "bf16"), default="fp16")
     parser.add_argument("--warp-sweep", action="store_true")
+    parser.add_argument("--normalized-only", action="store_true")
     args = parser.parse_args()
+    normalized_only = args.normalized_only or args.profile == "triton-normalized"
+    if normalized_only and (args.warp_sweep or args.profile in (*GROUPS, *WARP_TILES)):
+        parser.error("Normalized-only mode compares single-row variants")
     sweep_warps = args.warp_sweep or args.profile in WARP_TILES
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(962 + args.phase)
     torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, 2 * len(SHAPES))
-    compiled = (torch.compile(eager, fullgraph=True, dynamic=False,
+    compiled = (torch.compile(eager_normalized if normalized_only else eager, fullgraph=True, dynamic=False,
                               options={"emulate_precision_casts": True})
                 if args.profile in (None, "torch-compiled") else None)
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
-                phase=args.phase, profile=args.profile, scale=SCALE, epsilon=EPS, warp_sweep=sweep_warps,
+                phase=args.phase, profile=args.profile, scale=SCALE, epsilon=EPS, warp_sweep=sweep_warps, normalized_only=normalized_only,
                 profile_shape=SHAPES[args.profile_case] if args.profile else None,
                 profile_dtype=args.profile_dtype if args.profile else None,
                 compiled_emulates_precision_casts=True,
@@ -106,10 +114,13 @@ def main():
         profile_dtype = torch.float16 if args.profile_dtype == "fp16" else torch.bfloat16
         for dtype in ((profile_dtype,) if args.profile else (torch.float16, torch.bfloat16)):
             check_edges(dtype)
-            for rows, width in ((SHAPES[args.profile_case],) if args.profile else SHAPES):
+            cases = (SHAPES[args.profile_case],) if args.profile else SHAPES[:-1]
+            if normalized_only and not args.profile:
+                cases = (SHAPES[0], SHAPES[1], SHAPES[3], SHAPES[-1])
+            for rows, width in cases:
                 update, residual, weight = inputs = operands((rows, width), dtype)
-                combined, out = torch.empty_like(update), torch.empty_like(update)
-                staged = torch.empty_like(update)
+                staged, out = torch.empty_like(update), torch.empty_like(update)
+                combined = staged if normalized_only else torch.empty_like(update)
                 fp32, squares = torch.empty_like(update, dtype=torch.float32), torch.empty_like(update, dtype=torch.float32)
                 inv = fp32.new_empty((rows, 1))
 
@@ -123,15 +134,22 @@ def main():
                     fp32.mul_(inv)
                     out.copy_(fp32)
                     out.mul_(weight)
-                    return combined, out
+                    return out if normalized_only else (combined, out)
 
                 methods = {
                     "torch-eager": lambda: eager(*inputs),
                     "torch-out": torch_out,
                     "triton-prepared": prepare_residual_rms_norm(*inputs, scale=SCALE),
                 }
-                for name, count in GROUPS.items():
-                    methods[name] = prepare_residual_rms_norm(*inputs, scale=SCALE, rows_per_program=count)
+                if normalized_only:
+                    both = methods["triton-prepared"]
+                    methods["triton-prepared"] = lambda: both()[1]
+                    methods["triton-normalized"] = prepare_residual_rms_norm(*inputs, scale=SCALE,
+                                                                            return_combined=False)
+                    methods["torch-eager"] = lambda: eager_normalized(*inputs)
+                else:
+                    for name, count in GROUPS.items():
+                        methods[name] = prepare_residual_rms_norm(*inputs, scale=SCALE, rows_per_program=count)
                 if sweep_warps:
                     for name, (count, warps) in WARP_TILES.items():
                         methods[name] = prepare_residual_rms_norm(*inputs, scale=SCALE,
@@ -140,12 +158,16 @@ def main():
                     methods["torch-compiled"] = lambda: compiled(*inputs)
                 expected_sum, expected_norm = eager(*inputs)
                 for label, method in methods.items():
-                    actual_sum, actual_norm = method()
-                    torch.testing.assert_close(actual_sum.view(torch.int16), expected_sum.view(torch.int16),
-                                               atol=0, rtol=0)
+                    if normalized_only:
+                        actual_norm = method()
+                        sum_diff = ""
+                    else:
+                        actual_sum, actual_norm = method()
+                        torch.testing.assert_close(actual_sum.view(torch.int16), expected_sum.view(torch.int16),
+                                                   atol=0, rtol=0)
+                        sum_diff = (actual_sum.view(torch.int16) != expected_sum.view(torch.int16)).sum().item()
                     torch.testing.assert_close(actual_norm, expected_norm, atol=0.01, rtol=0.015)
-                    quality.writerow((rows, width, str(dtype), label,
-                                      (actual_sum.view(torch.int16) != expected_sum.view(torch.int16)).sum().item(),
+                    quality.writerow((rows, width, str(dtype), label, sum_diff,
                                       (actual_norm.float() - expected_norm.float()).abs().max().item()))
                 if args.profile:
                     torch.cuda.synchronize()

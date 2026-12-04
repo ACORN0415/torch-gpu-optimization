@@ -11,10 +11,11 @@ from linear_splitk import _storage_alias
 
 
 @triton.jit
-def _combine_tile(val, skip, combined, index, valid, SCALE: tl.constexpr):
-    scaled = (val * SCALE).to(combined.dtype.element_ty).to(tl.float32)
-    rounded = (skip + scaled).to(combined.dtype.element_ty)
-    tl.store(combined + index, rounded, valid)
+def _combine_tile(val, skip, combined, index, valid, SCALE: tl.constexpr, DTYPE: tl.constexpr):
+    scaled = (val * SCALE).to(DTYPE).to(tl.float32)
+    rounded = (skip + scaled).to(DTYPE)
+    if combined is not None:
+        tl.store(combined + index, rounded, valid)
     return rounded.to(tl.float32)
 
 
@@ -41,7 +42,7 @@ def _rms_norm(x, w, out, residual, combined, D: tl.constexpr, BLOCK: tl.constexp
         val = tl.load(x + index, lane < D, 0).to(tl.float32)
     if ADD_RESIDUAL:
         skip = tl.load(residual + index, lane < D, 0).to(tl.float32)
-        val = _combine_tile(val, skip, combined, index, lane < D, SCALE)
+        val = _combine_tile(val, skip, combined, index, lane < D, SCALE, out.dtype.element_ty)
     weight = tl.load(w + lane, lane < D, 0).to(tl.float32)
     _normalize_tile(val, weight, out, index, lane < D, D, EPS, 0)
 
@@ -55,14 +56,17 @@ def _rms_norm_group(x, w, out, residual, combined, rows, D: tl.constexpr,
     valid = (row[:, None] < rows) & (lane[None, :] < D)
     val = tl.load(x + index, valid, 0).to(tl.float32)
     skip = tl.load(residual + index, valid, 0).to(tl.float32)
-    val = _combine_tile(val, skip, combined, index, valid, SCALE)
+    val = _combine_tile(val, skip, combined, index, valid, SCALE, out.dtype.element_ty)
     weight = tl.load(w + lane, lane < D, 0).to(tl.float32)
     _normalize_tile(val, weight[None, :], out, index, valid, D, EPS, 1)
 
 
 def prepare_residual_rms_norm(update, residual, weight, *, eps=1e-6, scale=1.0,
-                              combined=None, out=None, rows_per_program=1, num_warps=4):
-    """Bind 2D CUDA inputs and return a reusable callable producing both outputs.
+                              combined=None, out=None, rows_per_program=1, num_warps=4, return_combined=True):
+    """Bind 2D CUDA inputs and return a reusable callable.
+
+    By default it returns (combined, normalized). With return_combined=False
+    it only returns the normalized output and does not store the residual sum.
 
     Update, residual and weight may change values in place. Keep the binding
     and storage alive until work finishes. Order accesses across streams.
@@ -77,22 +81,28 @@ def prepare_residual_rms_norm(update, residual, weight, *, eps=1e-6, scale=1.0,
         raise ValueError("Expected 1, 2 or 4 rows per program")
     if type(num_warps) is not int or num_warps not in (1, 2, 4):
         raise ValueError("Expected 1, 2 or 4 warps per program")
-    if combined is None:
+    if not return_combined and combined is not None:
+        raise ValueError("A combined output buffer requires return_combined=True")
+    if return_combined and combined is None:
         combined = torch.empty_like(update)
     if out is None:
         out = torch.empty_like(update)
-    tensors = (update, residual, weight, combined, out)
-    if (combined.shape != update.shape or out.shape != update.shape
+    tensors = (update, residual, weight, out)
+    if (out.shape != update.shape
             or any(t.device != update.device or t.dtype != update.dtype or not t.is_contiguous() for t in tensors)
-            or any(_storage_alias(combined, tensor) for tensor in (update, residual, weight, out))
             or any(_storage_alias(out, tensor) for tensor in (update, residual, weight))):
         raise ValueError("Expected contiguous same-dtype operands and independent output storage")
-    result = (combined, out)
+    if combined is not None and (
+        combined.shape != update.shape or combined.device != update.device or combined.dtype != update.dtype
+        or not combined.is_contiguous() or any(_storage_alias(combined, tensor) for tensor in tensors)
+    ):
+        raise ValueError("Expected an independent, contiguous residual sum buffer matching the input")
+    result = (combined, out) if return_combined else out
     rows, width = update.shape
     if not rows:
         return lambda: result
     device = update.device
-    tensors = (update.detach(), weight.detach(), out.detach(), residual.detach(), combined.detach())
+    tensors = (update.detach(), weight.detach(), out.detach(), residual.detach(), combined.detach() if combined is not None else None)
     block = triton.next_power_of_2(width)
     if rows_per_program == 1:
         args = (*tensors, width, block, eps, True, scale)
