@@ -40,3 +40,5 @@ done
 [64- and 128-key tiles on public CSR masks](wide-key-tiles/)
 
 [Adaptive key tile groups](variable-key-tiles/)
+
+[Edge minimum sweep on public CSR masks](density-threshold/)
