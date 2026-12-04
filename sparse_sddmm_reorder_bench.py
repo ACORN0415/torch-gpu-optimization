@@ -1,0 +1,124 @@
+"""Benchmark bipartite RCM tile scheduling for static CSR SDDMM."""
+
+import argparse
+import csv
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+from time import perf_counter
+
+import numpy as np
+import torch
+import triton
+from scipy import sparse
+from scipy.sparse.csgraph import reverse_cuthill_mckee
+
+from grouped_gemm_schedule_bench import capture, sample
+from sparse_sddmm import sampled_dot
+from sparse_sddmm_hybrid import make_hybrid_plan, sampled_dot_hybrid
+from sparse_spmm_locality_bench import load_matrix
+
+
+def synthetic(n, seed):
+    rng = torch.Generator().manual_seed(seed)
+    rows = torch.randperm(n, generator=rng).repeat_interleave(16)
+    cols = torch.randperm(n, generator=rng).reshape(-1, 1, 16).expand(-1, 16, -1).reshape(-1)
+    return sparse.csr_matrix((np.ones(len(rows), dtype=np.int8), (rows.numpy(), cols.numpy())), shape=(n, n))
+
+
+def orders(matrix):
+    graph = sparse.bmat([[None, matrix], [matrix.T, None]], format="csr")
+    walk = reverse_cuthill_mckee(graph, symmetric_mode=True)
+    m, _ = matrix.shape
+    return torch.from_numpy(walk[walk < m].copy()).int(), torch.from_numpy((walk[walk >= m] - m).copy()).int()
+
+
+def reference(a, b, rows, cols):
+    return torch.cat([(a[r].double() * b[c].double()).sum(dim=-1).float()
+                      for r, c in zip(rows.split(16384), cols.split(16384))])
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--matrix", type=Path)
+    parser.add_argument("--phase", type=int, default=0)
+    parser.add_argument("--profile", choices=("edge", "natural", "rcm"))
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    torch.set_num_threads(2)
+    torch.manual_seed(1207 + args.phase)
+    if args.matrix:
+        offsets, cols, _, shape = load_matrix(args.matrix)
+        m, n = shape
+        matrix = sparse.csr_matrix((np.ones(len(cols), dtype=np.int8), cols.numpy(), offsets.numpy()), shape=shape)
+        fingerprint = hashlib.sha256(args.matrix.read_bytes()).hexdigest()
+    else:
+        m = n = 4096
+        matrix = synthetic(m, 500 + args.phase)
+        offsets, cols = torch.from_numpy(matrix.indptr).int(), torch.from_numpy(matrix.indices).int()
+        fingerprint = None
+    env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
+               phase=args.phase, profile=args.profile, rows=m, columns=n, nnz=len(cols),
+               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint,
+               commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+    (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
+    rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
+    cols_gpu = cols.cuda()
+    torch.cuda.synchronize()
+    start = perf_counter()
+    natural = make_hybrid_plan(offsets, cols, (m, n)).to("cuda")
+    torch.cuda.synchronize()
+    natural_us = (perf_counter() - start) * 1e6
+    start = perf_counter()
+    row_order, col_order = orders(matrix)
+    rcm = make_hybrid_plan(offsets, cols, (m, n), row_order=row_order, col_order=col_order).to("cuda")
+    torch.cuda.synchronize()
+    rcm_us = (perf_counter() - start) * 1e6
+    a, b = (torch.randn((count, 128), dtype=torch.bfloat16, device="cuda") for count in (m, n))
+    expected = reference(a, b, rows, cols_gpu)
+    methods = {
+        "edge": lambda: sampled_dot(a, b, rows, cols_gpu),
+        "natural": lambda: sampled_dot_hybrid(a, b, natural),
+        "rcm": lambda: sampled_dot_hybrid(a, b, rcm),
+    }
+    plans = {"natural": (natural, natural_us), "rcm": (rcm, rcm_us)}
+    with (args.out / "plan.csv").open("w", newline="") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(("method", "tiles", "tail_nnz", "plan_bytes", "prepare_us", "max_abs"))
+        for name, run in methods.items():
+            actual = run()
+            torch.testing.assert_close(actual, expected, atol=2e-5, rtol=2e-5)
+            plan, prepare = plans.get(name, (None, 0))
+            stats = ((plan.blocks.shape[0], plan.tail_rows.numel(), plan.nbytes)
+                     if plan is not None else (0, len(cols), rows.numel() * 4))
+            writer.writerow((name, *stats, round(prepare, 2), (actual - expected).abs().max().item()))
+    if args.profile:
+        torch.cuda.synchronize()
+        torch.cuda.profiler.start()
+        try:
+            for _ in range(32):
+                methods[args.profile]()
+            torch.cuda.synchronize()
+        finally:
+            torch.cuda.profiler.stop()
+        return
+    graphs = {name: capture(run) for name, run in methods.items()}
+    x, y = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    names = tuple(methods)
+    with (args.out / "latency.csv").open("w", newline="") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(("method", "clock", "repeat", "us"))
+        for clock in ("graph-gpu", "eager-wall"):
+            for repeat in range(2 * len(names)):
+                pivot = (args.phase + repeat) % len(names)
+                for name in names[pivot:] + names[:pivot]:
+                    run = graphs[name].replay if clock == "graph-gpu" else methods[name]
+                    writer.writerow((name, clock, repeat + 1, round(sample(run, clock, 12, x, y), 4)))
+    print(env["matrix"], len(cols), natural.blocks.shape[0], rcm.blocks.shape[0], "passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()
