@@ -35,10 +35,16 @@ ATTENTION_SPLITS = {
 
 
 ATTENTION_PACKS = {
-    "attention-pack2-v64": (2, 4, 64),
-    "attention-pack4-v64": (4, 4, 64),
-    "attention-pack4-w2-v64": (4, 2, 64),
-    "attention-pack4-v16": (4, 4, 16),
+    "attention-pack2-v64": (2, 4, 64, 16),
+    "attention-pack4-v64": (4, 4, 64, 16),
+    "attention-pack4-w2-v64": (4, 2, 64, 16),
+    "attention-pack4-v16": (4, 4, 16, 16),
+}
+
+
+ATTENTION_PACK_LIMITS = {
+    f"attention-pack4-w{warps}-v{tile}-d{degree}": (4, warps, tile, degree)
+    for warps, tile in ((2, 64), (4, 16)) for degree in (4, 8, 32, 64)
 }
 
 
@@ -166,7 +172,7 @@ def check_attention():
 
 
 def check_attention_packing():
-    lengths = (0, 1, 1, 5, 4, 0, 17, 16, 1)
+    lengths = (0, 1, 1, 5, 4, 0, 17, 16, 1, 35, 65)
     offsets_cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
     plan = make_row_buckets(offsets_cpu).to("cuda")
     offsets = offsets_cpu.cuda()
@@ -175,10 +181,10 @@ def check_attention_packing():
     b = torch.randn((9, 17), device="cuda", dtype=torch.float16)
     values = torch.randn((9, 19), device="cuda")
     empty = torch.tensor((0, 5), device="cuda", dtype=torch.int32)
-    for packed in (2, 4):
+    for packed, degree in ((2, 4), (4, 16), (4, 32), (4, 64)):
         def run():
             return sampled_csr_attention(a, b, values, offsets, cols, plan, empty_rows=empty,
-                                         block_v=16, rows_per_cta=packed)
+                                         block_v=16, rows_per_cta=packed, pack_degree=degree)
 
         run()
         graph = torch.cuda.CUDAGraph()
@@ -198,8 +204,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS))
+    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
+    parser.add_argument("--attention-pack-limit-sweep", action="store_true")
     parser.add_argument("--attention-pack-sweep", action="store_true")
     parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
@@ -211,11 +218,13 @@ def main():
         parser.error("--value-width must be positive")
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
     split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
-    pack_sweep = args.attention_pack_sweep or args.profile in ATTENTION_PACKS
+    pack_limits = args.attention_pack_limit_sweep or args.profile in ATTENTION_PACK_LIMITS
+    pack_sweep = pack_limits or args.attention_pack_sweep or args.profile in ATTENTION_PACKS
+    packs = {**ATTENTION_PACKS, **ATTENTION_PACK_LIMITS} if pack_limits else ATTENTION_PACKS
     if (tile_sweep or split_sweep or pack_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
     attention = args.attention or tile_sweep or split_sweep or pack_sweep or args.profile in ATTENTION_METHODS
-    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS):
+    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -288,10 +297,10 @@ def main():
                     num_warps=warps, block_v=tile, split_degree=degree,
                 )
         if pack_sweep:
-            for name, (packed, warps, tile) in ATTENTION_PACKS.items():
-                methods[name] = lambda packed=packed, warps=warps, tile=tile: sampled_csr_attention(
+            for name, (packed, warps, tile, degree) in packs.items():
+                methods[name] = lambda packed=packed, warps=warps, tile=tile, degree=degree: sampled_csr_attention(
                     a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
-                    num_warps=warps, block_v=tile, rows_per_cta=packed,
+                    num_warps=warps, block_v=tile, rows_per_cta=packed, pack_degree=degree,
                 )
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
@@ -300,7 +309,7 @@ def main():
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
                     for name, (warps, tile) in ATTENTION_TILES.items()
                 } if tile_sweep else {},
-                attention_packs=ATTENTION_PACKS if pack_sweep else {},
+                attention_packs=packs if pack_sweep else {},
                 attention_splits={
                     name: {
                         "boundary": degree, "low_warps": warps, "high_warps": 4,

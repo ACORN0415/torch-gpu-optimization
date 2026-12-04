@@ -118,7 +118,7 @@ def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
 
 @triton.jit
 def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
-                      TILES: tl.constexpr, R: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
+                      TILES: tl.constexpr, R: tl.constexpr, LIMIT: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
                       N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
                       empty_rows, empty_count, active_grid):
     pid = tl.program_id(0)
@@ -128,7 +128,7 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
         grid_end = grid_ends[band]
         row_end = row_ends[band]
         if (pid >= grid_begin) & (pid < grid_end):
-            if TILES[band] <= 16:
+            if TILES[band] <= LIMIT:
                 index = row_begin + (pid - grid_begin).to(tl.int64) * R
                 _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, row_end,
                                    R, TILES[band], K, F, N, V, SCALE)
@@ -281,7 +281,8 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
     return result
 
 
-def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None, rows_per_cta=1):
+def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None,
+                          rows_per_cta=1, pack_degree=16):
     """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous FP32 and use the
@@ -293,7 +294,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     With split_degree, degree bands above the threshold use a separate
     four-warp launch. Other bands use num_warps. Empty rows are filled once.
     rows_per_cta optionally packs up to four rows per CTA in degree bands
-    of capacity 16 or less. Packing uses a single attention launch and
+    whose capacity is at most pack_degree. Packing uses a single launch and
     cannot be combined with split_degree. Large packed tiles retain one row
     per CTA. This is a forward-only operator.
     """
@@ -320,6 +321,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         raise ValueError("Expected a supported degree band boundary")
     if type(rows_per_cta) is not int or rows_per_cta not in (1, 2, 4):
         raise ValueError("Expected one, two or four rows per CTA")
+    if type(pack_degree) is not int or pack_degree not in (4, 8, 16, 32, 64):
+        raise ValueError("Expected a packing degree limit of 4, 8, 16, 32 or 64")
     if rows_per_cta != 1 and split_degree is not None:
         raise ValueError("Choose either row packing or degree splitting")
     width = values.shape[1]
@@ -338,13 +341,12 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     out = allocate(shape, device=a.device, dtype=torch.float32)
     empty_count = empty_rows.numel() if empty_rows is not None else 0
     zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
-    if (rows_per_cta != 1 and plan.bands and plan.bands[0][0] <= 16
-            and min(16, _row_tile(plan.max_degree, plan.nnz)) * rows_per_cta
-            * max(feature_tile, value_tile) <= 32768):
+    pack_limit = min(pack_degree, 32768 // (rows_per_cta * max(feature_tile, value_tile)))
+    if rows_per_cta != 1 and plan.bands and plan.bands[0][0] <= pack_limit:
         tiles, row_ends, grid_ends = [], [], []
         grid = 0
         for tile, begin, count in plan.bands:
-            packed = rows_per_cta if tile <= 16 else 1
+            packed = rows_per_cta if tile <= pack_limit else 1
             grid += triton.cdiv(count, packed)
             tiles.append(tile)
             row_ends.append(begin + count)
@@ -352,7 +354,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         with torch.cuda.device(a.device):
             _packed_attention[(grid + zero_tiles,)](
                 a, b, values, offsets, cols, out, plan.row_ids, tuple(row_ends), tuple(grid_ends),
-                tuple(tiles), rows_per_cta, a.shape[1], feature_tile, width, value_tile,
+                tuple(tiles), rows_per_cta, pack_limit, a.shape[1], feature_tile, width, value_tile,
                 a.shape[1]**-0.5, empty_rows if zero_tiles else None, empty_count, grid,
                 num_warps=num_warps,
             )
