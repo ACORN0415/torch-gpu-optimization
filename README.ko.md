@@ -317,3 +317,5 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 [RTX 3080 Granite 프리필 타일 실험](results/rtx3080/granite-moe/prefill-tiles/README.md)에서 고정 타일이 일부 프롬프트를 개선했습니다. 새 프롬프트에서 자동 선택 경로의 개선은 재현되지 않아 Granite 크기에는 기존 기본 타일을 유지합니다.
 
 [작은 배치 Linear + GELU 검증](results/rtx3080/linear-gelu/README.md)에서는 Triton 융합과 PyTorch eager·고정 shape autotune을 비교했습니다. FP16 한 조건에서 CUDA Graph 지연 개선이 반복됐고, 프로파일링한 조건에서는 컴파일러도 Triton과 동일하게 커널 하나와 출력 버퍼 하나를 사용했습니다.
+
+[RTX 3080 MoE 가중치 양자화와 torchao 비교](results/rtx3080/granite-moe/torchao/README.md)에서 같은 Granite 가중치와 라우팅으로 grouped 경로와 전문가별 경로를 비교했습니다. 전체 모델의 packed INT4는 상주 할당량을 890–962 MiB로 줄였고, W8A16 대비 512토큰 프리필 지연과 WikiText perplexity가 높았습니다.

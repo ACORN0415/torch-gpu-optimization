@@ -320,3 +320,5 @@ On the RTX 4090, `single_token_gemv="ordered"` reused grouped projection accumul
 The [RTX 3080 Granite prefill tile study](results/rtx3080/granite-moe/prefill-tiles/README.md) found modest fixed-tile gains on some prompts. Automatic selection did not reproduce them on new prompts, so the Granite shape uses the previous default.
 
 [Small-batch Linear + GELU](results/rtx3080/linear-gelu/README.md) compares a fused Triton prototype with PyTorch eager and fixed-shape autotuned compilation. One FP16 shape showed a repeatable graph latency gain. The compiler matched the prototype's kernel count and output-only allocation in the profiled shapes.
+
+[RTX 3080 MoE weight quantization and torchao](results/rtx3080/granite-moe/torchao/README.md) compares grouped and per-expert quantized paths using the same Granite weights and routing. Full-model packed INT4 cut resident allocation to 890–962 MiB, with a higher 512-token prefill latency and an increase in WikiText perplexity relative to W8A16.
