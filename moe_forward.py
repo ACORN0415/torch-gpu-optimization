@@ -169,7 +169,7 @@ def _chunked_down(activated, down, route, probabilities, width, config, scales, 
 def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, config=None,
                 scheduler="direct", fused_swiglu=False, down_config=None, fused_combine=False,
                 route_kernel_sort=False, weight_scales=None, int4_group=0, combine_chunk_cols=None,
-                auto_int8_tiles=False, activation_int8=False, single_token_gemv=False):
+                auto_int8_tiles=False, activation_int8=False, single_token_gemv=False, down_int4_group=None):
     """Return one output row per token, with FP32 weighted accumulation.
 
     Weights are [experts, hidden, 2*intermediate] and
@@ -184,6 +184,8 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     Set route_kernel_sort to use single-kernel routing for up to 512 assignments.
     Pass per-output scales for INT8 gate/up and down weights with direct scheduling.
     For packed INT4 weights, set int4_group and pass group-wise FP32 scales.
+    Override down_int4_group to configure down independently. A value of 0
+    selects INT8 weights with per-output scales when weight_scales is supplied.
     Set combine_chunk_cols to bound the ordered combine workspace by output columns.
     Set auto_int8_tiles to select tested W8A16 tiles for FP16 activations
     where no tiles are supplied.
@@ -204,15 +206,17 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     if single_token_gemv is not False and single_token_gemv is not True and single_token_gemv != "ordered":
         raise ValueError('single_token_gemv must be False, True, or "ordered"')
     hidden, intermediate = a.shape[1], gate_up.shape[2] // 2
-    expected_up, expected_down = (triton.cdiv(hidden, 2), triton.cdiv(intermediate, 2)) if int4_group else (
-        hidden, intermediate)
+    down_int4_group = int4_group if down_int4_group is None else down_int4_group
+    has_int4 = bool(int4_group or down_int4_group)
+    expected_up = triton.cdiv(hidden, 2) if int4_group else hidden
+    expected_down = triton.cdiv(intermediate, 2) if down_int4_group else intermediate
     if not intermediate or gate_up.shape[1] != expected_up or down.shape[1] != expected_down:
         raise ValueError("Incompatible expert projection dimensions")
     if scheduler not in ("direct", "mapped-down"):
         raise ValueError("Expected direct or mapped-down scheduling")
-    if int4_group and weight_scales is None:
+    if has_int4 and weight_scales is None:
         raise ValueError("INT4 mode requires group scales")
-    if activation_int8 and (weight_scales is None or int4_group or fused_combine or combine_chunk_cols is not None):
+    if activation_int8 and (weight_scales is None or has_int4 or fused_combine or combine_chunk_cols is not None):
         raise ValueError("W8A8 requires INT8 weights and the full ordered output combination")
     if weight_scales is not None and (scheduler != "direct" or len(weight_scales) != 2
                                       or any(scale is None for scale in weight_scales)):
@@ -226,14 +230,14 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     if fused_combine and scheduler != "direct":
         raise ValueError("Fused combine requires direct scheduling")
     if (auto_int8_tiles and not activation_int8 and a.shape[0] and a.dtype == torch.float16
-            and weight_scales is not None and not int4_group
+            and weight_scales is not None and not has_int4
             and config is None and down_config is None and fused_swiglu
             and not fused_combine and combine_chunk_cols is None):
         config = select_int8_tile(torch.cuda.get_device_name(a.device), a.shape[0],
                                   gate_up.shape[0], hidden, intermediate, expert_ids.shape[1])
     with torch.cuda.device(a.device):
         if (single_token_gemv and a.shape[0] == 1 and weight_scales is not None
-                and not activation_int8 and not int4_group and not fused_combine
+                and not activation_int8 and not has_int4 and not fused_combine
                 and combine_chunk_cols is None and fused_swiglu and route is None
                 and config is None and down_config is None
                 # Keep the whole-K reduction tile bounded; grouped GEMM tiles K.
@@ -264,19 +268,19 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
         probabilities = probabilities.contiguous()
         if combine_chunk_cols is not None and combine_chunk_cols < hidden:
             return _chunked_down(activated, down, route, probabilities, combine_chunk_cols,
-                                 config_down, scale_down, int4_group)
+                                 config_down, scale_down, down_int4_group)
         if fused_combine:
             accum = torch.zeros(a.shape, device=a.device, dtype=torch.float32)
             grouped_gemm_direct(activated, down, route.offsets, out=accum, config=config_down,
                                 combine_assignments=route.assignments, combine_weights=probabilities,
-                                weight_scales=scale_down, int4_group=int4_group)
+                                weight_scales=scale_down, int4_group=down_int4_group)
             del activated
             return accum.to(a.dtype)
         if scheduler == "direct":
             second_input, second_scales = quantize_activation_rows(activated) if activation_int8 else (activated, None)
             del activated
             second = grouped_gemm_direct(second_input, down, route.offsets, config=config_down,
-                                         weight_scales=scale_down, int4_group=int4_group,
+                                         weight_scales=scale_down, int4_group=down_int4_group,
                                          activation_scales=second_scales, activation_dtype=a.dtype)
             del second_input, second_scales
         else:

@@ -19,34 +19,40 @@ from moe_forward import moe_forward
 from moe_quantization import pack_int4_expert_weights, quantize_expert_weights
 
 
+INT4_MODES = ("int4", "int4-up", "int4-down")
+QUANTIZED_MODES = (*INT4_MODES, "int8", "w8a8", "gemv", "gemv-ordered")
+
+
+def pack_projection(weights, int4_group):
+    weights = weights.cuda()
+    return pack_int4_expert_weights(weights, int4_group) if int4_group else quantize_expert_weights(weights)
+
+
 class ProjectExperts(nn.Module):
     def __init__(self, original, mode, *, int4_group=64):
         super().__init__()
         up = original.gate_up_proj.detach().transpose(-1, -2)
         down = original.down_proj.detach().transpose(-1, -2)
         self.mode = mode
-        self.int4_group = int4_group
-        if mode in ("int4", "int8", "w8a8", "gemv", "gemv-ordered"):
-            if mode == "int4":
-                up, up_scale = pack_int4_expert_weights(up.cuda(), int4_group)
-                down, down_scale = pack_int4_expert_weights(down.cuda(), int4_group)
-            else:
-                up, up_scale = quantize_expert_weights(up.cuda())
-                down, down_scale = quantize_expert_weights(down.cuda())
+        self.up_group = int4_group if mode in ("int4", "int4-up") else 0
+        self.down_group = int4_group if mode in ("int4", "int4-down") else 0
+        if mode in QUANTIZED_MODES:
+            up, up_scale = pack_projection(up, self.up_group)
+            down, down_scale = pack_projection(down, self.down_group)
             self.register_buffer("up_scale", up_scale, persistent=False)
             self.register_buffer("down_scale", down_scale, persistent=False)
         self.register_buffer("up", up, persistent=False)
         self.register_buffer("down", down, persistent=False)
 
     def forward(self, hidden_states, expert_ids, probabilities):
-        scales = (self.up_scale, self.down_scale) if self.mode in ("int4", "int8", "w8a8", "gemv", "gemv-ordered") else None
+        scales = (self.up_scale, self.down_scale) if self.mode in QUANTIZED_MODES else None
         return moe_forward(
             hidden_states, self.up, self.down, expert_ids, probabilities,
             fused_swiglu=True, route_kernel_sort=True, weight_scales=scales,
             fused_combine=self.mode == "atomic",
             combine_chunk_cols=256 if self.mode == "chunked" else None,
             activation_int8=self.mode == "w8a8",
-            int4_group=self.int4_group if self.mode == "int4" else 0,
+            int4_group=self.up_group, down_int4_group=self.down_group,
             single_token_gemv="ordered" if self.mode == "gemv-ordered" else self.mode == "gemv",
         )
 
@@ -89,7 +95,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--corpus", type=Path, required=True)
-    parser.add_argument("--mode", choices=("upstream", "ordered", "chunked", "atomic", "int8", "w8a8", "int4"), required=True)
+    parser.add_argument("--mode", choices=("upstream", "ordered", "chunked", "atomic", "int8", "w8a8", *INT4_MODES), required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--int4-group", type=int, choices=(32, 64, 128), default=64)
     parser.add_argument("--eval-chunks", type=int, default=8)
@@ -132,7 +138,7 @@ def main():
         "expert_backend": getattr(model.config, "_experts_implementation", None),
         "model_resident_bytes": torch.cuda.memory_allocated(),
     }
-    if args.mode == "int4":
+    if args.mode in INT4_MODES:
         result["int4_group"] = args.int4_group
     result["quality"] = evaluate(model, ids, args.eval_chunks, length)
     print("WikiText sample NLL:", result["quality"]["nll"], flush=True)
