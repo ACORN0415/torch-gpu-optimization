@@ -94,7 +94,7 @@ def make_segment_plan(offsets, size, *, long_rows_only=False):
 
 
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
-             block_k=8, num_warps=4, row_order=None, active_rows=None, empty_rows=None, fuse_empty=False):
+             block_k=8, num_warps=4, block_n=64, row_order=None, active_rows=None, empty_rows=None, fuse_empty=False):
     """Multiply valid GPU CSR by a contiguous FP32 dense matrix, forward only.
 
     Indices and offsets must satisfy CSR invariants. A segment plan must be
@@ -121,7 +121,8 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
         raise ValueError("Incompatible CUDA CSR SpMM tensors or segment plan")
     if (type(block_k) is not int or block_k not in (8, 16, 32)
             or type(num_warps) is not int or num_warps not in (1, 2, 4)
-            or (segment_size and (block_k, num_warps) != (8, 4))):
+            or type(block_n) is not int or block_n not in (64, 128)
+            or (segment_size and (block_k, num_warps, block_n) != (8, 4, 64))):
         raise ValueError("Unsupported SpMM tile or warp count")
     rows, width = offsets.numel() - 1, dense.shape[1]
     if row_order is not None and (
@@ -152,7 +153,7 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
            else dense.new_empty((rows, width)))
     programs = segments.shape[0] if segment_size else row_order.numel() if row_order is not None else rows
     empty_count = empty_rows.numel() if empty_rows is not None else 0
-    active_tiles = programs * triton.cdiv(width, 64)
+    active_tiles = programs * triton.cdiv(width, block_n)
     zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
     fused = bool(fuse_empty and active_tiles and zero_tiles)
     if zero_tiles and not fused:
@@ -163,7 +164,7 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
     if active_tiles:
         with torch.cuda.device(dense.device):
             _csr_spmm[(active_tiles + (zero_tiles if fused else 0),)](
-                offsets, columns, values, dense, out, segments, row_order, dense.stride(0), width, 64, block_k,
+                offsets, columns, values, dense, out, segments, row_order, dense.stride(0), width, block_n, block_k,
                 segment_size, row_order is not None, empty_rows if fused else None,
                 empty_count if fused else 0, active_tiles if fused else 0, fused, num_warps=num_warps,
             )

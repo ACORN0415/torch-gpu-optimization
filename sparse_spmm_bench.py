@@ -96,6 +96,9 @@ def check_edges():
                         empty_rows=extended_empty, fuse_empty=True)
     torch.testing.assert_close(extended[:len(counts)], expected, atol=0, rtol=0)
     torch.testing.assert_close(extended[len(counts):], torch.zeros_like(extended[len(counts):]), atol=0, rtol=0)
+    wide = csr_spmm(extended_offsets, cols, values, dense, active_rows=active_rows,
+                    empty_rows=extended_empty, fuse_empty=True, block_n=128)
+    torch.testing.assert_close(wide, extended, atol=0, rtol=0)
     print("Empty rows, segment boundaries, odd width, replay and deterministic fallback passed.", flush=True)
 
 
