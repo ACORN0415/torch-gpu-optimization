@@ -18,3 +18,5 @@ The mixed path is explicit through `moe_forward`'s `int4_group` for gate/up and 
 Use the [pinned setup](../../../../README.md#real-granite-moe-checkpoint-validation) and run `granite_model_bench.py --mode int4-up --int4-group 64 --eval-chunks 64 --repeats 5` with a model, corpus, and output path. Add `--eval-offset 8192` for the second quality sample; use `int4-down` to change the other projection. The report JSON files hold timing samples and provenance, and `argmax.csv` holds the per-token predictions.
 
 [Initial summary](initial/summary.csv) · [Held-out summary](held-out/summary.csv) · [Correctness](correctness.log)
+
+[Gate/up tile tuning](prefill-tiles/README.md) and [layer-selective INT4](layer-masks/README.md) measure two ways to refine the mixed format.
