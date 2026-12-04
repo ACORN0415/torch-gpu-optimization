@@ -21,6 +21,13 @@ def main():
     torch.testing.assert_close(ids, torch.arange(8, device="cuda").view(1, 8), atol=0, rtol=0)
     torch.testing.assert_close(probs, torch.full_like(probs, 0.125), atol=0, rtol=0)
     print("Equal scores, including signed zeros, select the lowest IDs.")
+    logits = torch.full((1, 17), -0.5, device="cuda", dtype=torch.bfloat16)
+    logits[:, 15], logits[:, 9], logits[:, 14] = 0.75, 0.5, 0.5
+    ids, probs = select_experts(logits, 2)
+    torch.testing.assert_close(ids, torch.tensor([[15, 9]], device="cuda"), atol=0, rtol=0)
+    torch.testing.assert_close(probs, torch.tensor([[.75, .5]], device="cuda").softmax(-1).bfloat16(),
+                               atol=0, rtol=0)
+    print("Nonzero cutoff ties select the lower ID even with a padded expert tile.")
 
 
 if __name__ == "__main__":
