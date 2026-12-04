@@ -39,6 +39,32 @@ def reference(a, b, rows, cols):
                       for r, c in zip(rows.split(16384), cols.split(16384))])
 
 
+def check_edges():
+    m, n = 19, 21
+    row_order = torch.arange(m - 1, -1, -1, dtype=torch.int32)
+    col_order = torch.roll(torch.arange(n, dtype=torch.int32), 2)
+    coordinate_rows = [0] + [r for r in range(16, m) for _ in range(16, n)]
+    coordinate_cols = [0] + [c for _ in range(16, m) for c in range(16, n)]
+    matrix = sparse.csr_matrix(
+        (np.ones(len(coordinate_rows)), (row_order[coordinate_rows], col_order[coordinate_cols])),
+        shape=(m, n),
+    )
+    offsets, cols = torch.from_numpy(matrix.indptr).int(), torch.from_numpy(matrix.indices).int()
+    plan = make_hybrid_plan(offsets, cols, (m, n), minimum=4, row_order=row_order, col_order=col_order).to("cuda")
+    assert plan.blocks.shape[0] == 1 and plan.tail_rows.numel() == 1
+    rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
+    a, b = (torch.randn((size, 73), device="cuda", dtype=torch.float16) for size in (m, n))
+    output = sampled_dot_hybrid(a, b, plan)
+    torch.cuda.synchronize()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        output = sampled_dot_hybrid(a, b, plan)
+    a.mul_(0.5)
+    output.fill_(float("nan"))
+    graph.replay()
+    torch.testing.assert_close(output, reference(a, b, rows, cols.cuda()), atol=2e-5, rtol=2e-5)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -50,11 +76,16 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
     torch.manual_seed(1207 + args.phase)
+    check_edges()
     if args.matrix:
         offsets, cols, _, shape = load_matrix(args.matrix)
         m, n = shape
         matrix = sparse.csr_matrix((np.ones(len(cols), dtype=np.int8), cols.numpy(), offsets.numpy()), shape=shape)
-        fingerprint = hashlib.sha256(args.matrix.read_bytes()).hexdigest()
+        digest = hashlib.sha256()
+        with args.matrix.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(chunk)
+        fingerprint = digest.hexdigest()
     else:
         m = n = 4096
         matrix = synthetic(m, 500 + args.phase)
@@ -94,7 +125,8 @@ def main():
             plan, prepare = plans.get(name, (None, 0))
             stats = ((plan.blocks.shape[0], plan.tail_rows.numel(), plan.nbytes)
                      if plan is not None else (0, len(cols), rows.numel() * 4))
-            writer.writerow((name, *stats, round(prepare, 2), (actual - expected).abs().max().item()))
+            max_abs = (actual - expected).abs().max().item() if actual.numel() else 0
+            writer.writerow((name, *stats, round(prepare, 2), max_abs))
     if args.profile:
         torch.cuda.synchronize()
         torch.cuda.profiler.start()
