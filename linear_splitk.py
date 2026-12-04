@@ -8,6 +8,21 @@ from linear_gelu import _gelu
 
 
 @triton.jit
+def _dot(a, w, rows, cols, m, n, k, first, end,
+         BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr):
+    inner = tl.arange(0, BK)
+    result = tl.full((BM, BN), 0, tl.float32)
+    for block in range(first, end):
+        depth = block * BK + inner
+        x = tl.load(a + rows[:, None].to(tl.int64) * k + depth[None, :],
+                    (rows[:, None] < m) & (depth[None, :] < k), 0)
+        y = tl.load(w + cols[None, :].to(tl.int64) * k + depth[:, None],
+                    (cols[None, :] < n) & (depth[:, None] < k), 0)
+        result = tl.dot(x, y, result)
+    return result
+
+
+@triton.jit
 def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
              SPLITS: tl.constexpr, bias=None, GELU: tl.constexpr = None, residual=None):
     tile = tl.program_id(0)
@@ -15,17 +30,10 @@ def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.cons
     rows = tile // n_tiles * BM + tl.arange(0, BM)
     cols = tile % n_tiles * BN + tl.arange(0, BN)
     split = tl.program_id(1)
-    inner = tl.arange(0, BK)
     blocks = tl.cdiv(k, BK)
     chunk = tl.cdiv(blocks, SPLITS)
-    result = tl.full((BM, BN), 0, tl.float32)
-    for block in range(split * chunk, tl.minimum((split + 1) * chunk, blocks)):
-        depth = block * BK + inner
-        x = tl.load(a + rows[:, None].to(tl.int64) * k + depth[None, :],
-                    (rows[:, None] < m) & (depth[None, :] < k), 0)
-        y = tl.load(w + cols[None, :].to(tl.int64) * k + depth[:, None],
-                    (cols[None, :] < n) & (depth[:, None] < k), 0)
-        result = tl.dot(x, y, result)
+    result = _dot(a, w, rows, cols, m, n, k, split * chunk,
+                  tl.minimum((split + 1) * chunk, blocks), BM, BN, BK)
     if bias is not None:
         tl.static_assert(SPLITS == 1)
         result += tl.load(bias + cols, cols < n, 0).to(tl.float32)[None, :]
@@ -49,6 +57,47 @@ def _reduce(partial, out, size, SPLITS: tl.constexpr, BLOCK: tl.constexpr):
     values = tl.load(partial + splits[:, None].to(tl.int64) * size + i[None, :],
                      i[None, :] < size, 0)
     tl.store(out + i, tl.sum(values, axis=0), i < size)
+
+
+@triton.jit
+def _tail_partial(a, w, out, workspace, m, n, k, prefix, tail,
+                  BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, SPLITS: tl.constexpr):
+    job = tl.program_id(0)
+    full = job < prefix
+    local = tl.maximum(job - prefix, 0)
+    split = local % SPLITS
+    tail_tile = local // SPLITS
+    tile = tl.where(full, job, prefix + tail_tile)
+    n_tiles = tl.cdiv(n, BN)
+    rows = tile // n_tiles * BM + tl.arange(0, BM)
+    cols = tile % n_tiles * BN + tl.arange(0, BN)
+    blocks = tl.cdiv(k, BK)
+    chunk = tl.cdiv(blocks, SPLITS)
+    first = tl.where(full, 0, split * chunk)
+    end = tl.where(full, blocks, tl.minimum((split + 1) * chunk, blocks))
+    result = _dot(a, w, rows, cols, m, n, k, first, end, BM, BN, BK)
+    valid = (rows[:, None] < m) & (cols[None, :] < n)
+    if full:
+        tl.store(out + rows[:, None].to(tl.int64) * n + cols[None, :], result, valid)
+    else:
+        lanes = tl.arange(0, BM)[:, None] * BN + tl.arange(0, BN)[None, :]
+        slot = split.to(tl.int64) * tail + tail_tile
+        tl.store(workspace + slot * (BM * BN) + lanes, result, valid)
+
+
+@triton.jit
+def _tail_reduce(workspace, out, m, n, prefix, tail,
+                 BM: tl.constexpr, BN: tl.constexpr, SPLITS: tl.constexpr):
+    local = tl.program_id(0)
+    tile = prefix + local
+    n_tiles = tl.cdiv(n, BN)
+    lanes = tl.arange(0, BM * BN)
+    row = tile // n_tiles * BM + lanes // BN
+    col = tile % n_tiles * BN + lanes % BN
+    valid = (row < m) & (col < n)
+    slots = tl.arange(0, SPLITS).to(tl.int64) * tail + local
+    partial = tl.load(workspace + slots[:, None] * (BM * BN) + lanes[None, :], valid[None, :], 0)
+    tl.store(out + row.to(tl.int64) * n + col, tl.sum(partial, axis=0), valid)
 
 
 def _storage_alias(a, b):
@@ -98,6 +147,35 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
         )
         if splits > 1:
             _reduce[(triton.cdiv(m * n, 256),)](partial, output, m * n, splits, 256, num_warps=4)
+    return output
+
+
+def linear_tail_splitk(a, weight, *, splits=4, tile_n=64, tile_k=32, wave_size=None, out=None):
+    """Split K only for output tiles in the final partial wave."""
+    if type(splits) is not int or splits not in (1, 2, 4, 8, 16):
+        raise ValueError("Expected a split count of 1, 2, 4, 8 or 16")
+    m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
+    if wave_size is None:
+        wave_size = torch.cuda.get_device_properties(a.device).multi_processor_count
+    if type(wave_size) is not int or wave_size <= 0:
+        raise ValueError("Expected a positive wave size")
+    if not m or not n:
+        return output
+    if not k:
+        return output.zero_()
+    tiles = triton.cdiv(m, 16) * triton.cdiv(n, tile_n)
+    prefix, tail = divmod(tiles, wave_size)
+    prefix *= wave_size
+    if not tail or splits == 1 or triton.cdiv(k, tile_k) == 1:
+        with torch.cuda.device(a.device):
+            _partial[(tiles, 1)](a, weight, output, m, n, k, 16, tile_n, tile_k, 1, num_warps=4)
+        return output
+    with torch.cuda.device(a.device):
+        workspace = a.new_empty((splits, tail, 16, tile_n), dtype=torch.float32)
+        _tail_partial[(prefix + tail * splits,)](
+            a, weight, output, workspace, m, n, k, prefix, tail, 16, tile_n, tile_k, splits, num_warps=4,
+        )
+        _tail_reduce[(tail,)](workspace, output, m, n, prefix, tail, 16, tile_n, splits, num_warps=4)
     return output
 
 
