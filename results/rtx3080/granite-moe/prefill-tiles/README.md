@@ -1,0 +1,7 @@
+# RTX 3080 W8A16 Granite prefill tiles
+
+The initial sweep compares the grouped default, the existing opt-in policy, and five fixed projection tiles using the same tile for gate/up and down. The synthetic run tests balanced and skewed routing for 128, 512, and 2,048 tokens on the existing policy shape (32 experts, H=512, F=1,024, top-4) and the Granite shape (32 experts, H=1,024, F=512, top-8). It uses interleaved CUDA Graph batches. The three Granite processes time full prefill through the first-token logits, using four WikiText prompts per length and five interleaved samples per condition on a shared RTX 3080.
+
+The existing policy selects tiles only for its original shape and gives substantial synthetic benefits at 128 and 512 tokens there. It falls back to default on Granite. For Granite at 512 tokens, fixed tiles 8 and 9 achieved median paired wall-time reductions of 2.23% and 2.65%; only tile 9's per-process median improved in all three processes (1.07%, 0.19%, 7.71%). The best candidate at 128 or 2,048 tokens did not improve the pooled median paired trial. The default and auto controls also drifted despite using the same configuration on Granite. All 36 first-token choices per candidate matched the default, with zero recorded logit error.
+
+[synthetic data](synthetic.csv) · [Granite run 1](real-1/latency.csv) · [Granite run 2](real-2/latency.csv) · [Granite run 3](real-3/latency.csv)
