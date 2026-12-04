@@ -14,6 +14,8 @@ def main():
         ref = module(x) / 6.0
         actual = scaled_lm_head(x, module, 6.0)
         diff = (ref.float() - actual.float()).abs()
+        fallback = scaled_lm_head(x, module, 0.0)
+        torch.testing.assert_close(fallback, module(x) / 0.0, atol=0, rtol=0, equal_nan=True)
         torch.testing.assert_close(actual, ref, atol=0.016, rtol=0.008)
         print(f"N={n}, K={k}, max_abs={diff.max().item()}, exact_bits="
               f"{int((ref.view(torch.int16) == actual.view(torch.int16)).sum())}/{n}, "

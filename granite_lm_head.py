@@ -1,5 +1,7 @@
 """Triton BF16 single-token vocabulary projection with a scaled store."""
 
+import math
+
 import torch
 import triton
 import triton.language as tl
@@ -20,7 +22,8 @@ def _scaled_lm_head(x, w, out, N: tl.constexpr, K: tl.constexpr, BN: tl.constexp
 def scaled_lm_head(hidden, head, divisor, *, tile=8):
     """Project one BF16 row and retain the BF16 rounding before logit scaling."""
     w = head.weight
-    if (hidden.shape != (1, 1, w.shape[1]) or not hidden.is_cuda or not hidden.is_contiguous()
+    if (torch.is_grad_enabled() or not isinstance(divisor, (float, int)) or not math.isfinite(divisor)
+            or divisor == 0 or hidden.shape != (1, 1, w.shape[1]) or not hidden.is_cuda or not hidden.is_contiguous()
             or not w.is_contiguous() or w.device != hidden.device or head.bias is not None
             or hidden.dtype != torch.bfloat16 or w.dtype != hidden.dtype
             or not 1 <= w.shape[1] <= 4096 or w.shape[0] == 0):
