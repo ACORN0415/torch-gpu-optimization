@@ -21,3 +21,5 @@ Pooled medians over 54 timed samples per mode and length. Memory columns are med
 | BF16 | 63.35 | 65.10 | 63.88 | 2556.43 | 2592.78 |
 | Rowwise INT8 | 69.17 | 70.51 | 70.40 | 2508.81 | 2545.16 |
 | SmoothQuant INT8 | 69.82 | 72.12 | 70.70 | 2509.00 | 2545.34 |
+
+[Matched comparison with fused QKV and cached decode parity](qkv-fusion/)

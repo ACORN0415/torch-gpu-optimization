@@ -1,0 +1,2 @@
+{"prefill": 16, "max_abs_logit_deltas": [0.0, 0.0, 0.0], "max_abs_cache_delta": 0.0}
+{"prefill": 128, "max_abs_logit_deltas": [0.0, 0.0, 0.0], "max_abs_cache_delta": 0.0}
