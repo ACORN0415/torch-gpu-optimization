@@ -45,3 +45,5 @@ Reproduce the prefix-view comparison with `granite_qkv_decode_bench.py --mode fu
 [MoE residual and next-layer RMSNorm fusion with a matched loop](interlayer-residual-norm/)
 
 [Direct BF16 expert reads versus gathered batched and grouped expert backends](direct-bf16-experts/)
+
+[Single-row BF16 vocabulary projection and scaled output](fused-lm-head/)
