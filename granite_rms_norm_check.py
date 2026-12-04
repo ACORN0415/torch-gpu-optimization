@@ -32,13 +32,15 @@ def main():
                 expected = residual + update * scale
                 combined, normalized = fused.add_scaled(residual, update, scale)
                 torch.testing.assert_close(combined.view(torch.int16), expected.view(torch.int16), atol=0, rtol=0)
+                torch.testing.assert_close(normalized.view(torch.int16), fused(expected).view(torch.int16),
+                                           atol=0, rtol=0)
                 torch.testing.assert_close(normalized, base(expected), atol=0, rtol=0.008)
         torch.testing.assert_close(fused(inputs), base(inputs), atol=0, rtol=0)
         combined, normalized = fused.add_scaled(inputs, inputs, 0.22)
         torch.testing.assert_close(combined, inputs + inputs * 0.22, atol=0, rtol=0)
         torch.testing.assert_close(normalized, base(combined), atol=0, rtol=0)
         print(f"width={width} rows=65 different_bits={different.item()} "
-              f"max_abs={max_abs.item()} max_relative={max_rel.item()}", flush=True)
+              f"max_abs={max_abs.item()} max_relative={max_rel.item()} residual_pairs_exact=24", flush=True)
 
 
 if __name__ == "__main__":
