@@ -230,3 +230,13 @@ These RTX 3080 timings are medians of three runs. Packed INT4 reduces storage, a
 ```
 
 [FP16, INT8 and INT4 measurements](results/rtx3080/moe-int4.csv)
+
+### Repeat the same INT8 workload on another GPU
+
+Run the same commit and Python environment on both machines. This harness uses CPU-generated fixtures, fixed tile configurations, and three measurements per condition. It records the commit, GPU, driver, versions, and fixture hashes. Compare runs with matching hashes and software versions, and keep the output directories separate.
+
+```bash
+.venv/bin/python -u moe_cross_gpu_bench.py --out results/local/cross-gpu
+```
+
+The standard run compares the project kernels without vLLM. Use `--with-vllm` in a compatible vLLM environment on both devices to include its default W8A16 path. Compare wall and CUDA Graph timings independently.
