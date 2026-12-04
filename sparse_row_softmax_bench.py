@@ -23,6 +23,10 @@ ATTENTION_METHODS = ("dispatch-spmm", "dispatch-active-spmm", "fused-attention",
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
 
+ATTENTION_TILES = {f"attention-w{warps}-v{tile}": (warps, tile)
+                   for warps in (1, 2, 4) for tile in (16, 32, 64)}
+
+
 def expected_probabilities(a, b, rows, cols, degrees):
     if not cols.numel():
         return torch.empty_like(cols, dtype=torch.float32)
@@ -125,7 +129,8 @@ def check_attention():
         empty_rows = torch.nonzero(offsets_cpu.diff() == 0).flatten().int().cuda()
 
         def run():
-            return sampled_csr_attention(a, b, values, offsets, cols, plan, empty_rows=empty_rows)
+            return sampled_csr_attention(a, b, values, offsets, cols, plan, empty_rows=empty_rows,
+                                         num_warps=2, block_v=16)
 
         assert sampled_csr_attention(a, b, values[:, :0].contiguous(), offsets, cols, plan).shape == (len(lengths), 0)
         run()
@@ -150,15 +155,19 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS))
+    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES))
+    parser.add_argument("--attention-tile-sweep", action="store_true")
     parser.add_argument("--attention", action="store_true")
     parser.add_argument("--value-width", type=int, default=64)
     parser.add_argument("--bucket-sweep", action="store_true")
     args = parser.parse_args()
     if args.value_width < 1:
         parser.error("--value-width must be positive")
-    attention = args.attention or args.profile in ATTENTION_METHODS
-    if args.attention and args.profile and args.profile not in ATTENTION_METHODS:
+    tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
+    if tile_sweep and args.value_width > 128:
+        parser.error("The attention tile sweep supports value widths up to 128")
+    attention = args.attention or tile_sweep or args.profile in ATTENTION_METHODS
+    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -218,10 +227,19 @@ def main():
             ),
             "fused-attention": lambda: sampled_csr_attention(a, b, values, offsets, cols, buckets),
         }
+        if tile_sweep:
+            for name, (warps, tile) in ATTENTION_TILES.items():
+                methods[name] = lambda warps=warps, tile=tile: sampled_csr_attention(
+                    a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                    num_warps=warps, block_v=tile,
+                )
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
                 value_width=args.value_width if attention else None, phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
-                profile=args.profile,
+                profile=args.profile, attention_tiles={
+                    name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
+                    for name, (warps, tile) in ATTENTION_TILES.items()
+                } if tile_sweep else {},
                 bands=buckets.bands if bucket_sweep else (),
                 active_rows=buckets.row_ids.numel() if bucket_sweep else None,
                 row_plan_bytes=buckets.row_ids.numel() * buckets.row_ids.element_size() if bucket_sweep else 0,

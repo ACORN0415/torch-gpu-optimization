@@ -33,11 +33,12 @@ def _write_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr,
     if v is None:
         tl.store(out + edge, probabilities, valid)
     else:
-        lane = tl.arange(0, V)
-        values = tl.load(v + col[:, None] * N + lane[None, :],
-                         valid[:, None] & (lane[None, :] < N), 0)
-        result = tl.sum(probabilities[:, None] * values, axis=0)
-        tl.store(out + row * N + lane, result, lane < N)
+        for block in tl.static_range(tl.cdiv(N, V)):
+            lane = block * V + tl.arange(0, V)
+            values = tl.load(v + col[:, None] * N + lane[None, :],
+                             valid[:, None] & (lane[None, :] < N), 0)
+            result = tl.sum(probabilities[:, None] * values, axis=0)
+            tl.store(out + row * N + lane, result, lane < N)
 
 
 @triton.jit
@@ -218,13 +219,16 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
     return result
 
 
-def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None):
+def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None):
     """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous FP32 and use the
     same key ordering as b. Optional CUDA int32 empty_rows must enumerate
     each empty row exactly once for the same fixed mask. This fuses zero fill
-    into the attention launch. This is a forward-only operator.
+    into the attention launch. block_v optionally limits the number of value
+    columns reduced at once while reusing the row probabilities. Requests
+    requiring more than eight chunks use the default full-width tile.
+    This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True)
     _validate_row_buckets(a, offsets, cols, plan)
@@ -239,12 +243,18 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None)
         or not empty_rows.is_contiguous()
     ):
         raise ValueError("Expected matching contiguous CUDA int32 empty row IDs")
+    if type(num_warps) is not int or num_warps not in (1, 2, 4):
+        raise ValueError("Expected one, two or four warps")
+    if block_v is not None and (type(block_v) is not int or block_v not in (16, 32, 64, 128)):
+        raise ValueError("Expected a value tile of 16, 32, 64 or 128")
     width = values.shape[1]
     shape = (a.shape[0], width)
     if not width:
         return torch.empty(shape, device=a.device, dtype=torch.float32)
     feature_tile = triton.next_power_of_2(a.shape[1])
     value_tile = triton.next_power_of_2(width)
+    if block_v is not None and triton.cdiv(width, block_v) <= 8:
+        value_tile = min(block_v, value_tile)
     if _row_tile(plan.max_degree, plan.nnz) * max(feature_tile, value_tile) > 32768:
         probabilities = sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, single_launch=True)
         return csr_spmm(offsets, cols, probabilities, values)
@@ -260,6 +270,6 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None)
             _dispatch_bands[(active_count + zero_tiles,)](
                 a, b, offsets, cols, out, plan.row_ids, ends, tiles, a.shape[1],
                 feature_tile, a.shape[1]**-0.5, values, width, value_tile,
-                empty_rows if zero_tiles else None, active_count, empty_count, num_warps=4,
+                empty_rows if zero_tiles else None, active_count, empty_count, num_warps=num_warps,
             )
     return out
