@@ -2,6 +2,9 @@
 
 import argparse
 import csv
+import gzip
+import hashlib
+import tarfile
 import json
 import subprocess
 from pathlib import Path
@@ -25,12 +28,35 @@ def make_input(rows, columns, clustered, seed):
     return indices.int()
 
 
+def load_matrix(path):
+    import numpy as np
+    from scipy import sparse
+    from scipy.io import mmread
+
+    if path.name.endswith(".tar.gz"):
+        with tarfile.open(path, "r:gz") as archive:
+            member = next(item for item in archive if item.isfile() and item.name.endswith(".mtx"))
+            matrix = mmread(archive.extractfile(member)).tocsr()
+    else:
+        with gzip.open(path, "rt") as stream:
+            edges = np.loadtxt(stream, dtype=np.int32)
+        size = int(edges.max()) + 1
+        matrix = sparse.csr_matrix(
+            (np.ones(len(edges), dtype=np.float32), (edges[:, 0], edges[:, 1])),
+            shape=(size, size),
+        )
+    matrix.sort_indices()
+    return (torch.from_numpy(matrix.indptr).int(), torch.from_numpy(matrix.indices).int(),
+            torch.from_numpy(matrix.data).float(), matrix.shape)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--profile", choices=("natural", "identity", "anchor"))
+    parser.add_argument("--matrix", type=Path, help="SuiteSparse Matrix Market archive or gzipped SNAP edge list")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
@@ -39,25 +65,49 @@ def main():
     metadata = dict(torch=str(torch.__version__), triton=triton.__version__,
                     device=torch.cuda.get_device_name(), phase=args.phase,
                     commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+    if args.matrix:
+        with args.matrix.open("rb") as source:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: source.read(1 << 20), b""):
+                digest.update(chunk)
+            metadata["matrix_sha256"] = digest.hexdigest()
+        metadata["matrix"] = args.matrix.name
+        offsets_cpu, cols_cpu, values_cpu, (rows, columns) = load_matrix(args.matrix)
+        degrees = offsets_cpu.diff()
+        metadata.update(nnz=len(cols_cpu), empty_rows=int((degrees == 0).sum()),
+                        max_degree=int(degrees.max()))
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
     cases = ((32768, 32768, 128, True),) if args.profile else (
         (8192, 8192, 64, True), (32768, 32768, 128, True),
         (8192, 8192, 64, False), (32768, 32768, 128, False))
+    if args.matrix:
+        cases = [(rows, columns, width, False) for width in ((128,) if args.profile else (64, 128))]
     with (args.out / "latency.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("rows", "columns", "width", "pattern", "method", "clock", "repeat", "us",
                          "metadata_bytes", "anchor_prepare_us"))
         for rows, columns, width, clustered in cases:
-            indices = make_input(rows, columns, clustered, 120 + args.phase)
+            if args.matrix:
+                offsets, cols, values = offsets_cpu.cuda(), cols_cpu.cuda(), values_cpu.cuda()
+                pattern = args.matrix.name
+            else:
+                indices = make_input(rows, columns, clustered, 120 + args.phase)
+                offsets = torch.arange(rows + 1, device="cuda", dtype=torch.int32) * 16
+                cols = indices.flatten().cuda()
+                values = torch.rand(cols.numel(), device="cuda") - 0.5
+                pattern = "clustered" if clustered else "independent"
             torch.cuda.synchronize()
             begin = perf_counter()
-            order = torch.argsort(indices[:, 0], stable=True).int().cuda()
+            if args.matrix:
+                nonempty = degrees > 0
+                anchor = torch.full((rows,), columns, dtype=torch.int32)
+                anchor[nonempty] = cols_cpu[offsets_cpu[:-1][nonempty].long()]
+            else:
+                anchor = indices[:, 0]
+            order = torch.argsort(anchor, stable=True).int().cuda()
             torch.cuda.synchronize()
             prep = (perf_counter() - begin) * 1e6
-            offsets = torch.arange(rows + 1, device="cuda", dtype=torch.int32) * 16
-            cols = indices.flatten().cuda()
-            values = torch.rand(cols.numel(), device="cuda") - 0.5
             dense = torch.randn((columns, width), device="cuda")
             csr = torch.sparse_csr_tensor(offsets, cols, values, (rows, columns), check_invariants=True)
             identity = torch.arange(rows, device="cuda", dtype=torch.int32)
@@ -89,7 +139,7 @@ def main():
                     for name in names[offset:] + names[:offset]:
                         callback = graphs[name].replay if clock == "graph-gpu" else methods[name]
                         elapsed = sample(callback, clock, 12, start, end)
-                        writer.writerow((rows, columns, width, "clustered" if clustered else "independent",
+                        writer.writerow((rows, columns, width, pattern,
                                          name, clock, repeat + 1, round(elapsed, 4),
                                          rows * 4 if name in ("identity", "anchor") else 0,
                                          round(prep, 2) if name == "anchor" else 0))
