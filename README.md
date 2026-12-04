@@ -241,7 +241,7 @@ Run the same commit and Python environment on both machines. This harness uses C
 
 The standard run compares the project kernels without vLLM. Use `--with-vllm` in a compatible vLLM environment on both devices to include its default W8A16 path. Compare wall and CUDA Graph timings independently.
 
-The initial [RTX 3080 baseline](results/rtx3080/cross-gpu/) was measured with project kernels at source commit `5829980`. In CUDA Graph replay, the 16-row tile led at 32, 64, and 256 tokens, while the 32-row tile led at 1,024 tokens. This baseline has no RTX 4090 or vLLM measurements.
+The [RTX 3080 baseline](results/rtx3080/cross-gpu/) and [matched RTX 4090 run](results/rtx4090/cross-gpu/README.md) used project kernels at source commit `5829980` with identical fixture hashes. In CUDA Graph replay on both GPUs, the 16-row tile led at 32, 64, and 256 tokens, while the 32-row tile led at 1,024 tokens.
 
 #### Ordered output combination with bounded workspace
 
@@ -260,4 +260,4 @@ These are medians of three RTX 3080 runs. Smaller stripes trade GPU memory for e
 (cd results/local && ../../.venv/bin/python ../../moe_chunked_combine_bench.py)
 ```
 
-[Three-run ordered combination results](results/rtx3080/moe-chunked-combine.csv)
+[Three-run RTX 3080 results](results/rtx3080/moe-chunked-combine.csv) · [RTX 4090 timings and workspace comparison](results/rtx4090/chunked-combine/README.md)
