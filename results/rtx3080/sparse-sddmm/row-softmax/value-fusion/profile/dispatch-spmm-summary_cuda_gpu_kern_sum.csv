@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+72.6,3949949,32,123435.9,123368.0,123112,124039,254.0,_csr_spmm
+27.4,1487711,32,46491.0,46451.0,46211,47555,220.7,_dispatch_bands
