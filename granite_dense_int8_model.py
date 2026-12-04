@@ -42,7 +42,7 @@ class Int8Projection(torch.nn.Module):
         flat = x.reshape(-1, x.shape[-1]).contiguous()
         if self.fuse_single and flat.shape[0] == 1 and flat.shape[1] <= 4096 and flat.dtype == torch.bfloat16:
             out = linear_int8_single(flat, self.weight, self.weight_scale, self.bias,
-                                     inverse_channel_scale=self.inverse)
+                                     inverse_channel_scale=self.inverse, tile=4)
         else:
             q, s = quantize_rows_int8(flat, inverse_channel_scale=self.inverse)
             tile = (16, 64, 64) if flat.shape[0] <= 16 else (64, 64, 64)

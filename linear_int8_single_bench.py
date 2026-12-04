@@ -31,10 +31,13 @@ def main():
         wri.writerow(("n", "k", "method", "repeat", "graph_us"))
         for n, k in ((73, 79), (1024, 1024), (2048, 1024), (2048, 4096)):
             _, w, _, sw, bias = problem(1, n, k)
-            for mode in ("plain", "smooth", "zero"):
+            for mode in ("plain", "smooth", "zero", "ties"):
                 x = torch.randn((1, k), device="cuda", dtype=torch.bfloat16)
                 if mode == "zero":
                     x.zero_()
+                if mode == "ties":
+                    x.zero_()
+                    x[0, :5] = x.new_tensor([127, 0.5, 1.5, -0.5, -2.5])
                 inverse = torch.rand(k, device="cuda") + 0.5 if mode == "smooth" else None
 
                 def baseline():
@@ -46,7 +49,7 @@ def main():
                     x, w, sw, bias, inverse_channel_scale=inverse, tile=tile) for tile in (4, 8, 16)})
                 ref = baseline()
                 for call in methods.values():
-                    torch.testing.assert_close(call(), ref, atol=0, rtol=0)
+                    torch.testing.assert_close(call().view(torch.int16), ref.view(torch.int16), atol=0, rtol=0)
                 if mode != "smooth":
                     continue
                 graphs = {name: capture(call) for name, call in methods.items()}

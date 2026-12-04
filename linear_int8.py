@@ -130,7 +130,11 @@ def _single_linear(a, w, inverse, sw, bias, out, N: tl.constexpr, K: tl.constexp
 
 
 def linear_int8_single(a, w, sw, bias, *, inverse_channel_scale=None, tile=8):
-    """Quantize one finite BF16 row and apply a prequantized linear in one launch."""
+    """Quantize one finite BF16 row and apply a prequantized linear in one launch.
+
+    Optional inverse channel scales must be positive and finite, and their
+    product with the activation must remain finite.
+    """
     if (a.ndim != 2 or a.shape[0] != 1 or w.ndim != 2
             or a.shape[1] != w.shape[1] or not 1 <= a.shape[1] <= 4096 or tile not in (4, 8, 16)):
         raise ValueError("Expected one activation row and matching weight width up to 4096")

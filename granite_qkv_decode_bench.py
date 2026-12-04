@@ -152,7 +152,7 @@ def main():
                         quality.writerow((offset, length, layout, step, delta.abs().max().item(),
                                           (delta.norm() / ref.float().norm()).item(),
                                           int(ref.argmax() == actual.argmax())))
-                for repeat in range(len(args.layouts)):
+                for repeat in range(max(2, len(args.layouts))):
                     start = (args.phase + repeat) % len(args.layouts)
                     ordered = args.layouts[start:] + args.layouts[:start]
                     for layout in ordered:
