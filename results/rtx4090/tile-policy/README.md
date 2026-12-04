@@ -6,6 +6,8 @@ The harness compares every timed path against the default output and checks that
 
 ## Results
 
+See also the [matched 576/640/704-token crossover suite](crossover/README.md).
+
 The RTX 4090 run matched the weights, inputs, and allocation counts in all **198** archived RTX 3080 measurements across transition and held-out suites.
 
 On RTX 4090, automatic selection reduced median CUDA Graph time versus the default in all **10 eligible held-out conditions**. Wall time improved in five. At 128 balanced tokens, graph time fell from **73.28 to 37.85 µs**, while wall time rose from **96.86 to 100.58 µs**. At 1,536 tokens the harness confirmed bitwise agreement with the default fallback.
