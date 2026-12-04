@@ -1,0 +1,11 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 3,
+  "profile": null,
+  "reduced_precision_reduction": false,
+  "residual": true,
+  "tile_sweep": true,
+  "commit": "c19c009effa1795b649997bc33b208c139467efa"
+}

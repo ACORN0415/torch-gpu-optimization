@@ -44,3 +44,5 @@ done
 [Prepared two-layer MLP with an in-place GELU control](prepared-mlp/)
 
 [Prepared MLP with fused residual addition](prepared-mlp-residual/)
+
+[Independent MLP projection tile sweep and holdout](prepared-mlp-tiles/)

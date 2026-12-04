@@ -1,0 +1,18 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 11,
+  "profile": "up16-down16",
+  "reduced_precision_reduction": false,
+  "residual": true,
+  "tile_sweep": true,
+  "profiled_shape": [
+    3,
+    127,
+    65,
+    79
+  ],
+  "profiled_dtype": "bf16",
+  "commit": "ce16ca2f81a6c0e97e15c45de5cb42ad72907858"
+}
