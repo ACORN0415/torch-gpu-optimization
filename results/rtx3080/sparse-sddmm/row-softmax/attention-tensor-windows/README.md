@@ -42,3 +42,5 @@ done
 [Adaptive key tile groups](variable-key-tiles/)
 
 [Edge minimum sweep on public CSR masks](density-threshold/)
+
+[Selective reverse indexing during CPU plan preparation](preparation/)
