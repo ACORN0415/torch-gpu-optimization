@@ -42,3 +42,5 @@ done
 [Prepared linear with fused GELU](prepared-gelu/)
 
 [Prepared two-layer MLP with an in-place GELU control](prepared-mlp/)
+
+[Prepared MLP with fused residual addition](prepared-mlp-residual/)
