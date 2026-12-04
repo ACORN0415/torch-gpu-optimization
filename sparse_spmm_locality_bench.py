@@ -65,9 +65,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("natural", "identity", "anchor"))
+    parser.add_argument("--profile", choices=("natural", "identity", "anchor", "compact"))
     parser.add_argument("--matrix", type=Path, help="SuiteSparse Matrix Market archive or gzipped SNAP edge list")
+    parser.add_argument("--compact", action="store_true", help="Benchmark the active-row plan on a public matrix")
     args = parser.parse_args()
+    if (args.compact or args.profile == "compact") and not args.matrix:
+        parser.error("The compact path requires --matrix")
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
     torch.manual_seed(924 + args.phase)
@@ -96,7 +99,7 @@ def main():
     with (args.out / "latency.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("rows", "columns", "width", "pattern", "method", "clock", "repeat", "us",
-                         "metadata_bytes", "anchor_prepare_us"))
+                         "metadata_bytes", "prepare_us"))
         for rows, columns, width, clustered in cases:
             if args.matrix:
                 offsets, cols, values = offsets_cpu.cuda(), cols_cpu.cuda(), values_cpu.cuda()
@@ -122,11 +125,22 @@ def main():
             csr = torch.sparse_csr_tensor(offsets, cols, values, (rows, columns), check_invariants=True)
             identity = torch.arange(rows, device="cuda", dtype=torch.int32)
 
-            def run(row_order=None):
-                return csr_spmm(offsets, cols, values, dense, block_k=16, num_warps=2, row_order=row_order)
+            def run(row_order=None, active_rows=None):
+                return csr_spmm(offsets, cols, values, dense, block_k=16, num_warps=2,
+                                row_order=row_order, active_rows=active_rows)
 
             methods = {"torch-csr": lambda: torch.sparse.mm(csr, dense), "natural": run,
                        "identity": lambda: run(identity), "anchor": lambda: run(order)}
+            plan_stats = {"identity": (rows * 4, 0), "anchor": (rows * 4, prep)}
+            if args.compact or args.profile == "compact":
+                torch.cuda.synchronize()
+                begin = perf_counter()
+                active = torch.nonzero(degrees, as_tuple=True)[0].int().cuda()
+                torch.cuda.synchronize()
+                compact_prep = (perf_counter() - begin) * 1e6
+                methods["compact"] = lambda: run(active_rows=active)
+                plan_stats["compact"] = (active.numel() * active.element_size(), compact_prep)
+                torch.testing.assert_close(methods["compact"](), run(), atol=0, rtol=0)
             reference = methods["torch-csr"]()
             for callback in methods.values():
                 torch.testing.assert_close(callback(), reference, atol=2e-5, rtol=2e-5)
@@ -144,15 +158,14 @@ def main():
             graphs = {name: capture(callback) for name, callback in methods.items()}
             names = tuple(methods)
             for clock in ("graph-gpu", "eager-wall"):
-                for repeat in range(8):
+                for repeat in range(2 * len(names)):
                     offset = (repeat + args.phase) % len(names)
                     for name in names[offset:] + names[:offset]:
                         callback = graphs[name].replay if clock == "graph-gpu" else methods[name]
                         elapsed = sample(callback, clock, 12, start, end)
                         writer.writerow((rows, columns, width, pattern,
                                          name, clock, repeat + 1, round(elapsed, 4),
-                                         rows * 4 if name in ("identity", "anchor") else 0,
-                                         round(prep, 2) if name == "anchor" else 0))
+                                         *plan_stats.get(name, (0, 0))))
             file.flush()
             print(rows, width, clustered, "passed", flush=True)
 

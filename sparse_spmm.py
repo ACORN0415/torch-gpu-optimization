@@ -61,7 +61,7 @@ def make_segment_plan(offsets, size, *, long_rows_only=False):
 
 
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
-             block_k=8, num_warps=4, row_order=None):
+             block_k=8, num_warps=4, row_order=None, active_rows=None):
     """Multiply valid GPU CSR by a contiguous FP32 dense matrix, forward only.
 
     Indices and offsets must satisfy CSR invariants. A segment plan must be
@@ -69,6 +69,9 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
     An optional row_order is a CUDA int32 permutation of the output rows,
     used only for the unsegmented path. Each row must appear exactly once.
     Permutation contents are trusted, like CSR indices.
+    Alternatively, active_rows lists every nonempty row exactly once.
+    This static CUDA int32 plan must be refreshed when row occupancy changes.
+    The output is zero-initialized before writing the selected rows.
     Split rows use nondeterministic FP32 atomics. Deterministic mode uses row tiles.
     """
     if (offsets.ndim != 1 or columns.ndim != 1 or columns.shape != values.shape or dense.ndim != 2
@@ -90,10 +93,19 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
         or row_order.device != dense.device or not row_order.is_contiguous()
     ):
         raise ValueError("Expected a contiguous CUDA int32 row permutation for unsegmented SpMM")
+    if active_rows is not None and (
+        segment_size or row_order is not None or active_rows.ndim != 1
+        or active_rows.numel() > rows or active_rows.dtype != torch.int32
+        or active_rows.device != dense.device or not active_rows.is_contiguous()
+    ):
+        raise ValueError("Expected contiguous CUDA int32 active rows for unsegmented SpMM")
     if segment_size and torch.are_deterministic_algorithms_enabled():
         segments, segment_size = None, 0
-    out = dense.new_zeros((rows, width)) if segment_size else dense.new_empty((rows, width))
-    programs = segments.shape[0] if segment_size else rows
+    if active_rows is not None:
+        row_order = active_rows
+    out = (dense.new_zeros((rows, width)) if segment_size or active_rows is not None
+           else dense.new_empty((rows, width)))
+    programs = segments.shape[0] if segment_size else row_order.numel() if row_order is not None else rows
     if programs and width:
         with torch.cuda.device(dense.device):
             _csr_spmm[(programs * triton.cdiv(width, 64),)](

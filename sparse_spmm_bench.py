@@ -61,9 +61,14 @@ def check_edges():
     expected = csr_spmm(offsets, cols, values, dense)
     ordered = csr_spmm(offsets, cols, values, dense, row_order=row_order)
     torch.testing.assert_close(ordered, expected, atol=0, rtol=0)
+    active_rows = torch.tensor([i for i, count in enumerate(counts) if count], device="cuda", dtype=torch.int32)
+    compact = csr_spmm(offsets, cols, values, dense, active_rows=active_rows)
+    torch.testing.assert_close(compact, expected, atol=0, rtol=0)
     empty = torch.zeros(4, device="cuda", dtype=torch.int32)
     out = csr_spmm(empty, cols[:0], values[:0], dense)
     torch.testing.assert_close(out, torch.zeros_like(out), atol=0, rtol=0)
+    compact_empty = csr_spmm(empty, cols[:0], values[:0], dense, active_rows=active_rows[:0])
+    torch.testing.assert_close(compact_empty, out, atol=0, rtol=0)
     print("Empty rows, segment boundaries, odd width, replay and deterministic fallback passed.", flush=True)
 
 
