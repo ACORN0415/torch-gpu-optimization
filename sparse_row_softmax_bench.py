@@ -17,7 +17,7 @@ from sparse_sddmm_reorder_bench import reference, synthetic
 from sparse_spmm_locality_bench import load_matrix
 
 METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
-BUCKET_METHODS = ("active", "bucketed")
+BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
 
 def expected_probabilities(a, b, rows, cols, degrees):
@@ -78,8 +78,8 @@ def check_bucket_edges():
     assert torch.equal(plan.row_ids.sort().values.cpu(), torch.nonzero(degrees, as_tuple=True)[0].int())
     for dtype in (torch.float16, torch.bfloat16, torch.float32):
         a, b = (torch.randn((n, 73), device="cuda", dtype=dtype) for n in (len(degrees), 33))
-        for single in (False, True):
-            run = lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, one_tile=single)
+        for options in ({}, {"one_tile": True}, {"single_launch": True}):
+            run = lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, **options)
             run()
             torch.cuda.synchronize()
             graph = torch.cuda.CUDAGraph()
@@ -141,6 +141,7 @@ def main():
         methods.update({
             "active": lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, buckets, one_tile=True),
             "bucketed": lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, buckets),
+            "dispatch": lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, buckets, single_launch=True),
         })
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,

@@ -12,6 +12,25 @@ from sparse_sddmm import _validate, sampled_dot_csr
 
 
 @triton.jit
+def _write_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr,
+               K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr):
+    edge = first + tl.arange(0, E)
+    valid = edge < stop
+    if FUSED:
+        feature = tl.arange(0, F)
+        col = tl.load(cols + edge, valid, 0).to(tl.int64)
+        x = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
+        y = tl.load(b + col[:, None] * K + feature[None, :],
+                    valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
+        score = tl.sum(x[None, :] * y, axis=1)
+    else:
+        score = tl.load(logits + edge, valid, 0)
+    score = tl.where(valid, score * SCALE, -float("inf"))
+    weights = tl.exp(score - tl.max(score, axis=0))
+    tl.store(out + edge, weights / tl.sum(weights, axis=0), valid)
+
+
+@triton.jit
 def _row_probabilities(a, b, logits, offsets, cols, out, E: tl.constexpr, K: tl.constexpr,
                        F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr, row_ids=None, row_begin=0):
     row = tl.program_id(0).to(tl.int64)
@@ -20,20 +39,22 @@ def _row_probabilities(a, b, logits, offsets, cols, out, E: tl.constexpr, K: tl.
     first = tl.load(offsets + row).to(tl.int64)
     stop = tl.load(offsets + row + 1).to(tl.int64)
     if first < stop:
-        edge = first + tl.arange(0, E)
-        valid = edge < stop
-        if FUSED:
-            feature = tl.arange(0, F)
-            col = tl.load(cols + edge, valid, 0).to(tl.int64)
-            x = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
-            y = tl.load(b + col[:, None] * K + feature[None, :],
-                        valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
-            score = tl.sum(x[None, :] * y, axis=1)
-        else:
-            score = tl.load(logits + edge, valid, 0)
-        score = tl.where(valid, score * SCALE, -float("inf"))
-        weights = tl.exp(score - tl.max(score, axis=0))
-        tl.store(out + edge, weights / tl.sum(weights, axis=0), valid)
+        _write_row(a, b, logits, cols, out, row, first, stop, E, K, F, SCALE, FUSED)
+
+
+@triton.jit
+def _dispatch_bands(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr,
+                    K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr):
+    pid = tl.program_id(0)
+    row = tl.load(row_ids + pid).to(tl.int64)
+    first = tl.load(offsets + row).to(tl.int64)
+    stop = tl.load(offsets + row + 1).to(tl.int64)
+    begin = 0
+    for band in tl.static_range(len(TILES)):
+        end = ends[band]
+        if (pid >= begin) & (pid < end):
+            _write_row(a, b, None, cols, out, row, first, stop, TILES[band], K, F, SCALE, True)
+        begin = end
 
 
 def _row_tile(max_degree, nnz):
@@ -127,12 +148,15 @@ def make_row_buckets(offsets):
     return RowBuckets(degrees.numel(), nnz, max_degree, ids, tuple(bands))
 
 
-def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False):
+def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, single_launch=False):
     """Use active rows from an unchanged plan built for the supplied offsets.
 
     By default each occupied degree band gets its own launch. one_tile uses
     one launch for all active rows, with the highest band capacity.
+    single_launch dispatches the occupied bands in one launch.
     """
+    if one_tile and single_launch:
+        raise ValueError("Choose one_tile or single_launch")
     _validate(a, b, offsets, cols, low_precision=True)
     if (plan.row_count != a.shape[0] or offsets.numel() != plan.row_count + 1 or cols.numel() != plan.nnz
             or plan.row_ids.ndim != 1 or plan.row_ids.device != a.device
@@ -143,12 +167,22 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False):
     if tile * features > 32768:
         return sampled_csr_softmax(a, b, offsets, cols, plan.max_degree)
     result = torch.empty(cols.shape, device=a.device, dtype=torch.float32)
-    if plan.nnz:
-        bands = ((tile, 0, plan.row_ids.numel()),) if one_tile else plan.bands
-        with torch.cuda.device(a.device):
+    if not plan.nnz:
+        return result
+    scale = a.shape[1]**-0.5
+    with torch.cuda.device(a.device):
+        if single_launch and len(plan.bands) > 1:
+            tiles = tuple(size for size, _, _ in plan.bands)
+            ends = tuple(begin + count for _, begin, count in plan.bands)
+            _dispatch_bands[(plan.row_ids.numel(),)](
+                a, b, offsets, cols, result, plan.row_ids, ends, tiles, a.shape[1], features, scale,
+                num_warps=4,
+            )
+        else:
+            bands = ((tile, 0, plan.row_ids.numel()),) if one_tile else plan.bands
             for bucket_tile, begin, count in bands:
                 _row_probabilities[(count,)](
                     a, b, None, offsets, cols, result, bucket_tile, a.shape[1], features,
-                    a.shape[1]**-0.5, True, row_ids=plan.row_ids, row_begin=begin, num_warps=4,
+                    scale, True, row_ids=plan.row_ids, row_begin=begin, num_warps=4,
                 )
     return result
