@@ -1,0 +1,4 @@
+maximum column 65535 low dtype torch.uint16 bitmask False all four tile sizes passed exact replay
+maximum column 65536 low dtype torch.uint16 bitmask True all four tile sizes passed exact replay
+maximum column 131071 low dtype torch.uint16 bitmask True all four tile sizes passed exact replay
+maximum column 131072 low dtype torch.int32 bitmask False all four tile sizes passed exact replay

@@ -1,0 +1,4 @@
+method,tiles,tail_nnz,plan_bytes,prepare_us,max_abs,column_bytes,column_dtype,column_prepare_us
+edge,0,2032536,8130144,0,5.7220458984375e-06,8130144,int32,0
+compact32-w2,0,2032536,2286604,7229.2,5.7220458984375e-06,8130144,int32,0
+compact32-bitplane,0,2032536,2286604,11863.96,5.7220458984375e-06,4319140,uint16+bitmask,4634.755983715877
