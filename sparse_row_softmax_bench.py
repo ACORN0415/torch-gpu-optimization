@@ -174,9 +174,9 @@ def main():
     if args.value_width < 1:
         parser.error("--value-width must be positive")
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
+    split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
     if (tile_sweep or split_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
-    split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
     attention = args.attention or tile_sweep or split_sweep or args.profile in ATTENTION_METHODS
     if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS):
         parser.error("--attention requires an attention profile")
