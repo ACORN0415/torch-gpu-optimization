@@ -19,6 +19,7 @@ from sparse_sddmm_reorder_bench import reference, synthetic
 from sparse_spmm_locality_bench import load_matrix
 
 METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
+MERGE_METHODS = {f"merge-w{warps}": warps for warps in (1, 2, 4)}
 WORKSPACE_METHODS = ("interleaved-workspace", "aligned-workspace")
 OUTPUT_METHODS = ("direct-bf16-output", "cast-bf16-output")
 ATTENTION_METHODS = ("dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
@@ -296,7 +297,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*WORKSPACE_METHODS, *OUTPUT_METHODS, *METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT))
+    parser.add_argument("--profile", choices=(*MERGE_METHODS, *WORKSPACE_METHODS, *OUTPUT_METHODS, *METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
     parser.add_argument("--attention-compact-sweep", action="store_true")
     parser.add_argument("--attention-parallel-sweep", action="store_true")
@@ -307,6 +308,7 @@ def main():
     parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
     parser.add_argument("--attention", action="store_true")
+    parser.add_argument("--compare-merge", choices=tuple(ATTENTION_COMPACT))
     parser.add_argument("--compare-workspace", choices=tuple(ATTENTION_COMPACT))
     parser.add_argument("--compare-output", choices=(*ATTENTION_QK_TILES, *ATTENTION_COMPACT))
     parser.add_argument("--value-dtype", choices=("fp32", "bf16", "widened-bf16"), default="fp32")
@@ -318,7 +320,7 @@ def main():
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
     split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
     compact_sweep = (args.attention_compact_sweep or args.profile in ATTENTION_COMPACT
-                     or args.compare_output in ATTENTION_COMPACT or bool(args.compare_workspace))
+                     or args.compare_output in ATTENTION_COMPACT or bool(args.compare_workspace or args.compare_merge))
     parallel_sweep = compact_sweep or args.attention_parallel_sweep or args.profile in ATTENTION_PARALLEL
     online_sweep = parallel_sweep or args.attention_online_sweep or args.profile in ATTENTION_ONLINE
     qk_sweep = online_sweep or args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES or bool(args.compare_output)
@@ -328,8 +330,12 @@ def main():
     if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
     attention = args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
-    if args.compare_workspace and args.compare_output:
-        parser.error("Choose a workspace or output comparison")
+    if sum(map(bool, (args.compare_workspace, args.compare_output, args.compare_merge))) > 1:
+        parser.error("Choose one attention comparison")
+    if args.profile in MERGE_METHODS and not args.compare_merge:
+        parser.error("A merge profile requires --compare-merge")
+    if args.compare_merge and args.profile and args.profile not in MERGE_METHODS:
+        parser.error("--compare-merge requires a merge profile")
     if args.profile in WORKSPACE_METHODS and not args.compare_workspace:
         parser.error("A workspace profile requires --compare-workspace")
     if args.compare_workspace and args.profile and args.profile not in WORKSPACE_METHODS:
@@ -338,7 +344,7 @@ def main():
         parser.error("An output profile requires --compare-output")
     if args.compare_output and args.profile and args.profile not in OUTPUT_METHODS:
         parser.error("--compare-output requires an output profile")
-    if attention and args.profile and args.profile not in (*WORKSPACE_METHODS, *OUTPUT_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT):
+    if attention and args.profile and args.profile not in (*MERGE_METHODS, *WORKSPACE_METHODS, *OUTPUT_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -472,16 +478,23 @@ def main():
                         num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64,
                         block_qk=32, online_edges=edges, parallel_edges=True, split_above=cutoff,
                     )
-        def compact_attention(slots, output_dtype=torch.float32, aligned_workspace=False):
+        def compact_attention(slots, output_dtype=torch.float32, aligned_workspace=False, merge_warps=4):
             return sampled_csr_attention(
                 a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
                 num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64, block_qk=32,
                 online_edges=slots.edge_tile, parallel_edges=True, split_above=slots.cutoff,
                 edge_slots=slots, output_dtype=output_dtype, aligned_workspace=aligned_workspace,
+                merge_warps=merge_warps,
             )
 
         for name, slots in compact_plans.items():
             methods[name] = lambda slots=slots: compact_attention(slots)
+        if args.compare_merge:
+            if args.compare_merge not in compact_plans:
+                parser.error("The selected merge comparison is inapplicable to this mask")
+            slots = compact_plans[args.compare_merge]
+            methods = {name: lambda warps=warps: compact_attention(slots, merge_warps=warps)
+                       for name, warps in MERGE_METHODS.items()}
         if args.compare_workspace:
             if args.compare_workspace not in compact_plans:
                 parser.error("The selected workspace comparison is inapplicable to this mask")
@@ -517,6 +530,7 @@ def main():
                 value_width=args.value_width if attention else None,
                 value_dtype=args.value_dtype if attention else None,
                 output_comparison=args.compare_output, workspace_comparison=args.compare_workspace,
+                merge_comparison=args.compare_merge,
                 value_bytes=values.numel() * values.element_size() if attention else 0,
                 phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
                 profile=args.profile, profile_clock=args.profile_clock if args.profile else None, attention_tiles={
@@ -553,6 +567,16 @@ def main():
             torch.segment_reduce(weights * block[cols].double(), "sum", lengths=degrees).float()
             for block in values.split(16, dim=1)
         ], dim=1)
+    if args.compare_merge:
+        baseline = methods["merge-w4"]()
+        differences = {}
+        for name in ("merge-w1", "merge-w2"):
+            candidate = methods[name]()
+            torch.testing.assert_close(candidate, baseline, atol=4e-6, rtol=2e-5)
+            differences[name] = (candidate - baseline).abs().max().item()
+            del candidate
+        meta["merge_max_abs_vs_w4"] = differences
+        del baseline
     if args.compare_workspace:
         baseline = methods["interleaved-workspace"]()
         aligned = methods["aligned-workspace"]()
@@ -622,7 +646,7 @@ def main():
         writer.writerow(("method", "clock", "repeat", "us"))
         for clock in ("graph-gpu", "eager-wall"):
             batches = len(names) if split_sweep or pack_sweep or qk_sweep else 2 * len(names)
-            if args.compare_output or args.compare_workspace or (attention and not (split_sweep or pack_sweep or qk_sweep)):
+            if args.compare_output or args.compare_workspace or args.compare_merge or (attention and not (split_sweep or pack_sweep or qk_sweep)):
                 batches = 12
             for repeat in range(batches):
                 pivot = (args.phase + repeat) % len(names)

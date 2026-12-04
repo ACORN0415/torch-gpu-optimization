@@ -452,7 +452,7 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
 
 def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None,
                           rows_per_cta=1, pack_degree=16, block_qk=None, online_edges=None, parallel_edges=False,
-                          split_above=None, edge_slots=None, output_dtype=torch.float32, aligned_workspace=False):
+                          split_above=None, edge_slots=None, output_dtype=torch.float32, aligned_workspace=False, merge_warps=4):
     """Return softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous and use the
@@ -476,6 +476,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     restricts parallel splitting to degree bands above that cutoff.
     edge_slots optionally supplies exact slots prepared for the same mask,
     row plan, edge size and cutoff.
+    merge_warps controls the final reduction of parallel edge tiles.
     aligned_workspace stores split value vectors with 16-float alignment
     and places their FP32 softmax statistics after the vectors.
     V may be FP32 or BF16. Weighted sums accumulate in FP32 and store in
@@ -521,6 +522,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         raise ValueError("Expected a parallel degree cutoff between 32 and 512")
     if online_edges is not None and split_degree is not None:
         raise ValueError("Choose either online edges or degree splitting")
+    if type(merge_warps) is not int or merge_warps not in (1, 2, 4):
+        raise ValueError("Expected one, two or four merge warps")
     if type(aligned_workspace) is not bool or (aligned_workspace and not parallel_edges):
         raise ValueError("Aligned workspace requires parallel edge tiles")
     if output_dtype not in (torch.float32, torch.bfloat16):
@@ -608,7 +611,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                 _merge_attention_partials[(active_count - first_row,)](
                     work, plan.row_ids, out, tuple(merge_rows), tuple(merge_grid),
                     first_row, first_slot, tuple(parts), width, full_value_tile, work_stride, stats_offset,
-                    edge_slots.row_slots if edge_slots is not None else None, num_warps=4,
+                    edge_slots.row_slots if edge_slots is not None else None, num_warps=merge_warps,
                 )
         return out
     groups = ((plan.bands, num_warps),)
