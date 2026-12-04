@@ -2,34 +2,10 @@
 
 import torch
 import triton
-import triton.language as tl
 from transformers.models.granitemoe.modeling_granitemoe import GraniteMoeDecoderLayer, GraniteMoeRMSNorm
 
 from granite_router import project_and_select, select_experts
-
-
-@triton.jit
-def _rms_norm(x, w, out, residual, combined, D: tl.constexpr, BLOCK: tl.constexpr,
-              EPS: tl.constexpr, ADD_RESIDUAL: tl.constexpr = False, SCALE: tl.constexpr = 1.0,
-              EXPERTS: tl.constexpr = 0, EXPERT_TILE: tl.constexpr = 1):
-    lane = tl.arange(0, BLOCK)
-    if EXPERTS:
-        expert = tl.arange(0, EXPERT_TILE)
-        rows = tl.load(x + expert[:, None] * D + lane[None, :],
-                       (expert[:, None] < EXPERTS) & (lane[None, :] < D), 0)
-        val = tl.sum(rows.to(tl.float32), 0).to(tl.bfloat16).to(tl.float32)
-    else:
-        val = tl.load(x + lane, lane < D, 0).to(tl.float32)
-    if ADD_RESIDUAL:
-        val = (val * SCALE).to(tl.bfloat16).to(tl.float32)
-        skip = tl.load(residual + lane, lane < D, 0).to(tl.float32)
-        cast = (skip + val).to(tl.bfloat16)
-        tl.store(combined + lane, cast, lane < D)
-        val = cast.to(tl.float32)
-    weight = tl.load(w + lane, lane < D, 0).to(tl.float32)
-    inv = tl.rsqrt(tl.sum(val * val, 0) * (1.0 / D) + EPS)
-    rounded = (val * inv).to(tl.bfloat16).to(tl.float32)
-    tl.store(out + lane, weight * rounded, lane < D)
+from residual_rms_norm import _rms_norm
 
 
 class DecodeRMSNorm(GraniteMoeRMSNorm):
