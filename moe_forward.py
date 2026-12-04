@@ -8,6 +8,7 @@ import triton.language as tl
 
 from experiments.claude_grouped_gemm.grouped_gemm import grouped_gemm_direct, grouped_gemm_mapped
 from moe_tile_policy import select_int8_tile
+from moe_quantization import quantize_activation_rows
 
 
 class Route(NamedTuple):
@@ -167,7 +168,7 @@ def _chunked_down(activated, down, route, probabilities, width, config, scales, 
 def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, config=None,
                 scheduler="direct", fused_swiglu=False, down_config=None, fused_combine=False,
                 route_kernel_sort=False, weight_scales=None, int4_group=0, combine_chunk_cols=None,
-                auto_int8_tiles=False):
+                auto_int8_tiles=False, activation_int8=False):
     """Return one output row per token, with FP32 weighted accumulation.
 
     Weights are [experts, hidden, 2*intermediate] and
@@ -185,6 +186,7 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     Set combine_chunk_cols to bound the ordered combine workspace by output columns.
     Set auto_int8_tiles to select tested W8A16 tiles for FP16 activations
     where no tiles are supplied.
+    Set activation_int8 to quantize rows dynamically and use INT8 dot products.
     """
     if (a.ndim != 2 or gate_up.ndim != 3 or down.ndim != 3
             or expert_ids.ndim != 2 or expert_ids.shape != probabilities.shape
@@ -205,6 +207,8 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
         raise ValueError("Expected direct or mapped-down scheduling")
     if int4_group and weight_scales is None:
         raise ValueError("INT4 mode requires group scales")
+    if activation_int8 and (weight_scales is None or int4_group or fused_combine or combine_chunk_cols is not None):
+        raise ValueError("W8A8 requires INT8 weights and the full ordered output combination")
     if weight_scales is not None and (scheduler != "direct" or len(weight_scales) != 2
                                       or any(scale is None for scale in weight_scales)):
         raise ValueError("Quantized mode requires direct scheduling and two scale tensors")
@@ -216,7 +220,7 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     fused_combine = fused_combine and not torch.are_deterministic_algorithms_enabled()
     if fused_combine and scheduler != "direct":
         raise ValueError("Fused combine requires direct scheduling")
-    if (auto_int8_tiles and a.shape[0] and a.dtype == torch.float16
+    if (auto_int8_tiles and not activation_int8 and a.shape[0] and a.dtype == torch.float16
             and weight_scales is not None and not int4_group
             and config is None and down_config is None and fused_swiglu
             and not fused_combine and combine_chunk_cols is None):
@@ -228,8 +232,11 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
                                   kernel_sort=route_kernel_sort)
         if fused_combine and route.assignments is None:
             raise ValueError("Prepare the route with keep_assignments=True for fused combine")
-        first = grouped_gemm_direct(a, gate_up, route.offsets, config=config, token_ids=route.tokens,
-                                    swiglu=fused_swiglu, weight_scales=scale_up, int4_group=int4_group)
+        first_input, first_scales = quantize_activation_rows(a) if activation_int8 else (a, None)
+        first = grouped_gemm_direct(first_input, gate_up, route.offsets, config=config, token_ids=route.tokens,
+                                    swiglu=fused_swiglu, weight_scales=scale_up, int4_group=int4_group,
+                                    activation_scales=first_scales, activation_dtype=a.dtype)
+        del first_input, first_scales
         activated = first if fused_swiglu else swiglu(first)
         del first
         config_down = config if down_config is None else down_config
@@ -245,9 +252,13 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
             del activated
             return accum.to(a.dtype)
         if scheduler == "direct":
-            second = grouped_gemm_direct(activated, down, route.offsets, config=config_down,
-                                         weight_scales=scale_down, int4_group=int4_group)
+            second_input, second_scales = quantize_activation_rows(activated) if activation_int8 else (activated, None)
+            del activated
+            second = grouped_gemm_direct(second_input, down, route.offsets, config=config_down,
+                                         weight_scales=scale_down, int4_group=int4_group,
+                                         activation_scales=second_scales, activation_dtype=a.dtype)
+            del second_input, second_scales
         else:
             second = grouped_gemm_mapped(activated, down, route.offsets, config=config_down)
-        del activated
+            del activated
         return combine(second, route.inverse, probabilities)

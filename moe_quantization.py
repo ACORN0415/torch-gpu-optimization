@@ -2,6 +2,37 @@
 
 import torch
 import torch.nn.functional as F
+import triton
+import triton.language as tl
+
+
+@triton.jit
+def _quantize_rows(a, output, scales, width, stride_row, stride_col, BLOCK: tl.constexpr):
+    row = tl.program_id(0).to(tl.int64)
+    col = tl.arange(0, BLOCK)
+    x = tl.load(a + row * stride_row + col * stride_col, col < width, 0).to(tl.float32)
+    maximum = tl.max(tl.abs(x), 0)
+    scale = tl.where(maximum > 0, tl.maximum(maximum / 127.0, 1.17549435e-38), 1.0)
+    # Round ties away from zero. The reference uses the same rounding rule.
+    quantized = tl.floor(tl.abs(x / scale) + 0.5)
+    quantized = tl.minimum(quantized, 127.0) * tl.where(x < 0, -1.0, 1.0)
+    tl.store(output + row * width + col, quantized.to(tl.int8), col < width)
+    tl.store(scales + row, scale)
+
+
+def quantize_activation_rows(a):
+    """Dynamic INT8 quantization with one FP32 scale per finite activation row."""
+    if (a.ndim != 2 or not a.is_cuda or a.dtype not in (torch.float16, torch.bfloat16)
+            or not 1 <= a.shape[1] <= 16384):
+        raise ValueError("Expected FP16/BF16 CUDA activations with 1–16384 columns")
+    tokens, width = a.shape
+    output = torch.empty((tokens, width), device=a.device, dtype=torch.int8)
+    scales = torch.empty(tokens, device=a.device, dtype=torch.float32)
+    if tokens:
+        with torch.cuda.device(a.device):
+            _quantize_rows[(tokens,)](a, output, scales, width, *a.stride(),
+                                      triton.next_power_of_2(width), num_warps=4)
+    return output, scales
 
 
 @torch.no_grad()

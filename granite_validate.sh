@@ -5,7 +5,7 @@ inputs=${1:?Pass the pinned model and corpus input directory}
 out=${2:?Pass a result directory}
 runner=${GRANITE_PYTHON:-"$repo/.venv/bin/python"}
 mkdir -p -- "$out"
-for mode in upstream ordered chunked atomic int8; do
+for mode in upstream ordered chunked atomic int8 w8a8; do
     echo "=== Granite MoE validation: $mode ==="
     "$runner" -u "$repo/granite_model_bench.py" --mode "$mode" --model "$inputs/model" \
         --corpus "$inputs/wikitext-2-raw-v1/test-00000-of-00001.parquet" --out "$out/$mode.json" \
