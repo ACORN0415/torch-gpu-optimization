@@ -133,6 +133,33 @@ def check_csr_edges():
         print(dtype, "CSR empty rows, segments, odd width and replay passed", flush=True)
 
 
+def check_compact_edges():
+    for gap, encoding in ((255, torch.uint8), (256, torch.uint16), (32768, torch.uint16),
+                          (65535, torch.uint16), (65536, torch.int32)):
+        counts = torch.zeros(gap + 1, dtype=torch.int32)
+        counts[0], counts[-1] = 2, 3
+        offsets = torch.cat((counts.new_zeros(1), counts.cumsum(0, dtype=torch.int32)))
+        plan = make_compact_rows(offsets, edges_per_program=4).to("cuda")
+        assert plan.rows.dtype == encoding
+        a = torch.randn((gap + 1, 7), device="cuda", dtype=torch.float16)
+        b = torch.randn((3, 7), device="cuda", dtype=a.dtype)
+        rows = torch.tensor([0, 0, gap, gap, gap], device="cuda", dtype=torch.int32)
+        cols = torch.tensor([0, 1, 0, 1, 2], device="cuda", dtype=torch.int32)
+        sampled_dot_compact(a, b, plan, cols)
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            actual = sampled_dot_compact(a, b, plan, cols)
+        a.mul_(0.5)
+        actual.fill_(float("nan"))
+        graph.replay()
+        expected = sampled_dot(a, b, rows, cols, edges_per_program=4, num_warps=2)
+        torch.testing.assert_close(actual.view(torch.int32), expected.view(torch.int32), atol=0, rtol=0)
+        print("gap", gap, "encoding", encoding, "bitwise replay passed", flush=True)
+    empty = make_compact_rows(torch.zeros(4, dtype=torch.int32)).to("cuda")
+    assert sampled_dot_compact(a[:3], b, empty, cols[:0]).shape == (0,)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
