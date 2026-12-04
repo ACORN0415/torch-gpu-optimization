@@ -274,3 +274,5 @@ On RTX 3080, the selected path reduced median CUDA Graph time in all ten eligibl
 ```
 
 [RTX 3080 transition data](results/rtx3080/tile-policy/transition/) · [Held-out validation](results/rtx3080/tile-policy/held-out/)
+
+The [matched 3080/4090 crossover results](results/rtx3080/tile-policy/crossover/README.md) show that graph timing at 576 and 640 tokens depends on routing distribution on both GPUs. The runtime policy is unchanged.

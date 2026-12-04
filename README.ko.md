@@ -273,3 +273,5 @@ RTX 3080에서 자동 선택이 적용된 별도 검증 10개 조건 모두 CUDA
 ```
 
 [RTX 3080 전환 구간 측정](results/rtx3080/tile-policy/transition/) · [별도 입력 검증](results/rtx3080/tile-policy/held-out/)
+
+[3080·4090 동일 조건 전환 구간 비교](results/rtx3080/tile-policy/crossover/README.md)에서 두 GPU 모두 576·640토큰의 CUDA Graph 타일 순위가 라우팅 분포에 따라 달랐습니다. 자동 선택 규칙은 그대로 유지했습니다.

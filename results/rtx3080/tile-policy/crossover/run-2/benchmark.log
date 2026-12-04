@@ -1,0 +1,75 @@
+/home/python-gpu-audit/.venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+{"commit": "99f8de8b9cb5b1341733a535aa25a2fd73b1de32", "git_dirty": false, "device": "NVIDIA GeForce RTX 3080", "compute_capability": [8, 6], "total_memory_bytes": 10736893952, "driver": "610.88", "python": "3.10.12", "torch": "2.14.1+cu126", "triton": "3.8.0", "cuda": "12.6", "vllm": null, "seed": 7321, "suite": "crossover", "fixture_hash": "e0907c5360656f836af34b4ae3101f5f2dfe3fd5a5c09edd7f3cbe049ff2b75b", "tiles": {"default": null, "sm86-small": {"BLOCK_M": 16, "BLOCK_N": 128, "BLOCK_K": 64, "num_warps": 4, "num_stages": 2, "GROUP_M": 1}, "medium": {"BLOCK_M": 32, "BLOCK_N": 128, "BLOCK_K": 64, "num_warps": 4, "num_stages": 2, "GROUP_M": 1}}}
+1 576 4 balanced default 475.65 7096832 315.97
+1 576 4 balanced sm86-small 508.74 7096832 241.75
+1 576 4 balanced medium 437.43 7096832 249.15
+1 576 4 balanced auto 438.53 7096832 245.92 32
+2 576 4 balanced default 435.94 7096832 322.31
+2 576 4 balanced sm86-small 460.51 7096832 246.7
+2 576 4 balanced medium 421.13 7096832 255.54
+2 576 4 balanced auto 416.57 7096832 250.1 32
+3 576 4 balanced default 409.22 7096832 314.37
+3 576 4 balanced sm86-small 398.04 7096832 242.82
+3 576 4 balanced medium 387.15 7096832 249.78
+3 576 4 balanced auto 399.66 7096832 246.03 32
+1 576 4 skewed default 383.87 7096832 304.48
+1 576 4 skewed sm86-small 382.5 7096832 263.3
+1 576 4 skewed medium 388.01 7096832 242.96
+1 576 4 skewed auto 392.57 7096832 240.69 32
+2 576 4 skewed default 632.69 7096832 316.93
+2 576 4 skewed sm86-small 622.09 7096832 278.11
+2 576 4 skewed medium 620.29 7096832 253.53
+2 576 4 skewed auto 704.0 7096832 249.99 32
+3 576 4 skewed default 407.73 7096832 309.09
+3 576 4 skewed sm86-small 407.15 7096832 268.42
+3 576 4 skewed medium 420.59 7096832 248.71
+3 576 4 skewed auto 428.04 7096832 247.03 32
+1 640 4 balanced default 401.16 7885312 324.07
+1 640 4 balanced sm86-small 387.56 7885312 248.83
+1 640 4 balanced medium 399.86 7885312 255.38
+1 640 4 balanced auto 411.41 7885312 251.62 32
+2 640 4 balanced default 400.19 7885312 324.38
+2 640 4 balanced sm86-small 397.38 7885312 249.74
+2 640 4 balanced medium 412.37 7885312 256.53
+2 640 4 balanced auto 406.79 7885312 252.95 32
+3 640 4 balanced default 412.09 7885312 330.34
+3 640 4 balanced sm86-small 410.21 7885312 260.27
+3 640 4 balanced medium 406.88 7885312 272.78
+3 640 4 balanced auto 402.23 7885312 269.78 32
+1 640 4 skewed default 382.39 7885312 314.84
+1 640 4 skewed sm86-small 392.42 7885312 282.04
+1 640 4 skewed medium 388.57 7885312 251.5
+1 640 4 skewed auto 392.82 7885312 249.81 32
+2 640 4 skewed default 399.19 7885312 328.15
+2 640 4 skewed sm86-small 399.09 7885312 294.39
+2 640 4 skewed medium 387.21 7885312 263.4
+2 640 4 skewed auto 402.21 7885312 256.66 32
+3 640 4 skewed default 418.17 7885312 313.83
+3 640 4 skewed sm86-small 399.82 7885312 281.85
+3 640 4 skewed medium 395.4 7885312 252.42
+3 640 4 skewed auto 466.48 7885312 250.93 32
+1 704 4 balanced default 421.72 8673792 329.6
+1 704 4 balanced sm86-small 400.77 8673792 291.97
+1 704 4 balanced medium 388.82 8673792 258.59
+1 704 4 balanced auto 403.24 8673792 255.31 32
+2 704 4 balanced default 412.18 8673792 333.99
+2 704 4 balanced sm86-small 387.83 8673792 297.7
+2 704 4 balanced medium 378.5 8673792 261.41
+2 704 4 balanced auto 398.11 8673792 257.84 32
+3 704 4 balanced default 413.63 8673792 330.63
+3 704 4 balanced sm86-small 466.45 8673792 293.39
+3 704 4 balanced medium 454.62 8673792 258.91
+3 704 4 balanced auto 442.55 8673792 260.42 32
+1 704 4 skewed default 385.2 8673792 320.11
+1 704 4 skewed sm86-small 403.75 8673792 299.43
+1 704 4 skewed medium 391.85 8673792 269.22
+1 704 4 skewed auto 394.14 8673792 265.08 32
+2 704 4 skewed default 387.42 8673792 321.12
+2 704 4 skewed sm86-small 382.14 8673792 301.14
+2 704 4 skewed medium 407.07 8673792 268.86
+2 704 4 skewed auto 401.31 8673792 266.16 32
+3 704 4 skewed default 392.95 8673792 321.24
+3 704 4 skewed sm86-small 385.72 8673792 300.2
+3 704 4 skewed medium 385.53 8673792 268.51
+3 704 4 skewed auto 413.54 8673792 266.29 32
