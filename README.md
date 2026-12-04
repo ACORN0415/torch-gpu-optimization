@@ -296,3 +296,5 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 Each mode runs in a separate process. The default evaluates 8,192 WikiText tokens. The latency samples cover 128/512-token prefill and greedy generation of 12 tokens from a 128-token prompt, including prefill. The measured allocator footprint is PyTorch CUDA memory within the process. WikiText perplexity covers the sampled text; the greedy run uses one prompt.
 
 [RTX 3080 real-model results](results/rtx3080/granite-moe/README.md) cover all six modes. Column-chunked FP16 preserved all 8,192 ordered next-token choices and traded latency for a smaller workspace. W8A16 saved 1,146 MiB of resident model memory. The native W8A8 path is opt-in and had higher latency and perplexity than W8A16 in this run.
+
+[RTX 4090 real-model results](results/rtx4090/granite-moe/README.md) reproduce the same checkpoint and 8,192-token evaluation. W8A8 improved 512-token prefill versus W8A16 on this GPU, with slower generation and higher perplexity.
