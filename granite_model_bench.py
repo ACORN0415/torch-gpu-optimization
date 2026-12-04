@@ -1,0 +1,158 @@
+"""Evaluate project expert kernels inside the public Granite 1B MoE checkpoint."""
+
+import argparse
+import hashlib
+import importlib.metadata
+import json
+import math
+from pathlib import Path
+import subprocess
+from statistics import median
+from time import perf_counter
+
+import pyarrow.parquet as pq
+import torch
+from torch import nn
+from torch.nn import functional as F
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from granite_prepare import CORPUS_REV, MODEL_REV
+from moe_forward import moe_forward
+from moe_quantization import quantize_expert_weights
+
+
+class ProjectExperts(nn.Module):
+    def __init__(self, original, mode):
+        super().__init__()
+        up = original.gate_up_proj.detach().transpose(-1, -2)
+        down = original.down_proj.detach().transpose(-1, -2)
+        self.mode = mode
+        if mode == "int8":
+            up, up_scale = quantize_expert_weights(up.cuda())
+            down, down_scale = quantize_expert_weights(down.cuda())
+            self.register_buffer("up_scale", up_scale, persistent=False)
+            self.register_buffer("down_scale", down_scale, persistent=False)
+        self.register_buffer("up", up, persistent=False)
+        self.register_buffer("down", down, persistent=False)
+
+    def forward(self, hidden_states, expert_ids, probabilities):
+        scales = (self.up_scale, self.down_scale) if self.mode == "int8" else None
+        return moe_forward(
+            hidden_states, self.up, self.down, expert_ids, probabilities,
+            fused_swiglu=True, route_kernel_sort=True, weight_scales=scales,
+            fused_combine=self.mode == "atomic",
+            combine_chunk_cols=256 if self.mode == "chunked" else None,
+        )
+
+
+def measure(fn, repeats):
+    fn()
+    torch.cuda.synchronize()
+    resident = torch.cuda.memory_allocated()
+    torch.cuda.reset_peak_memory_stats()
+    times = []
+    out = None
+    for _ in range(repeats):
+        del out
+        torch.cuda.synchronize()
+        start = perf_counter()
+        out = fn()
+        torch.cuda.synchronize()
+        times.append((perf_counter() - start) * 1000)
+    peak = torch.cuda.max_memory_allocated()
+    return out, dict(median_ms=median(times), samples_ms=times, resident_bytes=resident,
+                     peak_bytes=peak, extra_peak_bytes=peak - resident)
+
+
+@torch.inference_mode()
+def evaluate(model, ids, count, length):
+    losses, ranks = [], []
+    for index in range(count):
+        x = ids[index * length:(index + 1) * length + 1].unsqueeze(0)
+        out = model(input_ids=x[:, :-1], use_cache=False).logits.float()
+        target = x[:, 1:]
+        loss = F.cross_entropy(out.flatten(0, 1), target.flatten(), reduction="mean")
+        losses.append(loss.item())
+        ranks.extend(out.argmax(-1).flatten().tolist())
+    nll = sum(losses) / len(losses)
+    return dict(tokens=count * length, nll=nll, perplexity=math.exp(nll), argmax=ranks)
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--corpus", type=Path, required=True)
+    parser.add_argument("--mode", choices=("upstream", "ordered", "chunked", "atomic", "int8"), required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--eval-chunks", type=int, default=8)
+    parser.add_argument("--repeats", type=int, default=3)
+    args = parser.parse_args()
+    if args.eval_chunks < 1 or args.repeats < 1:
+        parser.error("positive evaluation chunks and repeats required")
+    torch.set_num_threads(2)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
+    print("Loading Granite MoE in", args.mode, "mode", flush=True)
+    tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
+    model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.float16, local_files_only=True,
+                                                 attn_implementation="sdpa").eval()
+    if model.config.model_type != "granitemoe" or model.config.hidden_act != "silu":
+        raise ValueError("Expected a Granite SwiGLU MoE checkpoint")
+    if args.mode != "upstream":
+        for layer in model.model.layers:
+            moe = layer.block_sparse_moe
+            moe.experts = ProjectExperts(moe.experts, args.mode)
+    model.cuda()
+    torch.cuda.synchronize()
+    torch.cuda.empty_cache()
+    print("GPU resident after model setup:", torch.cuda.memory_allocated(), "bytes", flush=True)
+
+    texts = pq.read_table(args.corpus, columns=["text"])["text"].to_pylist()
+    whole = "\n".join(t for t in texts if t)
+    host_ids = tokenizer(whole, add_special_tokens=False, verbose=False)["input_ids"]
+    length = 128
+    if len(host_ids) < max(args.eval_chunks * length + 1, 768):
+        raise ValueError("The corpus has too few input tokens")
+    ids = torch.tensor(host_ids[:max(args.eval_chunks * length + 1, 768)], device="cuda")
+    digest = hashlib.sha256(json.dumps(host_ids, separators=(",", ":")).encode()).hexdigest()
+    result = {
+        "mode": args.mode,
+        "model_revision": MODEL_REV,
+        "corpus_revision": CORPUS_REV,
+        "source_commit": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent, text=True,
+        ).strip(),
+        "driver": subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], text=True,
+        ).strip(),
+        "torch": str(torch.__version__),
+        "transformers": importlib.metadata.version("transformers"),
+        "device": torch.cuda.get_device_name(),
+        "corpus_token_hash": digest,
+        "expert_backend": getattr(model.config, "_experts_implementation", None),
+        "model_resident_bytes": torch.cuda.memory_allocated(),
+    }
+    result["quality"] = evaluate(model, ids, args.eval_chunks, length)
+    print("WikiText sample NLL:", result["quality"]["nll"], flush=True)
+
+    result["prefill"] = {}
+    for tokens in (128, 512):
+        x = ids[:tokens].unsqueeze(0)
+        _, perf = measure(lambda: model(input_ids=x, use_cache=True, logits_to_keep=1).logits, args.repeats)
+        result["prefill"][str(tokens)] = perf
+        print("Prefill", tokens, perf, flush=True)
+    prompt = ids[512:640].unsqueeze(0)
+    generated, perf = measure(
+        lambda: model.generate(prompt, attention_mask=torch.ones_like(prompt), do_sample=False,
+                               max_new_tokens=12, min_new_tokens=12, pad_token_id=tokenizer.eos_token_id),
+        args.repeats,
+    )
+    result["generation"] = dict(**perf, tokens=generated[0, prompt.shape[1]:].tolist())
+    print("Generation", perf, flush=True)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
