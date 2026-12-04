@@ -15,7 +15,12 @@ from linear_splitk_bench import inputs
 
 SHAPES = ((1, 512, 4096), (4, 1024, 8192), (16, 2048, 4096),
           (16, 4096, 4096), (32, 4096, 4096), (3, 65, 129))
-METHODS = ("torch-linear", "torch-addmm-out", "triton-separate-bias", "triton-fused-bias")
+BIAS_METHODS = ("torch-linear", "torch-addmm-out", "triton-separate-bias", "triton-fused-bias")
+GELU_METHODS = ("torch-eager-gelu", "torch-compiled-gelu", "triton-separate-gelu", "triton-fused-gelu")
+
+
+def torch_linear_gelu(a, weight, bias):
+    return torch.nn.functional.gelu(torch.nn.functional.linear(a, weight, bias), approximate="tanh")
 
 
 def check_edges(dtype):
@@ -56,14 +61,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=METHODS)
+    parser.add_argument("--profile", choices=(*BIAS_METHODS, *GELU_METHODS))
+    parser.add_argument("--gelu", action="store_true")
     args = parser.parse_args()
+    use_gelu = args.gelu or args.profile in GELU_METHODS
+    compiled = (torch.compile(torch_linear_gelu, fullgraph=True, dynamic=False)
+                if use_gelu and (not args.profile or args.profile == "torch-compiled-gelu") else None)
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(741 + args.phase)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
-                phase=args.phase, profile=args.profile, reduced_precision_reduction=False,
+                phase=args.phase, profile=args.profile, gelu=use_gelu, reduced_precision_reduction=False,
                 commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
@@ -75,7 +84,10 @@ def main():
         quality.writerow(("m", "n", "k", "dtype", "method", "max_abs", "rms"))
         for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
             check_edges(dtype)
-            for m, n, k in ((SHAPES[2],) if args.profile else SHAPES):
+            cases = (SHAPES[2],) if args.profile else SHAPES
+            if use_gelu and not args.profile:
+                cases = (SHAPES[0], SHAPES[2], SHAPES[3], SHAPES[-1])
+            for m, n, k in cases:
                 a, weight = inputs((m, n, k), dtype)
                 bias = torch.randn((n,), device=a.device, dtype=dtype)
                 transposed = weight.T
@@ -90,6 +102,22 @@ def main():
                     "triton-fused-bias": fused,
                 }
                 reference = (a.double() @ weight.double().T + bias.double()).to(dtype)
+                if use_gelu:
+                    activation_out = a.new_empty((m, n))
+
+                    def separate_gelu():
+                        base = fused()
+                        return torch.ops.aten.gelu.out(base, approximate="tanh", out=activation_out)
+
+                    methods = {
+                        "torch-eager-gelu": lambda: torch_linear_gelu(a, weight, bias),
+                        "triton-separate-gelu": separate_gelu,
+                        "triton-fused-gelu": prepare_linear(a, weight, bias=bias, gelu="tanh",
+                                                            out=a.new_empty((m, n))),
+                    }
+                    if compiled is not None:
+                        methods["torch-compiled-gelu"] = lambda: compiled(a, weight, bias)
+                    reference = torch.nn.functional.gelu(reference.double(), approximate="tanh").to(dtype)
                 tol = 0.002 if dtype == torch.float16 else 0.016
                 for name, run in methods.items():
                     result = run()
@@ -108,10 +136,11 @@ def main():
                         torch.cuda.profiler.stop()
                     return
                 graphs = {name: capture(run) for name, run in methods.items()}
+                names = tuple(methods)
                 for clock in ("graph-gpu", "eager-wall"):
-                    for repeat in range(2 * len(METHODS)):
-                        shift = (repeat + args.phase) % len(METHODS)
-                        for name in METHODS[shift:] + METHODS[:shift]:
+                    for repeat in range(2 * len(names)):
+                        shift = (repeat + args.phase) % len(names)
+                        for name in names[shift:] + names[:shift]:
                             call = graphs[name].replay if clock == "graph-gpu" else methods[name]
                             elapsed = sample(call, clock, 12, start, end)
                             writer.writerow((m, n, k, str(dtype), clock, name, repeat + 1, round(elapsed, 4)))
