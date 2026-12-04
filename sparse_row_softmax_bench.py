@@ -95,6 +95,20 @@ def check_bucket_edges():
         print(dtype, "bucket and active replay, empty rows and odd feature width passed", flush=True)
 
 
+def check_dispatch_limits():
+    for lengths in ((4,), (0, 1, 1024)):
+        degrees = torch.tensor(lengths, dtype=torch.int32)
+        offsets_cpu = torch.cat((degrees.new_zeros(1), degrees.cumsum(0, dtype=torch.int32)))
+        offsets = offsets_cpu.cuda()
+        cols = torch.cat([torch.arange(n, dtype=torch.int32) for n in lengths]).cuda()
+        a, b = (torch.randn((n, 17), device="cuda", dtype=torch.bfloat16) for n in (len(lengths), 1024))
+        plan = make_row_buckets(offsets_cpu).to("cuda")
+        actual = sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, single_launch=True)
+        expected = sampled_csr_softmax_bucketed(a, b, offsets, cols, plan)
+        torch.testing.assert_close(actual, expected, atol=2e-6, rtol=2e-5)
+    print("Single occupied band and 1024-edge mixed bands passed", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
