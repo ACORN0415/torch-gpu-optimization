@@ -1,0 +1,6 @@
+trace,calls,kernels_per_call,median_kernel_us,grid_x,block_threads,registers_per_thread
+cage12.tar.gz-attention-pack4-w2-v64-d32,32,1,463.076,32593,64,116
+cage12.tar.gz-attention-pack4-w2-v64-d64,32,1,631.021,32557,64,255
+cage12.tar.gz-attention-pack4-w2-v64,32,1,471.447,71965,64,72
+p2p-Gnutella31.txt.gz-attention-pack4-w2-v64-d64,32,1,94.193,6989,64,255
+p2p-Gnutella31.txt.gz-attention-pack4-w2-v64,32,1,84.866,7154,64,128

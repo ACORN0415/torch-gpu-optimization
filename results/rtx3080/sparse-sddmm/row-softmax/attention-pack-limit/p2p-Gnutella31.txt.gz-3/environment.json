@@ -1,0 +1,191 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 62586,
+  "columns": 62586,
+  "nnz": 147892,
+  "max_degree": 78,
+  "value_width": 64,
+  "phase": 3,
+  "matrix": "p2p-Gnutella31.txt.gz",
+  "profile": null,
+  "profile_clock": null,
+  "attention_tiles": {
+    "attention-w1-v16": [
+      1,
+      16
+    ],
+    "attention-w1-v32": [
+      1,
+      32
+    ],
+    "attention-w1-v64": [
+      1,
+      64
+    ],
+    "attention-w2-v16": [
+      2,
+      16
+    ],
+    "attention-w2-v32": [
+      2,
+      32
+    ],
+    "attention-w2-v64": [
+      2,
+      64
+    ],
+    "attention-w4-v16": [
+      4,
+      16
+    ],
+    "attention-w4-v32": [
+      4,
+      32
+    ],
+    "attention-w4-v64": [
+      4,
+      64
+    ]
+  },
+  "attention_packs": {
+    "attention-pack2-v64": [
+      2,
+      4,
+      64,
+      16
+    ],
+    "attention-pack4-v64": [
+      4,
+      4,
+      64,
+      16
+    ],
+    "attention-pack4-w2-v64": [
+      4,
+      2,
+      64,
+      16
+    ],
+    "attention-pack4-v16": [
+      4,
+      4,
+      16,
+      16
+    ],
+    "attention-pack4-w2-v64-d4": [
+      4,
+      2,
+      64,
+      4
+    ],
+    "attention-pack4-w2-v64-d8": [
+      4,
+      2,
+      64,
+      8
+    ],
+    "attention-pack4-w2-v64-d32": [
+      4,
+      2,
+      64,
+      32
+    ],
+    "attention-pack4-w2-v64-d64": [
+      4,
+      2,
+      64,
+      64
+    ],
+    "attention-pack4-w4-v16-d4": [
+      4,
+      4,
+      16,
+      4
+    ],
+    "attention-pack4-w4-v16-d8": [
+      4,
+      4,
+      16,
+      8
+    ],
+    "attention-pack4-w4-v16-d32": [
+      4,
+      4,
+      16,
+      32
+    ],
+    "attention-pack4-w4-v16-d64": [
+      4,
+      4,
+      16,
+      64
+    ]
+  },
+  "attention_splits": {
+    "attention-split16": {
+      "boundary": 16,
+      "low_warps": 1,
+      "high_warps": 4,
+      "value_tile": 64,
+      "low_rows": 16164,
+      "high_rows": 223
+    },
+    "attention-split32": {
+      "boundary": 32,
+      "low_warps": 1,
+      "high_warps": 4,
+      "value_tile": 64,
+      "low_rows": 16337,
+      "high_rows": 50
+    },
+    "attention-split64-v16": {
+      "boundary": 64,
+      "low_warps": 1,
+      "high_warps": 4,
+      "value_tile": 16,
+      "low_rows": 16385,
+      "high_rows": 2
+    }
+  },
+  "bands": [
+    [
+      4,
+      0,
+      2045
+    ],
+    [
+      8,
+      2045,
+      493
+    ],
+    [
+      16,
+      2538,
+      13626
+    ],
+    [
+      32,
+      16164,
+      173
+    ],
+    [
+      64,
+      16337,
+      48
+    ],
+    [
+      128,
+      16385,
+      2
+    ]
+  ],
+  "active_rows": 16387,
+  "row_plan_bytes": 65548,
+  "empty_plan_bytes": 184796,
+  "bucket_prepare_us": 1602.1050105337054,
+  "commit": "577488bd588acf7d95a5580d1b259c52d0f584e2"
+}

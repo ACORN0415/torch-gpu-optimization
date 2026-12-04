@@ -1,0 +1,2 @@
+Packed attention replay, partial bands, mixed degree and empty rows passed
+Feature-width 256 packing clamps 64 to 32; high degree and empty rows match
