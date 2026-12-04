@@ -1,0 +1,89 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 8298,
+  "columns": 8298,
+  "nnz": 103689,
+  "max_degree": 893,
+  "value_width": 64,
+  "value_dtype": "bf16",
+  "value_bytes": 1062144,
+  "phase": 1,
+  "matrix": "wiki-Vote.txt.gz",
+  "profile": null,
+  "profile_clock": null,
+  "attention_tiles": {},
+  "compact_slots": {},
+  "attention_online_tiles": {},
+  "attention_qk_tiles": {
+    "attention-qk16-w4-v16-d64": [
+      16,
+      4,
+      16,
+      64
+    ],
+    "attention-qk32-w4-v16-d64": [
+      32,
+      4,
+      16,
+      64
+    ]
+  },
+  "attention_packs": {},
+  "attention_splits": {},
+  "bands": [
+    [
+      4,
+      0,
+      3766
+    ],
+    [
+      8,
+      3766,
+      562
+    ],
+    [
+      16,
+      4328,
+      535
+    ],
+    [
+      32,
+      4863,
+      441
+    ],
+    [
+      64,
+      5304,
+      386
+    ],
+    [
+      128,
+      5690,
+      262
+    ],
+    [
+      256,
+      5952,
+      118
+    ],
+    [
+      512,
+      6070,
+      33
+    ],
+    [
+      1024,
+      6103,
+      7
+    ]
+  ],
+  "active_rows": 6110,
+  "row_plan_bytes": 24440,
+  "empty_plan_bytes": 8752,
+  "bucket_prepare_us": 1396.676991134882,
+  "commit": "659b7a5de9561cb8f075b89bc5c768c43dfdddff"
+}

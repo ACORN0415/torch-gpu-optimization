@@ -1,0 +1,5 @@
+method,max_abs,peak_tensor_bytes
+dispatch-spmm,4.76837158203125e-07,2539520
+dispatch-active-spmm,5.364418029785156e-07,2539520
+attention-qk16-w4-v16-d64,5.662441253662109e-07,2124288
+attention-qk32-w4-v16-d64,4.76837158203125e-07,2124288
