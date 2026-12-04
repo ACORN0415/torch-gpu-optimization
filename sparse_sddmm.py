@@ -34,12 +34,12 @@ def _sampled_dot_csr(a, b, offsets, cols, out, plan, K: tl.constexpr, E: tl.cons
         stop = tl.load(offsets + row + 1).to(tl.int64)
     if start < stop:
         feature = tl.arange(0, F)
-        x = tl.load(a + row * K + feature, feature < K, 0)
+        x = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
         for base in range(start, stop, E):
             edge = base + tl.arange(0, E)
             col = tl.load(cols + edge, edge < stop, 0).to(tl.int64)
             valid = (edge[:, None] < stop) & (feature[None, :] < K)
-            y = tl.load(b + col[:, None] * K + feature[None, :], valid, 0)
+            y = tl.load(b + col[:, None] * K + feature[None, :], valid, 0).to(tl.float32)
             tl.store(out + edge, tl.sum(x[None, :] * y, axis=1), edge < stop)
 
 
@@ -77,15 +77,17 @@ def sampled_dot(a, b, rows, cols, *, edges_per_program=8, num_warps=4):
 
 
 
-def sampled_dot_csr(a, b, offsets, cols, *, plan=None):
-    """Compute sampled dots from valid CUDA CSR offsets and column IDs.
+def sampled_dot_csr(a, b, offsets, cols, *, plan=None, num_warps=4):
+    """Compute FP32 sampled dots from valid CUDA CSR offsets and column IDs.
 
     Offsets start at zero, are nondecreasing, and end at cols.numel().
     Column IDs must index b. An optional plan must come from
     make_segment_plan for these offsets and a segment size of 16. Rebuild
     the plan when the offsets change.
     """
-    _validate(a, b, offsets, cols)
+    _validate(a, b, offsets, cols, low_precision=True)
+    if type(num_warps) is not int or num_warps not in (1, 2, 4):
+        raise ValueError("Expected a supported warp count")
     if offsets.numel() != a.shape[0] + 1:
         raise ValueError("Expected one CSR offset per row plus a terminal offset")
     if plan is not None and (
@@ -94,12 +96,12 @@ def sampled_dot_csr(a, b, offsets, cols, *, plan=None):
         or (cols.numel() > 0 and plan.shape[0] == 0)
     ):
         raise ValueError("Expected a contiguous CUDA int32 (row, start) tile plan")
-    out = torch.empty(cols.shape, device=a.device, dtype=a.dtype)
+    out = torch.empty(cols.shape, device=a.device, dtype=torch.float32)
     if cols.numel():
         with torch.cuda.device(a.device):
             programs = a.shape[0] if plan is None else plan.shape[0]
             _sampled_dot_csr[(programs,)](
                 a, b, offsets, cols, out, plan, a.shape[1], 16, triton.next_power_of_2(a.shape[1]),
-                plan is not None,
+                plan is not None, num_warps=num_warps,
             )
     return out

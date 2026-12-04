@@ -15,8 +15,9 @@ from scipy import sparse
 from scipy.sparse.csgraph import reverse_cuthill_mckee
 
 from grouped_gemm_schedule_bench import capture, sample
-from sparse_sddmm import sampled_dot
+from sparse_sddmm import sampled_dot, sampled_dot_csr
 from sparse_sddmm_hybrid import make_hybrid_plan, sampled_dot_hybrid
+from sparse_spmm import make_segment_plan
 from sparse_spmm_locality_bench import load_matrix
 
 
@@ -26,6 +27,8 @@ TAIL_PAIRS = ("natural-64", "rcm-16", "rcm-64")
 TAIL_METHODS = {f"{name}-csr": DENSITIES[name] for name in TAIL_PAIRS}
 SIMT_TILES = {f"edge{e}-w{w}": (e, w)
               for e in (4, 8, 16, 32) for w in (1, 2, 4) if (e, w) != (8, 4)}
+
+CSR_TILES = {f"csr-{kind}-w{w}": (kind, w) for kind in ("row", "plan") for w in (1, 2, 4)}
 
 
 def synthetic(n, seed, *, varying_density=False):
@@ -107,13 +110,18 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--matrix", type=Path)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES, *TAIL_METHODS, *SIMT_TILES))
+    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES, *TAIL_METHODS, *SIMT_TILES, *CSR_TILES))
     parser.add_argument("--density-sweep", action="store_true")
     parser.add_argument("--tail-sweep", action="store_true")
     parser.add_argument("--simt-sweep", action="store_true")
+    parser.add_argument("--csr-sweep", action="store_true")
     args = parser.parse_args()
+    csr_sweep = args.csr_sweep or args.profile in CSR_TILES
+    if csr_sweep and (args.simt_sweep or args.density_sweep or args.tail_sweep
+                      or args.profile not in (None, "edge", "edge32-w2", *CSR_TILES)):
+        parser.error("The CSR sweep supports only CSR and direct edge controls")
     simt_sweep = args.simt_sweep or args.profile in SIMT_TILES
-    if simt_sweep and (args.density_sweep or args.tail_sweep
+    if simt_sweep and not csr_sweep and (args.density_sweep or args.tail_sweep
                        or args.profile not in (None, "edge", *SIMT_TILES)):
         parser.error("The SIMT sweep requires a direct edge profile and cannot be combined with hybrid sweeps")
     sweep = args.density_sweep or args.profile in DENSITIES
@@ -133,12 +141,12 @@ def main():
         fingerprint = digest.hexdigest()
     else:
         m = n = 4096
-        matrix = synthetic(m, 500 + args.phase, varying_density=sweep or tail_sweep or simt_sweep)
+        matrix = synthetic(m, 500 + args.phase, varying_density=sweep or tail_sweep or simt_sweep or csr_sweep)
         offsets, cols = torch.from_numpy(matrix.indptr).int(), torch.from_numpy(matrix.indices).int()
         fingerprint = None
     env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                phase=args.phase, profile=args.profile, rows=m, columns=n, nnz=len(cols),
-               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep, tail_sweep=tail_sweep, simt_sweep=simt_sweep,
+               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep, tail_sweep=tail_sweep, simt_sweep=simt_sweep, csr_sweep=csr_sweep,
                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
@@ -149,7 +157,7 @@ def main():
     if tail_sweep:
         configs.update({name: DENSITIES[name] for name in TAIL_PAIRS})
         configs.update(TAIL_METHODS)
-    if simt_sweep:
+    if simt_sweep or csr_sweep:
         configs = {}
     if args.profile:
         configs = {name: config for name, config in configs.items() if name == args.profile}
@@ -162,8 +170,9 @@ def main():
     a, b = (torch.randn((count, 128), dtype=torch.bfloat16, device="cuda") for count in (m, n))
     expected = reference(a, b, rows, cols_gpu)
     methods = {"edge": lambda: sampled_dot(a, b, rows, cols_gpu)}
-    if simt_sweep:
-        for label, (edges, warps) in SIMT_TILES.items():
+    if simt_sweep or csr_sweep:
+        edge_tiles = {"edge32-w2": (32, 2)} if csr_sweep else SIMT_TILES
+        for label, (edges, warps) in edge_tiles.items():
             if not args.profile or args.profile == label:
                 methods[label] = lambda e=edges, w=warps: sampled_dot(a, b, rows, cols_gpu,
                                                                      edges_per_program=e, num_warps=w)
@@ -180,6 +189,23 @@ def main():
         prepare = (perf_counter() - start) * 1e6
         plans[name] = (plan, prepare + (rcm_order_us if permuted else 0))
         methods[name] = lambda plan=plan: sampled_dot_hybrid(a, b, plan)
+    csr_metadata = {}
+    if csr_sweep:
+        offsets_gpu = offsets.cuda()
+        selected = {name: config for name, config in CSR_TILES.items() if not args.profile or name == args.profile}
+        segments = None
+        segment_us = 0
+        if any(kind == "plan" for kind, _ in selected.values()):
+            torch.cuda.synchronize()
+            start = perf_counter()
+            segments = make_segment_plan(offsets, 16).cuda()
+            torch.cuda.synchronize()
+            segment_us = (perf_counter() - start) * 1e6
+        for label, (kind, warps) in selected.items():
+            metadata = segments if kind == "plan" else None
+            methods[label] = lambda p=metadata, w=warps: sampled_dot_csr(
+                a, b, offsets_gpu, cols_gpu, plan=p, num_warps=w)
+            csr_metadata[label] = (metadata.numel() * metadata.element_size(), segment_us) if metadata is not None else (0, 0)
     with (args.out / "plan.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "tiles", "tail_nnz", "plan_bytes", "prepare_us", "max_abs"))
@@ -187,8 +213,12 @@ def main():
             actual = run()
             torch.testing.assert_close(actual, expected, atol=2e-5, rtol=2e-5)
             plan, prepare = plans.get(name, (None, 0))
-            stats = ((plan.blocks.shape[0], plan.tail_rows.numel(), plan.nbytes)
-                     if plan is not None else (0, len(cols), rows.numel() * 4))
+            if name in csr_metadata:
+                metadata_bytes, prepare = csr_metadata[name]
+                stats = (0, len(cols), metadata_bytes)
+            else:
+                stats = ((plan.blocks.shape[0], plan.tail_rows.numel(), plan.nbytes)
+                         if plan is not None else (0, len(cols), rows.numel() * 4))
             max_abs = (actual - expected).abs().max().item() if actual.numel() else 0
             writer.writerow((name, *stats, round(prepare, 2), max_abs))
     if args.profile:
