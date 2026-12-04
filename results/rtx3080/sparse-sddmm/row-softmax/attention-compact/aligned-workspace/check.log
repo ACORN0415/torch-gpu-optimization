@@ -1,0 +1,8 @@
+compact=False: 0.62109375
+compact=True: 0.62109375
+expected 0.62109375
+parallel 0.0 0
+parallel: BF16 Graph replay matches cast within BF16 rounding tolerance
+compact 0.0 0
+compact: BF16 Graph replay matches cast within BF16 rounding tolerance
+Zero-width output and segmented output guard passed

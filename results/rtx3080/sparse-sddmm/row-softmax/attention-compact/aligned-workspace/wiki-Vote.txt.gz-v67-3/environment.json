@@ -1,0 +1,128 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 8298,
+  "columns": 8298,
+  "nnz": 103689,
+  "max_degree": 893,
+  "value_width": 67,
+  "value_dtype": "bf16",
+  "output_comparison": null,
+  "workspace_comparison": "attention-compact32-above128",
+  "value_bytes": 1111932,
+  "phase": 3,
+  "matrix": "wiki-Vote.txt.gz",
+  "profile": null,
+  "profile_clock": null,
+  "attention_tiles": {},
+  "compact_slots": {
+    "attention-compact32-above128": {
+      "slots": 1216,
+      "plan_bytes": 5500,
+      "prepare_us": 630.7210132945329
+    },
+    "attention-compact64-above256": {
+      "slots": 265,
+      "plan_bytes": 1224,
+      "prepare_us": 238.1670055910945
+    }
+  },
+  "attention_online_tiles": {
+    "attention-online32-qk16": [
+      32,
+      16
+    ],
+    "attention-online32-qk32": [
+      32,
+      32
+    ],
+    "attention-online64-qk16": [
+      64,
+      16
+    ],
+    "attention-online64-qk32": [
+      64,
+      32
+    ],
+    "attention-online128-qk16": [
+      128,
+      16
+    ],
+    "attention-online128-qk32": [
+      128,
+      32
+    ]
+  },
+  "attention_qk_tiles": {
+    "attention-qk16-w4-v16-d64": [
+      16,
+      4,
+      16,
+      64
+    ],
+    "attention-qk32-w4-v16-d64": [
+      32,
+      4,
+      16,
+      64
+    ]
+  },
+  "attention_packs": {},
+  "attention_splits": {},
+  "bands": [
+    [
+      4,
+      0,
+      3766
+    ],
+    [
+      8,
+      3766,
+      562
+    ],
+    [
+      16,
+      4328,
+      535
+    ],
+    [
+      32,
+      4863,
+      441
+    ],
+    [
+      64,
+      5304,
+      386
+    ],
+    [
+      128,
+      5690,
+      262
+    ],
+    [
+      256,
+      5952,
+      118
+    ],
+    [
+      512,
+      6070,
+      33
+    ],
+    [
+      1024,
+      6103,
+      7
+    ]
+  ],
+  "active_rows": 6110,
+  "row_plan_bytes": 24440,
+  "empty_plan_bytes": 8752,
+  "bucket_prepare_us": 987.0849899016321,
+  "commit": "9a13da1c9baa8f4e4b63f8ea69ccee7d40581e88",
+  "aligned_max_abs_vs_interleaved": 8.940696716308594e-08
+}

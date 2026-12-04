@@ -1,0 +1,3 @@
+method,max_abs,peak_tensor_bytes
+interleaved-workspace,4.76837158203125e-07,2445312
+aligned-workspace,4.76837158203125e-07,2445312
