@@ -74,3 +74,5 @@ bash run.sh "$out"
   "$python" "$repo/moe_tile_tune.py" --project-only
 )
 ```
+
+[RTX 4090 follow-up](coverage/README.md) covers matched vLLM output combination, grouped GEMM scheduling, fused Linear/GELU and torchao comparisons.
