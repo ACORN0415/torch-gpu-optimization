@@ -8,11 +8,16 @@ import triton.language as tl
 @triton.jit
 def _linear_int8(a, w, scale_a, scale_w, bias, out, M: tl.constexpr, N: tl.constexpr,
                  K: tl.constexpr, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
-                 EXACT: tl.constexpr):
-    pid = tl.program_id(0).to(tl.int64)
-    col_tiles = tl.cdiv(N, BN)
-    rows = (pid // col_tiles) * BM + tl.arange(0, BM)
-    cols = (pid % col_tiles) * BN + tl.arange(0, BN)
+                 EXACT: tl.constexpr, FLAT: tl.constexpr = False):
+    if FLAT:
+        pid = tl.program_id(0).to(tl.int64)
+        row_tiles = tl.cdiv(M, BM)
+        tile_m, tile_n = pid % row_tiles, pid // row_tiles
+    else:
+        tile_m = tl.program_id(0).to(tl.int64)
+        tile_n = tl.program_id(1).to(tl.int64)
+    rows = tile_m * BM + tl.arange(0, BM)
+    cols = tile_n * BN + tl.arange(0, BN)
     rk = tl.arange(0, BK)
     acc = tl.zeros((BM, BN), tl.int32)
     for block in range(tl.cdiv(K, BK)):
@@ -47,9 +52,12 @@ def linear_int8(a, w, scale_a, scale_w, bias, *, tile=(32, 64, 64), integer_outp
         raise ValueError("Unsupported Tensor Core tile dimensions")
     out = torch.empty((m, n), device=a.device, dtype=torch.int32 if integer_output else torch.bfloat16)
     if m and n:
+        row_tiles, col_tiles = triton.cdiv(m, bm), triton.cdiv(n, bn)
+        flat = col_tiles > 65535
+        grid = (row_tiles * col_tiles,) if flat else (row_tiles, col_tiles)
         with torch.cuda.device(a.device):
-            _linear_int8[(triton.cdiv(m, bm) * triton.cdiv(n, bn),)](
-                a, w, scale_a, scale_w, bias, out, m, n, k, bm, bn, bk, integer_output,
+            _linear_int8[grid](
+                a, w, scale_a, scale_w, bias, out, m, n, k, bm, bn, bk, integer_output, flat,
                 num_warps=4, enable_fp_fusion=False,
             )
     return out
