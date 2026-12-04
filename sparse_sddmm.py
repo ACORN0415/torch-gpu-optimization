@@ -58,16 +58,20 @@ def _validate(a, b, index, cols, *, low_precision=False):
             raise ValueError("Expected contiguous features and int32 IDs on the same CUDA device")
 
 
-def sampled_dot(a, b, rows, cols):
+def sampled_dot(a, b, rows, cols, *, edges_per_program=8, num_warps=4):
     """Return FP32 sampled dots for valid IDs and matching FP32, FP16 or BF16 features."""
     _validate(a, b, rows, cols, low_precision=True)
     if rows.shape != cols.shape:
         raise ValueError("Expected matching vectors of CSR row and column IDs")
+    if (type(edges_per_program) is not int or edges_per_program not in (4, 8, 16, 32)
+            or type(num_warps) is not int or num_warps not in (1, 2, 4)):
+        raise ValueError("Expected a supported edge tile and warp count")
     out = torch.empty(rows.shape, device=a.device, dtype=torch.float32)
     if rows.numel():
         with torch.cuda.device(a.device):
-            _sampled_dot[(triton.cdiv(rows.numel(), 8),)](
-                a, b, rows, cols, out, rows.numel(), a.shape[1], 8, triton.next_power_of_2(a.shape[1])
+            _sampled_dot[(triton.cdiv(rows.numel(), edges_per_program),)](
+                a, b, rows, cols, out, rows.numel(), a.shape[1], edges_per_program,
+                triton.next_power_of_2(a.shape[1]), num_warps=num_warps,
             )
     return out
 

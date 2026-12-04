@@ -24,6 +24,8 @@ DENSITIES = {f"{mode}-{minimum}": (mode, minimum)
              for mode in ("natural", "rcm") for minimum in (8, 16, 32, 64)}
 TAIL_PAIRS = ("natural-64", "rcm-16", "rcm-64")
 TAIL_METHODS = {f"{name}-csr": DENSITIES[name] for name in TAIL_PAIRS}
+SIMT_TILES = {f"edge{e}-w{w}": (e, w)
+              for e in (4, 8, 16, 32) for w in (1, 2, 4) if (e, w) != (8, 4)}
 
 
 def synthetic(n, seed, *, varying_density=False):
@@ -92,10 +94,12 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--matrix", type=Path)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES, *TAIL_METHODS))
+    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES, *TAIL_METHODS, *SIMT_TILES))
     parser.add_argument("--density-sweep", action="store_true")
     parser.add_argument("--tail-sweep", action="store_true")
+    parser.add_argument("--simt-sweep", action="store_true")
     args = parser.parse_args()
+    simt_sweep = args.simt_sweep or args.profile in SIMT_TILES
     sweep = args.density_sweep or args.profile in DENSITIES
     tail_sweep = args.tail_sweep or args.profile in TAIL_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -113,12 +117,12 @@ def main():
         fingerprint = digest.hexdigest()
     else:
         m = n = 4096
-        matrix = synthetic(m, 500 + args.phase, varying_density=sweep or tail_sweep)
+        matrix = synthetic(m, 500 + args.phase, varying_density=sweep or tail_sweep or simt_sweep)
         offsets, cols = torch.from_numpy(matrix.indptr).int(), torch.from_numpy(matrix.indices).int()
         fingerprint = None
     env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                phase=args.phase, profile=args.profile, rows=m, columns=n, nnz=len(cols),
-               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep, tail_sweep=tail_sweep,
+               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep, tail_sweep=tail_sweep, simt_sweep=simt_sweep,
                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
@@ -129,6 +133,8 @@ def main():
     if tail_sweep:
         configs.update({name: DENSITIES[name] for name in TAIL_PAIRS})
         configs.update(TAIL_METHODS)
+    if simt_sweep:
+        configs = {}
     if args.profile:
         configs = {name: config for name, config in configs.items() if name == args.profile}
     row_order = col_order = None
@@ -140,6 +146,11 @@ def main():
     a, b = (torch.randn((count, 128), dtype=torch.bfloat16, device="cuda") for count in (m, n))
     expected = reference(a, b, rows, cols_gpu)
     methods = {"edge": lambda: sampled_dot(a, b, rows, cols_gpu)}
+    if simt_sweep:
+        for label, (edges, warps) in SIMT_TILES.items():
+            if not args.profile or args.profile == label:
+                methods[label] = lambda e=edges, w=warps: sampled_dot(a, b, rows, cols_gpu,
+                                                                     edges_per_program=e, num_warps=w)
     plans = {}
     for name, (mode, minimum) in configs.items():
         permuted = mode == "rcm"
