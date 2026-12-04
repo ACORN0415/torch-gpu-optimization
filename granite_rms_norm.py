@@ -5,6 +5,8 @@ import triton
 import triton.language as tl
 from transformers.models.granitemoe.modeling_granitemoe import GraniteMoeDecoderLayer, GraniteMoeRMSNorm
 
+from granite_router import select_experts
+
 
 @triton.jit
 def _rms_norm(x, w, out, residual, combined, D: tl.constexpr, BLOCK: tl.constexpr,
@@ -119,7 +121,8 @@ class ResidualNormDecoder(GraniteMoeDecoderLayer):
         )
         return residual + moe * self.residual_multiplier
 
-    def residual_components(self, hidden_states, normalized, *, expert_rows=False, **attention_kwargs):
+    def residual_components(self, hidden_states, normalized, *, expert_rows=False, fused_router=False,
+                            **attention_kwargs):
         update, _ = self.self_attn(hidden_states=normalized, **attention_kwargs)
         residual, normalized = self.post_attention_layernorm.add_scaled(
             hidden_states, update, self.residual_multiplier
@@ -127,7 +130,11 @@ class ResidualNormDecoder(GraniteMoeDecoderLayer):
         if expert_rows:
             moe = self.block_sparse_moe
             flat = normalized.reshape(1, -1)
-            ids, probabilities, _ = moe.router(flat)
+            if fused_router:
+                logits = torch.nn.functional.linear(flat, moe.router.weight)
+                ids, probabilities = select_experts(logits, moe.router.top_k)
+            else:
+                ids, probabilities, _ = moe.router(flat)
             rows = moe.experts.weighted_rows(flat, ids, probabilities)
             if rows is None:
                 raise ValueError("Expert row fusion requires the direct BF16 decoder")
