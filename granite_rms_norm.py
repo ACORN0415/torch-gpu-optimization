@@ -89,14 +89,18 @@ class ResidualNormDecoder(GraniteMoeDecoderLayer):
             return super().forward(hidden_states, attention_mask=attention_mask,
                                    past_key_values=past_key_values, position_embeddings=position_embeddings,
                                    **kwargs)
-        update, _ = self.self_attn(
-            hidden_states=self.input_layernorm(hidden_states), attention_mask=attention_mask,
+        residual, moe = self.residual_components(
+            hidden_states, self.input_layernorm(hidden_states), attention_mask=attention_mask,
             past_key_values=past_key_values, position_embeddings=position_embeddings, **kwargs,
         )
+        return residual + moe * self.residual_multiplier
+
+    def residual_components(self, hidden_states, normalized, **attention_kwargs):
+        update, _ = self.self_attn(hidden_states=normalized, **attention_kwargs)
         residual, normalized = self.post_attention_layernorm.add_scaled(
             hidden_states, update, self.residual_multiplier
         )
-        return residual + self.block_sparse_moe(normalized) * self.residual_multiplier
+        return residual, self.block_sparse_moe(normalized)
 
 
 

@@ -14,6 +14,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, DynamicCache, Stat
 from granite_dense_int8_model import (
     CALIBRATION, HELD_OUT, Int8Projection, PackedInt8Attention, calibrate, install_int8, projections,
 )
+from granite_interlayer_decode import interlayer_logits
 from granite_prepare import benchmark_provenance
 from granite_rms_norm import install_decode_rms_norm
 from granite_visible_cache import prefix_cache
@@ -42,7 +43,11 @@ def make_cache(model, layout, length):
     return DynamicCache(config=model.config)
 
 
-def measure(model, tokens, length, layout, profile=False):
+def decode_logits(model, step, cache):
+    return model(input_ids=step, past_key_values=cache, use_cache=True, logits_to_keep=1).logits
+
+
+def measure(model, tokens, length, layout, profile=False, *, decode=decode_logits):
     cache = make_cache(model, layout, length)
     prompt = tokens[:, :length]
     steps = tokens[:, length:].split(1, dim=-1)
@@ -62,7 +67,7 @@ def measure(model, tokens, length, layout, profile=False):
     try:
         start = perf_counter()
         for step in steps:
-            output = model(input_ids=step, past_key_values=cache, use_cache=True, logits_to_keep=1)
+            output = decode(model, step, cache)
             del output
         torch.cuda.synchronize()
         decode_ms = (perf_counter() - start) * 1000 / STEPS
@@ -73,11 +78,11 @@ def measure(model, tokens, length, layout, profile=False):
     return prefill_ms, decode_ms, resident, prefill_peak, torch.cuda.max_memory_allocated(), cache_bytes(cache)
 
 
-def check_cache(model, tokens, length, layout, steps):
+def check_cache(model, tokens, length, layout, steps, *, decode=decode_logits):
     cache = make_cache(model, layout, length)
-    inputs = [tokens[:, :length], *tokens[:, length:length + steps].split(1, dim=-1)]
-    return [model(input_ids=x, past_key_values=cache, use_cache=True, logits_to_keep=1).logits.cpu()
-            for x in inputs]
+    output = [decode_logits(model, tokens[:, :length], cache).cpu()]
+    output.extend(decode(model, x, cache).cpu() for x in tokens[:, length:length + steps].split(1, dim=-1))
+    return output
 
 
 @torch.inference_mode()
@@ -96,7 +101,10 @@ def main():
     parser.add_argument("--fuse-rope", action="store_true")
     parser.add_argument("--fuse-rms-norm", action="store_true")
     parser.add_argument("--fuse-residual-norm", action="store_true")
+    parser.add_argument("--interlayer", choices=("off", "control", "fused"), default="off")
     args = parser.parse_args()
+    if args.interlayer != "off" and not args.fuse_residual_norm:
+        parser.error("The interlayer loop requires --fuse-residual-norm")
     if args.fuse_residual_norm and not args.fuse_rms_norm:
         parser.error("Residual fusion requires --fuse-rms-norm")
     if args.fuse_rope and args.mode != "fused":
@@ -105,6 +113,10 @@ def main():
         parser.error("Projection fusion requires an INT8 mode")
     if len(set(args.layouts)) != len(args.layouts):
         parser.error("--layouts must contain distinct values")
+    decode = decode_logits
+    if args.interlayer != "off":
+        def decode(model, step, cache):
+            return interlayer_logits(model, step, cache, fuse=args.interlayer == "fused")
     torch.set_num_threads(2)
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
@@ -139,13 +151,13 @@ def main():
                steps=STEPS, check_steps=args.check_steps, reference_layout=reference_layout,
                measured_layouts=args.layouts, fuse_projection=args.fuse_projection,
                fuse_rope=args.fuse_rope, fuse_rms_norm=args.fuse_rms_norm,
-               fuse_residual_norm=args.fuse_residual_norm, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               fuse_residual_norm=args.fuse_residual_norm, interlayer=args.interlayer, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
     if args.profile:
         x = ids[HELD_OUT[0]:HELD_OUT[0] + 512 + STEPS].unsqueeze(0)
-        measure(model, x, 512, args.profile)
-        measure(model, x, 512, args.profile, profile=True)
+        measure(model, x, 512, args.profile, decode=decode)
+        measure(model, x, 512, args.profile, profile=True, decode=decode)
         return
     with (args.out / "latency.csv").open("w", newline="") as f, (args.out / "cache-check.csv").open("w", newline="") as g:
         timing, quality = csv.writer(f, lineterminator="\n"), csv.writer(g, lineterminator="\n")
@@ -156,7 +168,7 @@ def main():
         for length in args.prefixes:
             for offset in HELD_OUT:
                 x = ids[offset:offset + length + STEPS].unsqueeze(0)
-                reference = check_cache(model, x, length, reference_layout, args.check_steps)
+                reference = check_cache(model, x, length, reference_layout, args.check_steps, decode=decode)
                 hashes[f"{offset}/{length}"] = [
                     hashlib.sha256(tensor.contiguous().view(torch.uint8).numpy().tobytes()).hexdigest()
                     for tensor in reference
@@ -164,7 +176,7 @@ def main():
                 for layout in args.layouts:
                     if layout == reference_layout:
                         continue
-                    other = check_cache(model, x, length, layout, args.check_steps)
+                    other = check_cache(model, x, length, layout, args.check_steps, decode=decode)
                     for step, (ref, actual) in enumerate(zip(reference, other)):
                         delta = actual.float() - ref.float()
                         quality.writerow((offset, length, layout, step, delta.abs().max().item(),
@@ -174,7 +186,7 @@ def main():
                     start = (args.phase + repeat) % len(args.layouts)
                     ordered = args.layouts[start:] + args.layouts[:start]
                     for layout in ordered:
-                        timing.writerow((offset, length, layout, repeat + 1, *measure(model, x, length, layout)))
+                        timing.writerow((offset, length, layout, repeat + 1, *measure(model, x, length, layout, decode=decode)))
                 f.flush()
                 g.flush()
             print(args.mode, length, "timed", flush=True)
