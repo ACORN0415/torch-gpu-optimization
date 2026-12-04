@@ -54,3 +54,5 @@ python sparse_row_softmax_bench.py --matrix cage12.tar.gz --phase 1 --out result
 [Parallel edge tiles and softmax merge](attention-parallel/)
 
 [Selective parallel splitting by row degree](attention-selective/)
+
+[Exact edge slots for parallel attention](attention-compact/)
