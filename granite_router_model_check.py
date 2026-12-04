@@ -13,7 +13,7 @@ from granite_direct_experts import DirectExperts, install_direct_experts
 from granite_interlayer_decode import interlayer_logits
 from granite_qkv_decode_bench import STEPS, check_cache
 from granite_rms_norm import install_decode_rms_norm
-from granite_router import select_experts
+from granite_router import project_and_select, select_experts
 
 
 @torch.inference_mode()
@@ -22,6 +22,7 @@ def main():
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--projection", action="store_true", help="Compare with separate fused-selection path")
     args = parser.parse_args()
     torch.set_num_threads(2)
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
@@ -47,12 +48,16 @@ def main():
     rows = []
 
     def probe(index):
-        def hook(_router, _args, output):
+        def hook(router, inputs, output):
             expected, probability, logits = output
             if logits.shape[0] != 1:
                 return
             k = expected.shape[-1]
-            selected, weights = select_experts(logits.bfloat16(), k)
+            if args.projection:
+                expected, probability = select_experts(logits.bfloat16(), k)
+                selected, weights = project_and_select(inputs[0], router.weight, k)
+            else:
+                selected, weights = select_experts(logits.bfloat16(), k)
             expected_sorted = expected.sort().values
             selected_sorted, order = selected.sort()
             same_set = (expected_sorted == selected_sorted).all()

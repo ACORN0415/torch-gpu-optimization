@@ -2,7 +2,7 @@
 
 import torch
 
-from granite_router import select_experts
+from granite_router import project_and_select, select_experts
 
 
 @torch.inference_mode()
@@ -28,6 +28,15 @@ def main():
     torch.testing.assert_close(probs, torch.tensor([[.75, .5]], device="cuda").softmax(-1).bfloat16(),
                                atol=0, rtol=0)
     print("Nonzero cutoff ties select the lower ID even with a padded expert tile.")
+    for experts, width, k in ((17, 73, 5), (32, 1024, 8), (64, 2048, 8)):
+        options = dict(device="cuda", dtype=torch.bfloat16)
+        x = torch.randn((1, width), **options)
+        w = torch.randn((experts, width), **options) / width**0.5
+        baseline, baseline_probs = select_experts(torch.nn.functional.linear(x, w), k)
+        ids, probs = project_and_select(x, w, k)
+        torch.testing.assert_close(ids, baseline, atol=0, rtol=0)
+        torch.testing.assert_close(probs, baseline_probs, atol=0, rtol=0.008)
+        print(f"Projection E={experts}, D={width}, K={k}: selected experts match")
 
 
 if __name__ == "__main__":

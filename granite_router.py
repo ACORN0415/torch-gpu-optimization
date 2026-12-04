@@ -63,9 +63,10 @@ def project_and_select(activation, router, top_k):
             or activation.shape[1] != router.shape[1] or not 1 <= top_k <= router.shape[0] <= 256):
         raise ValueError("Expected a single activation row and matching expert router")
     e, d = router.shape
-    if (e > 64 or not 1 <= d <= 2048 or not activation.is_cuda or router.device != activation.device
-            or activation.dtype != torch.bfloat16 or router.dtype != torch.bfloat16
-            or not activation.is_contiguous() or not router.is_contiguous()):
+    if (not activation.is_cuda or router.device != activation.device
+            or activation.dtype != torch.bfloat16 or router.dtype != torch.bfloat16):
+        raise ValueError("Expected BF16 activation and router weights on the same CUDA device")
+    if (e > 64 or not 1 <= d <= 2048 or not activation.is_contiguous() or not router.is_contiguous()):
         return select_experts(torch.nn.functional.linear(activation, router), top_k)
     ids = torch.empty((1, top_k), dtype=torch.int64, device=activation.device)
     weights = torch.empty((1, top_k), dtype=torch.bfloat16, device=activation.device)
