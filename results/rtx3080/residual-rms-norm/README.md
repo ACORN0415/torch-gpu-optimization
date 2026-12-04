@@ -46,3 +46,5 @@ At 16 × 4096, the prepared path cut synchronized eager time by about 69% agains
 The [legacy norm check](granite-check.log) passed, and a [direct comparison with the prior implementation](granite-legacy-direct.log) matched both Granite expert outputs bit for bit, including deliberately cancellation-heavy inputs. The [expert check](granite-expert-check.log) separately shows existing cancellation differences versus summing experts in PyTorch first.
 
 [Grouping short rows per CUDA program](row-groups/)
+
+[Warp and row grouping sweep](warp-sweep/)

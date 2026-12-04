@@ -1,0 +1,8 @@
+(3, 73) torch.float16 1 passed
+(3, 73) torch.float16 2 passed
+(5, 8192) torch.float16 1 passed
+(5, 8192) torch.float16 2 passed
+(3, 73) torch.bfloat16 1 passed
+(3, 73) torch.bfloat16 2 passed
+(5, 8192) torch.bfloat16 1 passed
+(5, 8192) torch.bfloat16 2 passed

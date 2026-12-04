@@ -1,0 +1,4 @@
+method,grid_x,block_x,registers_per_thread,local_memory_per_thread
+triton-prepared,2048,128,16,0
+triton-rows2-w1,1024,32,48,0
+triton-rows2,1024,128,22,0
