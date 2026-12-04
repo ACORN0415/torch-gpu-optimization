@@ -51,19 +51,24 @@ def main():
         for pattern in ("uniform", "skewed"):
             cpu_offsets, indices, values = matrix(size, size, pattern, 102 + args.phase)
             offsets = cpu_offsets.cuda()
-            csr = torch.sparse_csr_tensor(offsets, indices, values, size=(size, size))
-            begin = perf_counter()
-            segments = make_segment_plan(cpu_offsets, 64).cuda()
-            torch.cuda.synchronize()
-            plan_us = (perf_counter() - begin) * 1e6
+            csr = torch.sparse_csr_tensor(offsets, indices, values, size=(size, size), check_invariants=True)
+            plans = {}
+            for name, long_only in (("triton-segment", False), ("triton-hybrid", True)):
+                begin = perf_counter()
+                plan = make_segment_plan(cpu_offsets, 64, long_rows_only=long_only).cuda()
+                torch.cuda.synchronize()
+                plans[name] = (plan, (perf_counter() - begin) * 1e6)
             for width in (64, 128):
                 dense = torch.randn((size, width), device="cuda")
                 methods = {
                     "torch-csr": lambda: torch.sparse.mm(csr, dense),
                     "triton-row": lambda: csr_spmm(offsets, indices, values, dense),
-                    "triton-segment": lambda: csr_spmm(offsets, indices, values, dense,
-                                                      segments=segments, segment_size=64),
                 }
+                methods.update({
+                    name: lambda plan=plan: csr_spmm(offsets, indices, values, dense,
+                                                     segments=plan, segment_size=64)
+                    for name, (plan, _) in plans.items()
+                })
                 ref = methods["torch-csr"]()
                 for callback in methods.values():
                     torch.testing.assert_close(callback(), ref, rtol=0.0002, atol=0.0002)
@@ -75,8 +80,9 @@ def main():
                         for name in names[i:] + names[:i]:
                             call = graphs[name].replay if clock == "graph-gpu" else methods[name]
                             us = sample(call, clock, 12, start, end)
-                            plan = (segments.numel() * segments.element_size(), plan_us) if name == "triton-segment" else (0, 0)
-                            writer.writerow((pattern, width, values.numel(), name, clock, repeat + 1, round(us, 4), *plan))
+                            plan, prep = plans.get(name, (None, 0))
+                            plan_stats = (plan.numel() * plan.element_size(), prep) if plan is not None else (0, 0)
+                            writer.writerow((pattern, width, values.numel(), name, clock, repeat + 1, round(us, 4), *plan_stats))
                 f.flush()
                 print(pattern, width, "passed", flush=True)
 

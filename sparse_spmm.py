@@ -11,8 +11,11 @@ def _csr_spmm(row_ptr, cols, values, dense, out, segments, width, N: tl.constexp
     pid = tl.program_id(0)
     if segment_size:
         row = tl.load(segments + pid * 2)
-        start = tl.load(segments + pid * 2 + 1)
-        stop = tl.minimum(tl.load(row_ptr + row + 1), start + segment_size)
+        index = tl.load(segments + pid * 2 + 1)
+        split = index >= 0
+        start = tl.where(split, index, tl.load(row_ptr + row))
+        row_end = tl.load(row_ptr + row + 1)
+        stop = tl.where(split, tl.minimum(row_end, start + segment_size), row_end)
     else:
         row = pid
         start = tl.load(row_ptr + row)
@@ -30,22 +33,37 @@ def _csr_spmm(row_ptr, cols, values, dense, out, segments, width, N: tl.constexp
     result = tl.sum(accumulator, axis=0)
     address = out + row.to(tl.int64) * N + channels
     if segment_size:
-        tl.atomic_add(address, result, channels < N, sem="relaxed")
+        if split:
+            tl.atomic_add(address, result, channels < N, sem="relaxed")
+        else:
+            tl.store(address, result, channels < N)
     else:
         tl.store(address, result, channels < N)
 
 
-def make_segment_plan(offsets, size):
+def make_segment_plan(offsets, size, *, long_rows_only=False):
     """Build static (row, first-entry) metadata from CPU CSR offsets."""
-    if size < 1 or offsets.device.type != "cpu" or offsets.ndim != 1:
-        raise ValueError("Expected one-dimensional CPU offsets and a positive segment size")
+    if (size < 1 or offsets.device.type != "cpu" or offsets.ndim != 1
+            or offsets.dtype != torch.int32 or not offsets.numel()):
+        raise ValueError("Expected one-dimensional CPU int32 offsets and a positive segment size")
     bounds = offsets.tolist()
-    return torch.tensor([(row, start) for row, (left, right) in enumerate(zip(bounds, bounds[1:]))
-                         for start in range(left, right, size)], dtype=torch.int32).reshape(-1, 2)
+    if bounds[0] != 0 or any(right < left for left, right in zip(bounds, bounds[1:])):
+        raise ValueError("Expected nondecreasing CSR offsets starting at zero")
+    plan = []
+    for row, (left, right) in enumerate(zip(bounds, bounds[1:])):
+        if long_rows_only and right - left <= size:
+            plan.append((row, -1))
+        else:
+            plan.extend((row, start) for start in range(left, right, size))
+    return torch.tensor(plan, dtype=torch.int32).reshape(-1, 2)
 
 
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0):
-    """Multiply valid GPU CSR by a contiguous FP32 dense matrix, forward only."""
+    """Multiply valid GPU CSR by a contiguous FP32 dense matrix, forward only.
+
+    Indices and offsets must satisfy CSR invariants. A segment plan must be
+    built for the same offsets and segment_size and refreshed if they change.
+    """
     if (offsets.ndim != 1 or columns.ndim != 1 or columns.shape != values.shape or dense.ndim != 2
             or not dense.is_cuda or offsets.numel() == 0 or (segments is None) != (segment_size == 0)
             or offsets.dtype != torch.int32 or columns.dtype != torch.int32
