@@ -1,7 +1,9 @@
 """Compare fused Linear + GELU with PyTorch eager and torch.compile."""
 
 import argparse
+from collections import Counter
 import csv
+import json
 from functools import partial
 from pathlib import Path
 import subprocess
@@ -37,6 +39,24 @@ def check():
     print("FP16/BF16, odd and empty dimensions, and both GELU variants passed.", flush=True)
 
 
+def audit(method):
+    torch.cuda.synchronize()
+    resident = torch.cuda.memory_allocated()
+    torch.cuda.reset_peak_memory_stats()
+    out = method()
+    torch.cuda.synchronize()
+    peak = torch.cuda.max_memory_allocated() - resident
+    output_bytes = out.numel() * out.element_size()
+    del out
+    with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU,
+                                            torch.profiler.ProfilerActivity.CUDA]) as profile:
+        method()
+        torch.cuda.synchronize()
+    kernels = Counter(event.name for event in profile.events()
+                      if event.device_type == torch.autograd.DeviceType.CUDA)
+    return dict(peak_extra_bytes=peak, output_bytes=output_bytes, gpu_events=dict(kernels))
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -47,6 +67,7 @@ def main():
     parser.add_argument("--approximate", choices=("none", "tanh"), default="none")
     parser.add_argument("--compile-mode", choices=("default", "max-autotune-no-cudagraphs"), default="default")
     parser.add_argument("--static-compile", action="store_true")
+    parser.add_argument("--audit", action="store_true", help="Record peaks and GPU events after timing.")
     parser.add_argument("--batches", type=int, nargs="+", default=(1, 8, 32, 128))
     parser.add_argument("--widths", type=int, nargs="+", default=(512, 1024, 4096))
     args = parser.parse_args()
@@ -67,6 +88,7 @@ def main():
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
     source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
                                      text=True).strip()
+    audit_rows = []
     with (args.out / "latency.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("source_commit", "dtype", "approximate", "compile_mode", "static_compile", "m", "k", "n",
@@ -102,7 +124,12 @@ def main():
                             writer.writerow((source, args.dtype, args.approximate, args.compile_mode, args.static_compile, m, k, n,
                                              clock, repeat + 1, name, round(us, 4), errors[name]))
                 file.flush()
+                if args.audit:
+                    for name, method in methods.items():
+                        audit_rows.append(dict(m=m, k=k, n=n, method=name, **audit(method)))
                 print(args.dtype, m, k, n, "complete", flush=True)
+    if args.audit:
+        (args.out / "audit.json").write_text(json.dumps(audit_rows, indent=2) + "\n")
 
 
 if __name__ == "__main__":
