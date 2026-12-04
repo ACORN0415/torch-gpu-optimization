@@ -21,8 +21,13 @@ def main():
     parser.add_argument("--width", type=int, required=True)
     parser.add_argument("--phase", type=int, default=1)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--profile", choices=names)
+    parser.add_argument("--final-bf16", action="store_true")
+    parser.add_argument("--profile", choices=(*names, "final-cast-bf16"))
     args = parser.parse_args()
+    final_bf16 = args.final_bf16 or args.profile == "final-cast-bf16"
+    final_dtype = torch.bfloat16 if final_bf16 else torch.float32
+    if final_bf16:
+        names = (*names, "final-cast-bf16")
     torch.set_num_threads(2)
     torch.manual_seed(2341 + args.phase)
     offsets, cols, _, shape = load_matrix(args.matrix)
@@ -46,11 +51,12 @@ def main():
 
     def direct(alignment):
         hidden = layer(v1, x, bias1, dtype=torch.bfloat16, alignment=alignment)
-        return layer(v2, hidden, bias2)
+        return layer(v2, hidden, bias2, dtype=final_dtype)
 
-    def separate_cast():
-        hidden = layer(v1, x, bias1).to(torch.bfloat16)
-        return layer(v2, hidden, bias2)
+    def separate_cast(*, direct_hidden=False):
+        hidden = (layer(v1, x, bias1, dtype=torch.bfloat16) if direct_hidden
+                  else layer(v1, x, bias1).to(torch.bfloat16))
+        return layer(v2, hidden, bias2).to(final_dtype)
 
     def fp32_reference():
         hidden = torch.relu(a1 @ x32 + bias1)
@@ -60,10 +66,13 @@ def main():
         "direct-bf16": lambda: direct(1),
         "cast-bf16": separate_cast,
         "pitched-bf16": lambda: direct(16),
-        "torch-fp32": fp32_reference,
+        "torch-fp32": lambda: fp32_reference().to(final_dtype),
     }
+    if final_bf16:
+        methods["final-cast-bf16"] = lambda: separate_cast(direct_hidden=True)
     # Round at the same activation boundary for the correctness reference.
     expected = torch.relu(a2 @ torch.relu(a1 @ x32 + bias1).bfloat16().float() + bias2)
+    expected = expected.to(final_dtype)
     full = fp32_reference()
     hidden_cast = layer(v1, x, bias1).to(torch.bfloat16)
     hidden_direct = layer(v1, x, bias1, dtype=torch.bfloat16)
@@ -78,12 +87,16 @@ def main():
         actual = method()
         if name != "torch-fp32":
             torch.testing.assert_close(actual, expected, atol=.01, rtol=.01)
-        delta = (actual - full).float()
+        delta = actual.float() - full
         parity[name] = {
-            "max_abs_vs_rounded_torch": (actual - expected).abs().max().item(),
+            "max_abs_vs_rounded_torch": (actual.float() - expected.float()).abs().max().item(),
             "max_abs_vs_fp32_chain": delta.abs().max().item(),
             "rmse_vs_fp32_chain": delta.square().mean().sqrt().item(),
             "unequal_vs_separate_cast": (actual != baseline).sum().item(),
+            "bit_differences_vs_separate_cast": (
+                (actual.view(torch.int16) != baseline.view(torch.int16)).sum().item()
+                if final_bf16 else None
+            ),
         }
         del actual, delta
         torch.cuda.synchronize()
@@ -101,6 +114,7 @@ def main():
         "shape": shape, "nnz": cols.numel(), "matrix": args.matrix.name, "width": args.width,
         "peak_tensor_bytes": peak, "parity": parity, "profile": args.profile,
         "hidden_bit_differences_vs_separate_cast": hidden_bit_differences,
+        "output_dtype": str(final_dtype),
         "pitched_stride": ((args.width + 15) // 16) * 16,
     }, indent=2) + "\n")
     if args.profile:
