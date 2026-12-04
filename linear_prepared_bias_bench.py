@@ -89,6 +89,8 @@ def main():
     parser.add_argument("--profile", choices=(*BIAS_METHODS, *GELU_METHODS))
     parser.add_argument("--gelu", action="store_true")
     args = parser.parse_args()
+    if args.gelu and args.profile in BIAS_METHODS:
+        parser.error("A bias-only profile cannot be combined with --gelu")
     use_gelu = args.gelu or args.profile in GELU_METHODS
     compiled = (torch.compile(torch_linear_gelu, fullgraph=True, dynamic=False)
                 if use_gelu and (not args.profile or args.profile == "torch-compiled-gelu") else None)
