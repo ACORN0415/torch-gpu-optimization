@@ -109,10 +109,12 @@ def main():
         del maxima, targets
     torch.cuda.empty_cache()
     args.out.mkdir(parents=True, exist_ok=True)
+    reference_layout = "dynamic" if "dynamic" in args.layouts or "prefix" not in args.layouts else "prefix"
     env = benchmark_provenance(args.model, args.corpus)
     env.update(mode=args.mode, phase=args.phase, calibration_offsets=CALIBRATION, evaluation_offsets=HELD_OUT,
                token_sha256=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
-               steps=STEPS, check_steps=args.check_steps, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               steps=STEPS, check_steps=args.check_steps, reference_layout=reference_layout,
+               measured_layouts=args.layouts, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
     if args.profile:
@@ -128,13 +130,12 @@ def main():
         for length in args.prefixes:
             for offset in HELD_OUT:
                 x = ids[offset:offset + length + STEPS].unsqueeze(0)
-                reference_layout = "prefix" if "prefix" in args.layouts else "dynamic"
-                dynamic = check_cache(model, x, length, reference_layout, args.check_steps)
+                reference = check_cache(model, x, length, reference_layout, args.check_steps)
                 for layout in args.layouts:
                     if layout == reference_layout:
                         continue
                     other = check_cache(model, x, length, layout, args.check_steps)
-                    for step, (ref, actual) in enumerate(zip(dynamic, other)):
+                    for step, (ref, actual) in enumerate(zip(reference, other)):
                         delta = actual.float() - ref.float()
                         quality.writerow((offset, length, layout, step, delta.abs().max().item(),
                                           (delta.norm() / ref.float().norm()).item(),

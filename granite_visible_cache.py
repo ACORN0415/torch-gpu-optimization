@@ -58,7 +58,8 @@ class PrefixLayer(DynamicLayer):
         for dest, source in ((key_slice, key_states), (value_slice, value_states)):
             if dest.shape != source.shape or dest.dtype != source.dtype or dest.device != source.device:
                 raise ValueError("New KV states must match the preallocated batch, heads and dtype")
-        if (self.fuse_copy and key_states.is_cuda and key_states.ndim == 4
+        if (self.fuse_copy and key_states.is_cuda and key_states.device == value_states.device
+                and key_states.dtype == value_states.dtype == torch.bfloat16 and key_states.ndim == 4
                 and key_states.shape == value_states.shape and key_states.shape[-2] == 1
                 and key_states.numel() > 0):
             _append_pair(key_slice, value_slice, key_states, value_states)
