@@ -347,6 +347,7 @@ def main():
     parser.add_argument("--window-launch-sweep", action="store_true")
     parser.add_argument("--attention-windows", action="store_true")
     parser.add_argument("--window-fixture", choices=("clustered", "mixed"))
+    parser.add_argument("--clustered-windows", type=int, choices=range(257), metavar="0..256")
     parser.add_argument("--attention", action="store_true")
     parser.add_argument("--compare-merge", choices=tuple(ATTENTION_COMPACT))
     parser.add_argument("--compare-workspace", choices=tuple(ATTENTION_COMPACT))
@@ -371,9 +372,9 @@ def main():
         parser.error("The attention tile sweep supports value widths up to 128")
     windows = (args.attention_windows or args.window_launch_sweep
                or args.profile in (WINDOW_METHOD, WINDOW_ZERO_CONTROL, *WINDOW_LAUNCH_METHODS, "window-simt-control")
-               or args.window_fixture is not None)
-    if args.window_fixture and args.matrix:
-        parser.error("Choose a matrix or a window fixture")
+               or args.window_fixture is not None or args.clustered_windows is not None)
+    if sum(x is not None for x in (args.window_fixture, args.clustered_windows, args.matrix)) > 1:
+        parser.error("Choose one matrix or window fixture")
     attention = windows or args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
     if sum(map(bool, (args.compare_workspace, args.compare_output, args.compare_merge))) > 1:
         parser.error("Choose one attention comparison")
@@ -397,7 +398,7 @@ def main():
     torch.manual_seed(1162 + args.phase)
     if args.matrix:
         offsets, cols, _, (m, n) = load_matrix(args.matrix)
-    elif args.window_fixture:
+    elif args.window_fixture or args.clustered_windows is not None:
         m = n = 4096
         rng = torch.Generator().manual_seed(531 + args.phase)
         row = torch.arange(m)[:, None]
@@ -405,9 +406,15 @@ def main():
         selected = ((torch.arange(32)[None, :] + row) % 32) < 16
         clustered = (window // 2) * 32 + torch.arange(32)[None, :]
         local = clustered.expand(m, -1)[selected].reshape(m, 16)
-        if args.window_fixture == "mixed":
+        if args.window_fixture == "mixed" or args.clustered_windows is not None:
             spread = torch.arange(16)[None, :] * 256 + torch.randint(256, (m, 16), generator=rng)
-            local = torch.where(window % 2 == 0, local, spread)
+            if args.clustered_windows is not None:
+                # The same seeded ranking nests the selected windows across coverage levels.
+                rank = torch.randperm(m // 16, generator=rng)
+                clustered_rows = rank[window] < args.clustered_windows
+            else:
+                clustered_rows = window % 2 == 0
+            local = torch.where(clustered_rows, local, spread)
         offsets = torch.arange(0, m * 16 + 1, 16, dtype=torch.int32)
         cols = local.reshape(-1).int()
     else:
@@ -622,6 +629,7 @@ def main():
                 merge_comparison=args.compare_merge,
                 value_bytes=values.numel() * values.element_size() if attention else 0,
                 phase=args.phase, matrix=args.matrix.name if args.matrix else args.window_fixture or "mixed-density",
+                requested_clustered_windows=args.clustered_windows,
                 window_plan=dict(windows=window_plan.starts.numel(), covered_edges=window_plan.covered_edges,
                                  bytes=window_plan.nbytes, prepare_us=window_prepare_us) if windows else None,
                 profile=args.profile, profile_clock=args.profile_clock if args.profile else None, attention_tiles={
