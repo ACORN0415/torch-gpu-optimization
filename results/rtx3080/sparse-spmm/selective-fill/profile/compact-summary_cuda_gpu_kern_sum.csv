@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+69.0,3233894,32,101059.2,101026.5,100290,101986,517.6,_csr_spmm
+31.0,1456032,32,45501.0,45505.0,43713,47681,1114.9,"void at::native::vectorized_elementwise_kernel<(int)4, at::native::FillFunctor<float>, std::array<char *, (unsigned long)1>, (bool)0>(int, T2, T3)"

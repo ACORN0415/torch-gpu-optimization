@@ -18,3 +18,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [CSR row schedules for clustered and independent indices](row-locality/)
 
 [Skipping empty rows on public matrices](active-rows/)
+
+[Selective initialization of empty rows](selective-fill/)
