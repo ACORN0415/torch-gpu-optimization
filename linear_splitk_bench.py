@@ -13,6 +13,9 @@ from grouped_gemm_schedule_bench import capture, sample
 from linear_splitk import linear_splitk
 
 SPLITS = (1, 2, 4, 8, 16)
+SINGLE_TILES = {
+    f"n{n}-d{k}": (n, k) for n, k in ((16, 32), (16, 64), (32, 32), (32, 64), (64, 64))
+}
 SHAPES = ((1, 512, 4096), (4, 1024, 8192), (16, 2048, 4096),
           (16, 4096, 4096), (32, 4096, 4096), (1, 65, 4099))
 
@@ -45,7 +48,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("torch", *(f"k{s}" for s in SPLITS)))
+    parser.add_argument("--profile", choices=("torch", *(f"k{s}" for s in SPLITS), *SINGLE_TILES))
+    parser.add_argument("--single-tiles", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(501 + args.phase)
@@ -68,6 +72,9 @@ def main():
                 a, w = inputs((m, n, k), dtype)
                 methods = {"torch": lambda: torch.nn.functional.linear(a, w)}
                 methods.update({f"k{s}": lambda s=s: linear_splitk(a, w, splits=s) for s in SPLITS})
+                if args.single_tiles or args.profile in SINGLE_TILES:
+                    for name, (tile_n, tile_k) in SINGLE_TILES.items():
+                        methods[name] = lambda n=tile_n, k=tile_k: linear_splitk(a, w, tile_n=n, tile_k=k)
                 reference = (a.double() @ w.double().T).to(dtype)
                 tol = 0.002 if dtype == torch.float16 else 0.008
                 for name, run in methods.items():
@@ -96,7 +103,7 @@ def main():
                         for name in names[shift:] + names[:shift]:
                             run = graphs[name].replay if clock == "graph-gpu" else methods[name]
                             elapsed = sample(run, clock, 12, start, end)
-                            workspace = 0 if name in ("torch", "k1") else int(name[1:]) * m * n * 4
+                            workspace = int(name[1:]) * m * n * 4 if name.startswith("k") and name != "k1" else 0
                             writer.writerow((m, n, k, str(dtype), clock, name, repeat + 1, round(elapsed, 4), workspace))
                 file.flush()
                 print(m, n, k, dtype, "passed", flush=True)

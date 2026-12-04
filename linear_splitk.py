@@ -37,7 +37,7 @@ def _reduce(partial, out, size, SPLITS: tl.constexpr, BLOCK: tl.constexpr):
     tl.store(out + i, tl.sum(values, axis=0), i < size)
 
 
-def linear_splitk(a, weight, *, splits=1):
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output."""
     if (a.ndim != 2 or weight.ndim != 2 or a.shape[1] != weight.shape[1]
             or not a.is_cuda or a.dtype not in (torch.float16, torch.bfloat16)
@@ -46,6 +46,9 @@ def linear_splitk(a, weight, *, splits=1):
         raise ValueError("Expected contiguous CUDA FP16/BF16 matrices with shared K")
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16):
         raise ValueError("Expected a split count of 1, 2, 4, 8 or 16")
+    if (type(tile_n) is not int or tile_n not in (16, 32, 64)
+            or type(tile_k) is not int or tile_k not in (32, 64)):
+        raise ValueError("Unsupported output or reduction tile size")
     m, k = a.shape
     n = weight.shape[0]
     output = a.new_empty((m, n))
@@ -55,8 +58,8 @@ def linear_splitk(a, weight, *, splits=1):
         return output.zero_()
     with torch.cuda.device(a.device):
         partial = a.new_empty((splits, m, n), dtype=torch.float32) if splits > 1 else output
-        _partial[(triton.cdiv(m, 16) * triton.cdiv(n, 64), splits)](
-            a, weight, partial, m, n, k, 16, 64, 32, splits, num_warps=4,
+        _partial[(triton.cdiv(m, 16) * triton.cdiv(n, tile_n), splits)](
+            a, weight, partial, m, n, k, 16, tile_n, tile_k, splits, num_warps=4,
         )
         if splits > 1:
             _reduce[(triton.cdiv(m * n, 256),)](partial, output, m * n, splits, 256, num_warps=4)
