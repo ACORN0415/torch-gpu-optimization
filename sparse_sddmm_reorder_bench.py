@@ -20,10 +20,20 @@ from sparse_sddmm_hybrid import make_hybrid_plan, sampled_dot_hybrid
 from sparse_spmm_locality_bench import load_matrix
 
 
-def synthetic(n, seed):
+DENSITIES = {f"{mode}-{minimum}": (mode, minimum)
+             for mode in ("natural", "rcm") for minimum in (8, 16, 32, 64)}
+
+
+def synthetic(n, seed, *, varying_density=False):
     rng = torch.Generator().manual_seed(seed)
     rows = torch.randperm(n, generator=rng).repeat_interleave(16)
     cols = torch.randperm(n, generator=rng).reshape(-1, 1, 16).expand(-1, 16, -1).reshape(-1)
+    if varying_density:
+        lanes = torch.arange(16)
+        degrees = torch.tensor((2, 4, 8, 16))[torch.arange(n // 16) % 4]
+        keep = ((lanes[None, :] - lanes[:, None]).remainder(16)[None, :, :]
+                < degrees[:, None, None]).flatten()
+        rows, cols = rows[keep], cols[keep]
     return sparse.csr_matrix((np.ones(len(rows), dtype=np.int8), (rows.numpy(), cols.numpy())), shape=(n, n))
 
 
@@ -71,8 +81,10 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--matrix", type=Path)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("edge", "natural", "rcm"))
+    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES))
+    parser.add_argument("--density-sweep", action="store_true")
     args = parser.parse_args()
+    sweep = args.density_sweep or args.profile in DENSITIES
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
     torch.manual_seed(1207 + args.phase)
@@ -88,34 +100,39 @@ def main():
         fingerprint = digest.hexdigest()
     else:
         m = n = 4096
-        matrix = synthetic(m, 500 + args.phase)
+        matrix = synthetic(m, 500 + args.phase, varying_density=sweep)
         offsets, cols = torch.from_numpy(matrix.indptr).int(), torch.from_numpy(matrix.indices).int()
         fingerprint = None
     env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                phase=args.phase, profile=args.profile, rows=m, columns=n, nnz=len(cols),
-               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint,
+               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep,
                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
     cols_gpu = cols.cuda()
-    torch.cuda.synchronize()
-    start = perf_counter()
-    natural = make_hybrid_plan(offsets, cols, (m, n)).to("cuda")
-    torch.cuda.synchronize()
-    natural_us = (perf_counter() - start) * 1e6
     start = perf_counter()
     row_order, col_order = orders(matrix)
-    rcm = make_hybrid_plan(offsets, cols, (m, n), row_order=row_order, col_order=col_order).to("cuda")
-    torch.cuda.synchronize()
-    rcm_us = (perf_counter() - start) * 1e6
+    rcm_order_us = (perf_counter() - start) * 1e6
+    configs = {"natural": ("natural", 128), "rcm": ("rcm", 128)}
+    if sweep:
+        configs.update(DENSITIES)
+    if args.profile:
+        configs = {name: config for name, config in configs.items() if name == args.profile}
     a, b = (torch.randn((count, 128), dtype=torch.bfloat16, device="cuda") for count in (m, n))
     expected = reference(a, b, rows, cols_gpu)
-    methods = {
-        "edge": lambda: sampled_dot(a, b, rows, cols_gpu),
-        "natural": lambda: sampled_dot_hybrid(a, b, natural),
-        "rcm": lambda: sampled_dot_hybrid(a, b, rcm),
-    }
-    plans = {"natural": (natural, natural_us), "rcm": (rcm, rcm_us)}
+    methods = {"edge": lambda: sampled_dot(a, b, rows, cols_gpu)}
+    plans = {}
+    for name, (mode, minimum) in configs.items():
+        permuted = mode == "rcm"
+        torch.cuda.synchronize()
+        start = perf_counter()
+        plan = make_hybrid_plan(offsets, cols, (m, n), minimum=minimum,
+                                row_order=row_order if permuted else None,
+                                col_order=col_order if permuted else None).to("cuda")
+        torch.cuda.synchronize()
+        prepare = (perf_counter() - start) * 1e6
+        plans[name] = (plan, prepare + (rcm_order_us if permuted else 0))
+        methods[name] = lambda plan=plan: sampled_dot_hybrid(a, b, plan)
     with (args.out / "plan.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "tiles", "tail_nnz", "plan_bytes", "prepare_us", "max_abs"))
@@ -149,7 +166,7 @@ def main():
                 for name in names[pivot:] + names[:pivot]:
                     run = graphs[name].replay if clock == "graph-gpu" else methods[name]
                     writer.writerow((name, clock, repeat + 1, round(sample(run, clock, 12, x, y), 4)))
-    print(env["matrix"], len(cols), natural.blocks.shape[0], rcm.blocks.shape[0], "passed", flush=True)
+    print(env["matrix"], len(cols), "passed", flush=True)
 
 
 if __name__ == "__main__":
