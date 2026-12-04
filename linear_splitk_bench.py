@@ -102,7 +102,8 @@ def main():
                     quality.writerow((m, n, k, str(dtype), name, error.abs().max().item(),
                                       error.square().mean().sqrt().item(), (error != 0).sum().item()))
                     if name != "torch":
-                        torch.testing.assert_close(run(), result, atol=0, rtol=0)
+                        expected = result.clone() if name in ("triton-out", "triton-bound") else result
+                        torch.testing.assert_close(run(), expected, atol=0, rtol=0)
                 if args.profile:
                     torch.cuda.synchronize()
                     torch.cuda.profiler.start()
