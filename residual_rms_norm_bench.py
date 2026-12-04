@@ -76,6 +76,30 @@ def check_edges(dtype):
         raise AssertionError("Accepted a scalar outside the FP32 domain")
 
 
+def check_normalized_edges(dtype):
+    update, residual, weight = inputs = operands((3, 73), dtype)
+    out = torch.empty_like(update)
+    for rows_per_program in (1, 2, 4):
+        run = prepare_residual_rms_norm(*inputs, scale=SCALE, return_combined=False, out=out,
+                                        rows_per_program=rows_per_program)
+        both = prepare_residual_rms_norm(*inputs, scale=SCALE, rows_per_program=rows_per_program)
+        assert run() is out
+        graph = capture(run)
+        update.mul_(0.5)
+        weight.mul_(0.5)
+        out.fill_(float("nan"))
+        graph.replay()
+        torch.testing.assert_close(out.view(torch.int16), both()[1].view(torch.int16), atol=0, rtol=0)
+    empty = prepare_residual_rms_norm(update[:0], residual[:0], weight, return_combined=False)
+    assert empty().shape == (0, 73)
+    for invalid in ({"combined": torch.empty_like(update)}, {"out": residual}):
+        try:
+            prepare_residual_rms_norm(*inputs, return_combined=False, **invalid)
+        except ValueError:
+            continue
+        raise AssertionError("Accepted a combined buffer or aliased output")
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -114,6 +138,8 @@ def main():
         profile_dtype = torch.float16 if args.profile_dtype == "fp16" else torch.bfloat16
         for dtype in ((profile_dtype,) if args.profile else (torch.float16, torch.bfloat16)):
             check_edges(dtype)
+            if normalized_only:
+                check_normalized_edges(dtype)
             cases = (SHAPES[args.profile_case],) if args.profile else SHAPES[:-1]
             if normalized_only and not args.profile:
                 cases = (SHAPES[0], SHAPES[1], SHAPES[3], SHAPES[-1])
