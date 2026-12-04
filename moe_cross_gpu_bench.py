@@ -18,6 +18,7 @@ from moe_forward import moe_forward
 from moe_quantization import quantize_expert_weights
 from moe_route_bench import graph_times
 from moe_router_bench import GRAPH_CALLS, graph_batch
+from moe_tile_policy import MEDIUM_INT8_TILE, SMALL_INT8_TILE, select_int8_tile
 
 
 EXPERTS = 32
@@ -26,8 +27,8 @@ INTERMEDIATE = 1024
 SEED = 7321
 CONFIGS = {
     "default": None,
-    "sm86-small": dict(BLOCK_M=16, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2, GROUP_M=1),
-    "medium": dict(BLOCK_M=32, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2, GROUP_M=1),
+    "sm86-small": SMALL_INT8_TILE,
+    "medium": MEDIUM_INT8_TILE,
 }
 SUITES = {
     "baseline": ((32, 2), (64, 2), (256, 4), (1024, 4)),
@@ -83,7 +84,7 @@ def collect(args, vllm_experts=None, vllm_config=None):
     with (args.out / "moe-cross-gpu.csv").open("w", newline="") as sink:
         writer = csv.writer(sink, lineterminator="\n")
         writer.writerow(("repeat", "tokens", "top_k", "routing", "input_hash", "method",
-                         "wall_us", "peak_temp_bytes", "graph_gpu_us"))
+                         "wall_us", "peak_temp_bytes", "graph_gpu_us", "selected_rows"))
         for tokens, top_k in SUITES[args.suite]:
             host_a = torch.randn((tokens, HIDDEN), generator=generator).half()
             host_p = torch.randn((tokens, top_k), generator=generator).softmax(1)
@@ -100,6 +101,10 @@ def collect(args, vllm_experts=None, vllm_config=None):
                         a, q1, q2, ids, p, **common, config=tile, down_config=tile)
                     for name, tile in CONFIGS.items()
                 }
+                picked = None
+                if args.suite == "held-out":
+                    methods["auto"] = lambda: moe_forward(a, q1, q2, ids, p, **common, auto_int8_tiles=True)
+                    picked = select_int8_tile(device.name, tokens, EXPERTS, HIDDEN, INTERMEDIATE, top_k)
                 if vllm_experts is not None:
                     methods["vllm-default"] = lambda: vllm_experts(
                         a, q1.transpose(-1, -2), q2.transpose(-1, -2), p, ids, quant_config=vllm_quant)
@@ -107,13 +112,17 @@ def collect(args, vllm_experts=None, vllm_config=None):
                 for fn in methods.values():
                     for _ in range(3):
                         torch.testing.assert_close(fn(), expected, rtol=0.025, atol=0.006)
+                if "auto" in methods:
+                    selected = "default" if picked is None else "sm86-small" if picked["BLOCK_M"] == 16 else "medium"
+                    torch.testing.assert_close(methods["auto"](), methods[selected](), rtol=0, atol=0)
                 for repeat in range(1, args.repeats + 1):
                     wall = list(measure(methods))
                     graph = graph_times({name: graph_batch(fn) for name, fn in methods.items()})
                     for name, elapsed, peak in wall:
                         row = (repeat, tokens, top_k, "skewed" if skewed else "balanced",
                                input_hash, name, round(elapsed, 2), peak,
-                               round(graph[name] / GRAPH_CALLS, 2))
+                               round(graph[name] / GRAPH_CALLS, 2),
+                               picked["BLOCK_M"] if name == "auto" and picked else "")
                         writer.writerow(row)
                         print(*row[:4], *row[5:], flush=True)
                     sink.flush()

@@ -7,6 +7,7 @@ import triton
 import triton.language as tl
 
 from experiments.claude_grouped_gemm.grouped_gemm import grouped_gemm_direct, grouped_gemm_mapped
+from moe_tile_policy import select_int8_tile
 
 
 class Route(NamedTuple):
@@ -165,7 +166,8 @@ def _chunked_down(activated, down, route, probabilities, width, config, scales, 
 @torch.no_grad()
 def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, config=None,
                 scheduler="direct", fused_swiglu=False, down_config=None, fused_combine=False,
-                route_kernel_sort=False, weight_scales=None, int4_group=0, combine_chunk_cols=None):
+                route_kernel_sort=False, weight_scales=None, int4_group=0, combine_chunk_cols=None,
+                auto_int8_tiles=False):
     """Return one output row per token, with FP32 weighted accumulation.
 
     Weights are [experts, hidden, 2*intermediate] and
@@ -181,6 +183,7 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     Pass per-output scales for INT8 gate/up and down weights with direct scheduling.
     For packed INT4 weights, set int4_group and pass group-wise FP32 scales.
     Set combine_chunk_cols to bound the ordered combine workspace by output columns.
+    Set auto_int8_tiles to select tested INT8 tiles where no tiles are supplied.
     """
     if (a.ndim != 2 or gate_up.ndim != 3 or down.ndim != 3
             or expert_ids.ndim != 2 or expert_ids.shape != probabilities.shape
@@ -212,6 +215,11 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     fused_combine = fused_combine and not torch.are_deterministic_algorithms_enabled()
     if fused_combine and scheduler != "direct":
         raise ValueError("Fused combine requires direct scheduling")
+    if (auto_int8_tiles and a.shape[0] and weight_scales is not None and not int4_group
+            and config is None and down_config is None and fused_swiglu
+            and not fused_combine and combine_chunk_cols is None):
+        config = select_int8_tile(torch.cuda.get_device_name(a.device), a.shape[0],
+                                  gate_up.shape[0], hidden, intermediate, expert_ids.shape[1])
     with torch.cuda.device(a.device):
         if route is None:
             route = prepare_route(expert_ids, gate_up.shape[0], keep_assignments=fused_combine,
