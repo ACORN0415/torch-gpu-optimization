@@ -1,0 +1,36 @@
+.venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+Fused gather CUDA Graph replay passed with changed token IDs and group offsets.
+2.14.1+cu126 NVIDIA GeForce RTX 4090
+8 64 128 128 128 balanced ordered separate 31.25 65536
+8 64 128 128 128 balanced ordered fused 25.12 32768
+8 64 128 128 128 balanced shuffled separate 31.56 65536
+8 64 128 128 128 balanced shuffled fused 24.21 32768
+8 64 128 128 128 skewed ordered separate 29.79 65536
+8 64 128 128 128 skewed ordered fused 23.81 32768
+8 64 128 128 128 skewed shuffled separate 29.09 65536
+8 64 128 128 128 skewed shuffled fused 22.88 32768
+32 512 1024 256 512 balanced ordered separate 30.65 1572864
+32 512 1024 256 512 balanced ordered fused 23.7 1048576
+32 512 1024 256 512 balanced shuffled separate 30.29 1572864
+32 512 1024 256 512 balanced shuffled fused 23.33 1048576
+32 512 1024 256 512 skewed ordered separate 29.58 1572864
+32 512 1024 256 512 skewed ordered fused 23.31 1048576
+32 512 1024 256 512 skewed shuffled separate 29.76 1572864
+32 512 1024 256 512 skewed shuffled fused 23.69 1048576
+8 2048 4096 1024 1408 balanced ordered separate 92.23 20971520
+8 2048 4096 1024 1408 balanced ordered fused 86.65 12451840
+8 2048 4096 1024 1408 balanced shuffled separate 92.4 20971520
+8 2048 4096 1024 1408 balanced shuffled fused 86.82 12451840
+8 2048 4096 1024 1408 skewed ordered separate 92.61 20971520
+8 2048 4096 1024 1408 skewed ordered fused 86.99 12451840
+8 2048 4096 1024 1408 skewed shuffled separate 92.48 20971520
+8 2048 4096 1024 1408 skewed shuffled fused 86.92 12451840
+32 8192 16384 1024 1408 balanced ordered separate 362.57 79691776
+32 8192 16384 1024 1408 balanced ordered fused 362.78 46137344
+32 8192 16384 1024 1408 balanced shuffled separate 336.35 79691776
+32 8192 16384 1024 1408 balanced shuffled fused 304.39 46137344
+32 8192 16384 1024 1408 skewed ordered separate 401.61 79691776
+32 8192 16384 1024 1408 skewed ordered fused 461.97 46137344
+32 8192 16384 1024 1408 skewed shuffled separate 391.26 79691776
+32 8192 16384 1024 1408 skewed shuffled fused 361.66 46137344

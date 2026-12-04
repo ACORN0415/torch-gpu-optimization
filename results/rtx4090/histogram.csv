@@ -1,0 +1,361 @@
+n,bins,distribution,method,repeat,per_call_us
+4096,64,uniform,torch.bincount,0,31.142309308052063
+4096,64,uniform,scatter_add,0,11.350959539413452
+4096,64,uniform,torch.histc fixed,0,5.363300442695618
+4096,64,uniform,Triton fixed histogram,0,22.693723440170288
+4096,64,uniform,scatter_add,1,9.352341294288635
+4096,64,uniform,torch.histc fixed,1,5.083903670310974
+4096,64,uniform,Triton fixed histogram,1,20.567700266838074
+4096,64,uniform,torch.bincount,1,30.146539211273193
+4096,64,uniform,torch.histc fixed,2,5.409494042396545
+4096,64,uniform,Triton fixed histogram,2,23.572146892547607
+4096,64,uniform,torch.bincount,2,305.6570887565613
+4096,64,uniform,scatter_add,2,9.472295641899109
+4096,64,uniform,Triton fixed histogram,3,20.30804753303528
+4096,64,uniform,torch.bincount,3,26.682764291763306
+4096,64,uniform,scatter_add,3,9.123608469963074
+4096,64,uniform,torch.histc fixed,3,5.00902533531189
+4096,64,uniform,torch.bincount,4,26.69207751750946
+4096,64,uniform,scatter_add,4,9.024888277053833
+4096,64,uniform,torch.histc fixed,4,4.923716187477112
+4096,64,uniform,Triton fixed histogram,4,20.474940538406372
+4096,64,90% zero contiguous,torch.bincount,0,35.323575139045715
+4096,64,90% zero contiguous,scatter_add,0,10.006874799728394
+4096,64,90% zero contiguous,torch.histc fixed,0,16.238167881965637
+4096,64,90% zero contiguous,Triton fixed histogram,0,21.350011229515076
+4096,64,90% zero contiguous,scatter_add,1,9.332969784736633
+4096,64,90% zero contiguous,torch.histc fixed,1,16.185268759727478
+4096,64,90% zero contiguous,Triton fixed histogram,1,20.4622745513916
+4096,64,90% zero contiguous,torch.bincount,1,35.43384373188019
+4096,64,90% zero contiguous,torch.histc fixed,2,16.126036643981934
+4096,64,90% zero contiguous,Triton fixed histogram,2,19.64457333087921
+4096,64,90% zero contiguous,torch.bincount,2,35.77619791030884
+4096,64,90% zero contiguous,scatter_add,2,8.86283814907074
+4096,64,90% zero contiguous,Triton fixed histogram,3,19.582733511924744
+4096,64,90% zero contiguous,torch.bincount,3,35.483017563819885
+4096,64,90% zero contiguous,scatter_add,3,8.99098813533783
+4096,64,90% zero contiguous,torch.histc fixed,3,16.23295247554779
+4096,64,90% zero contiguous,torch.bincount,4,35.73223948478699
+4096,64,90% zero contiguous,scatter_add,4,9.076297283172607
+4096,64,90% zero contiguous,torch.histc fixed,4,16.244500875473022
+4096,64,90% zero contiguous,Triton fixed histogram,4,21.07284963130951
+4096,64,90% zero shuffled,torch.bincount,0,33.94559025764465
+4096,64,90% zero shuffled,scatter_add,0,9.32253897190094
+4096,64,90% zero shuffled,torch.histc fixed,0,15.436112880706787
+4096,64,90% zero shuffled,Triton fixed histogram,0,21.96468412876129
+4096,64,90% zero shuffled,scatter_add,1,9.128078818321228
+4096,64,90% zero shuffled,torch.histc fixed,1,15.453994274139404
+4096,64,90% zero shuffled,Triton fixed histogram,1,20.252540707588196
+4096,64,90% zero shuffled,torch.bincount,1,34.67872738838196
+4096,64,90% zero shuffled,torch.histc fixed,2,15.344098210334778
+4096,64,90% zero shuffled,Triton fixed histogram,2,19.904226064682007
+4096,64,90% zero shuffled,torch.bincount,2,34.93987023830414
+4096,64,90% zero shuffled,scatter_add,2,9.225308895111084
+4096,64,90% zero shuffled,Triton fixed histogram,3,20.420551300048828
+4096,64,90% zero shuffled,torch.bincount,3,35.803765058517456
+4096,64,90% zero shuffled,scatter_add,3,9.127706289291382
+4096,64,90% zero shuffled,torch.histc fixed,3,15.476718544960022
+4096,64,90% zero shuffled,torch.bincount,4,35.15854477882385
+4096,64,90% zero shuffled,scatter_add,4,8.857250213623047
+4096,64,90% zero shuffled,torch.histc fixed,4,15.224143862724304
+4096,64,90% zero shuffled,Triton fixed histogram,4,20.37845551967621
+4096,1024,uniform,torch.bincount,0,30.132755637168884
+4096,1024,uniform,scatter_add,0,10.7642263174057
+4096,1024,uniform,torch.histc fixed,0,5.48437237739563
+4096,1024,uniform,Triton fixed histogram,0,22.23961055278778
+4096,1024,uniform,scatter_add,1,8.720532059669495
+4096,1024,uniform,torch.histc fixed,1,5.123764276504517
+4096,1024,uniform,Triton fixed histogram,1,20.18548548221588
+4096,1024,uniform,torch.bincount,1,26.754289865493774
+4096,1024,uniform,torch.histc fixed,2,5.120784044265747
+4096,1024,uniform,Triton fixed histogram,2,22.283941507339478
+4096,1024,uniform,torch.bincount,2,27.239695191383362
+4096,1024,uniform,scatter_add,2,9.648874402046204
+4096,1024,uniform,Triton fixed histogram,3,20.769983530044556
+4096,1024,uniform,torch.bincount,3,26.483461260795593
+4096,1024,uniform,scatter_add,3,8.797645568847656
+4096,1024,uniform,torch.histc fixed,3,5.211308598518372
+4096,1024,uniform,torch.bincount,4,26.659667491912842
+4096,1024,uniform,scatter_add,4,8.508563041687012
+4096,1024,uniform,torch.histc fixed,4,5.083158612251282
+4096,1024,uniform,Triton fixed histogram,4,19.765272736549377
+4096,1024,90% zero contiguous,torch.bincount,0,44.04038190841675
+4096,1024,90% zero contiguous,scatter_add,0,8.822977542877197
+4096,1024,90% zero contiguous,torch.histc fixed,0,27.921423316001892
+4096,1024,90% zero contiguous,Triton fixed histogram,0,20.743533968925476
+4096,1024,90% zero contiguous,scatter_add,1,9.005516767501831
+4096,1024,90% zero contiguous,torch.histc fixed,1,28.04286777973175
+4096,1024,90% zero contiguous,Triton fixed histogram,1,19.199028611183167
+4096,1024,90% zero contiguous,torch.bincount,1,43.86045038700104
+4096,1024,90% zero contiguous,torch.histc fixed,2,27.95681357383728
+4096,1024,90% zero contiguous,Triton fixed histogram,2,21.301209926605225
+4096,1024,90% zero contiguous,torch.bincount,2,44.52057182788849
+4096,1024,90% zero contiguous,scatter_add,2,9.348616003990173
+4096,1024,90% zero contiguous,Triton fixed histogram,3,19.61924135684967
+4096,1024,90% zero contiguous,torch.bincount,3,43.068453669548035
+4096,1024,90% zero contiguous,scatter_add,3,9.121373295783997
+4096,1024,90% zero contiguous,torch.histc fixed,3,28.190389275550842
+4096,1024,90% zero contiguous,torch.bincount,4,42.56702959537506
+4096,1024,90% zero contiguous,scatter_add,4,8.638948202133179
+4096,1024,90% zero contiguous,torch.histc fixed,4,27.837231755256653
+4096,1024,90% zero contiguous,Triton fixed histogram,4,19.357725977897644
+4096,1024,90% zero shuffled,torch.bincount,0,45.41054368019104
+4096,1024,90% zero shuffled,scatter_add,0,9.098649024963379
+4096,1024,90% zero shuffled,torch.histc fixed,0,26.141852140426636
+4096,1024,90% zero shuffled,Triton fixed histogram,0,20.9074467420578
+4096,1024,90% zero shuffled,scatter_add,1,9.062886238098145
+4096,1024,90% zero shuffled,torch.histc fixed,1,26.170536875724792
+4096,1024,90% zero shuffled,Triton fixed histogram,1,20.3009694814682
+4096,1024,90% zero shuffled,torch.bincount,1,43.63395273685455
+4096,1024,90% zero shuffled,torch.histc fixed,2,26.222318410873413
+4096,1024,90% zero shuffled,Triton fixed histogram,2,19.297748804092407
+4096,1024,90% zero shuffled,torch.bincount,2,43.5609370470047
+4096,1024,90% zero shuffled,scatter_add,2,8.857622742652893
+4096,1024,90% zero shuffled,Triton fixed histogram,3,19.156932830810547
+4096,1024,90% zero shuffled,torch.bincount,3,43.61644387245178
+4096,1024,90% zero shuffled,scatter_add,3,8.766725659370422
+4096,1024,90% zero shuffled,torch.histc fixed,3,26.119127869606018
+4096,1024,90% zero shuffled,torch.bincount,4,44.92215812206268
+4096,1024,90% zero shuffled,scatter_add,4,9.143725037574768
+4096,1024,90% zero shuffled,torch.histc fixed,4,26.095286011695862
+4096,1024,90% zero shuffled,Triton fixed histogram,4,21.719560027122498
+262144,64,uniform,torch.bincount,0,29.399245977401733
+262144,64,uniform,scatter_add,0,57.637691497802734
+262144,64,uniform,torch.histc fixed,0,6.76177442073822
+262144,64,uniform,Triton fixed histogram,0,20.038709044456482
+262144,64,uniform,scatter_add,1,57.63992667198181
+262144,64,uniform,torch.histc fixed,1,6.715953350067139
+262144,64,uniform,Triton fixed histogram,1,18.81234347820282
+262144,64,uniform,torch.bincount,1,30.513852834701538
+262144,64,uniform,torch.histc fixed,2,6.696581840515137
+262144,64,uniform,Triton fixed histogram,2,20.87429165840149
+262144,64,uniform,torch.bincount,2,29.342249035835266
+262144,64,uniform,scatter_add,2,57.705119252204895
+262144,64,uniform,Triton fixed histogram,3,19.568949937820435
+262144,64,uniform,torch.bincount,3,28.652697801589966
+262144,64,uniform,scatter_add,3,57.64886736869812
+262144,64,uniform,torch.histc fixed,3,6.731599569320679
+262144,64,uniform,torch.bincount,4,28.499960899353027
+262144,64,uniform,scatter_add,4,57.57957696914673
+262144,64,uniform,torch.histc fixed,4,6.750971078872681
+262144,64,uniform,Triton fixed histogram,4,20.521879196166992
+262144,64,90% zero contiguous,torch.bincount,0,53.88818681240082
+262144,64,90% zero contiguous,scatter_add,0,120.69754302501678
+262144,64,90% zero contiguous,torch.histc fixed,0,35.41521728038788
+262144,64,90% zero contiguous,Triton fixed histogram,0,19.905343651771545
+262144,64,90% zero contiguous,scatter_add,1,120.69493532180786
+262144,64,90% zero contiguous,torch.histc fixed,1,35.53628921508789
+262144,64,90% zero contiguous,Triton fixed histogram,1,19.21840012073517
+262144,64,90% zero contiguous,torch.bincount,1,54.721906781196594
+262144,64,90% zero contiguous,torch.histc fixed,2,35.4427844285965
+262144,64,90% zero contiguous,Triton fixed histogram,2,19.665434956550598
+262144,64,90% zero contiguous,torch.bincount,2,53.90867590904236
+262144,64,90% zero contiguous,scatter_add,2,121.01419270038605
+262144,64,90% zero contiguous,Triton fixed histogram,3,19.473209977149963
+262144,64,90% zero contiguous,torch.bincount,3,53.794682025909424
+262144,64,90% zero contiguous,scatter_add,3,120.64017355442047
+262144,64,90% zero contiguous,torch.histc fixed,3,35.498663783073425
+262144,64,90% zero contiguous,torch.bincount,4,53.425133228302
+262144,64,90% zero contiguous,scatter_add,4,120.52208185195923
+262144,64,90% zero contiguous,torch.histc fixed,4,35.51654517650604
+262144,64,90% zero contiguous,Triton fixed histogram,4,20.16015350818634
+262144,64,90% zero shuffled,torch.bincount,0,53.72874438762665
+262144,64,90% zero shuffled,scatter_add,0,125.3075897693634
+262144,64,90% zero shuffled,torch.histc fixed,0,32.967329025268555
+262144,64,90% zero shuffled,Triton fixed histogram,0,21.167099475860596
+262144,64,90% zero shuffled,scatter_add,1,125.46852231025696
+262144,64,90% zero shuffled,torch.histc fixed,1,33.339112997055054
+262144,64,90% zero shuffled,Triton fixed histogram,1,21.20472490787506
+262144,64,90% zero shuffled,torch.bincount,1,53.332000970840454
+262144,64,90% zero shuffled,torch.histc fixed,2,32.8507274389267
+262144,64,90% zero shuffled,Triton fixed histogram,2,19.68778669834137
+262144,64,90% zero shuffled,torch.bincount,2,53.46424877643585
+262144,64,90% zero shuffled,scatter_add,2,125.35043060779572
+262144,64,90% zero shuffled,Triton fixed histogram,3,21.16858959197998
+262144,64,90% zero shuffled,torch.bincount,3,54.386258125305176
+262144,64,90% zero shuffled,scatter_add,3,125.3075897693634
+262144,64,90% zero shuffled,torch.histc fixed,3,33.100321888923645
+262144,64,90% zero shuffled,torch.bincount,4,53.19379270076752
+262144,64,90% zero shuffled,scatter_add,4,125.102698802948
+262144,64,90% zero shuffled,torch.histc fixed,4,33.01352262496948
+262144,64,90% zero shuffled,Triton fixed histogram,4,21.304935216903687
+262144,1024,uniform,torch.bincount,0,29.777362942695618
+262144,1024,uniform,scatter_add,0,27.375295758247375
+262144,1024,uniform,torch.histc fixed,0,9.824708104133606
+262144,1024,uniform,Triton fixed histogram,0,31.16205334663391
+262144,1024,uniform,scatter_add,1,27.77017652988434
+262144,1024,uniform,torch.histc fixed,1,10.023266077041626
+262144,1024,uniform,Triton fixed histogram,1,19.760429859161377
+262144,1024,uniform,torch.bincount,1,30.496343970298767
+262144,1024,uniform,torch.histc fixed,2,9.895861148834229
+262144,1024,uniform,Triton fixed histogram,2,21.45729959011078
+262144,1024,uniform,torch.bincount,2,30.037015676498413
+262144,1024,uniform,scatter_add,2,27.507543563842773
+262144,1024,uniform,Triton fixed histogram,3,22.53688871860504
+262144,1024,uniform,torch.bincount,3,34.56026315689087
+262144,1024,uniform,scatter_add,3,27.363747358322144
+262144,1024,uniform,torch.histc fixed,3,9.882450103759766
+262144,1024,uniform,torch.bincount,4,30.005723237991333
+262144,1024,uniform,scatter_add,4,27.28886902332306
+262144,1024,uniform,torch.histc fixed,4,9.883567690849304
+262144,1024,uniform,Triton fixed histogram,4,20.370259881019592
+262144,1024,90% zero contiguous,torch.bincount,0,154.06794846057892
+262144,1024,90% zero contiguous,scatter_add,0,117.04787611961365
+262144,1024,90% zero contiguous,torch.histc fixed,0,135.05145907402039
+262144,1024,90% zero contiguous,Triton fixed histogram,0,22.93214201927185
+262144,1024,90% zero contiguous,scatter_add,1,116.97523295879364
+262144,1024,90% zero contiguous,torch.histc fixed,1,135.3435218334198
+262144,1024,90% zero contiguous,Triton fixed histogram,1,235.25841534137726
+262144,1024,90% zero contiguous,torch.bincount,1,543.5898900032043
+262144,1024,90% zero contiguous,torch.histc fixed,2,146.17107808589935
+262144,1024,90% zero contiguous,Triton fixed histogram,2,52.91737616062164
+262144,1024,90% zero contiguous,torch.bincount,2,165.24381935596466
+262144,1024,90% zero contiguous,scatter_add,2,117.96951293945312
+262144,1024,90% zero contiguous,Triton fixed histogram,3,24.688243865966797
+262144,1024,90% zero contiguous,torch.bincount,3,364.5416349172592
+262144,1024,90% zero contiguous,scatter_add,3,116.98715388774872
+262144,1024,90% zero contiguous,torch.histc fixed,3,134.77951288223267
+262144,1024,90% zero contiguous,torch.bincount,4,198.63247871398926
+262144,1024,90% zero contiguous,scatter_add,4,339.54232931137085
+262144,1024,90% zero contiguous,torch.histc fixed,4,196.6487616300583
+262144,1024,90% zero contiguous,Triton fixed histogram,4,22.59574830532074
+262144,1024,90% zero shuffled,torch.bincount,0,153.5017043352127
+262144,1024,90% zero shuffled,scatter_add,0,117.50012636184692
+262144,1024,90% zero shuffled,torch.histc fixed,0,134.33098793029785
+262144,1024,90% zero shuffled,Triton fixed histogram,0,21.284446120262146
+262144,1024,90% zero shuffled,scatter_add,1,117.29113757610321
+262144,1024,90% zero shuffled,torch.histc fixed,1,134.42039489746094
+262144,1024,90% zero shuffled,Triton fixed histogram,1,19.769370555877686
+262144,1024,90% zero shuffled,torch.bincount,1,153.79339456558228
+262144,1024,90% zero shuffled,torch.histc fixed,2,134.28032398223877
+262144,1024,90% zero shuffled,Triton fixed histogram,2,21.007657051086426
+262144,1024,90% zero shuffled,torch.bincount,2,153.08335423469543
+262144,1024,90% zero shuffled,scatter_add,2,117.47144162654877
+262144,1024,90% zero shuffled,Triton fixed histogram,3,19.636377692222595
+262144,1024,90% zero shuffled,torch.bincount,3,153.0531793832779
+262144,1024,90% zero shuffled,scatter_add,3,117.24010109901428
+262144,1024,90% zero shuffled,torch.histc fixed,3,134.21885669231415
+262144,1024,90% zero shuffled,torch.bincount,4,152.82034873962402
+262144,1024,90% zero shuffled,scatter_add,4,117.15777218341827
+262144,1024,90% zero shuffled,torch.histc fixed,4,134.36786830425262
+262144,1024,90% zero shuffled,Triton fixed histogram,4,23.487210273742676
+4194304,64,uniform,torch.bincount,0,61.940401792526245
+4194304,64,uniform,scatter_add,0,846.0109432538351
+4194304,64,uniform,torch.histc fixed,0,33.890207608540855
+4194304,64,uniform,Triton fixed histogram,0,26.095658540725708
+4194304,64,uniform,scatter_add,1,846.0978666941324
+4194304,64,uniform,torch.histc fixed,1,33.69587163130442
+4194304,64,uniform,Triton fixed histogram,1,24.30876096089681
+4194304,64,uniform,torch.bincount,1,62.65069047609965
+4194304,64,uniform,torch.histc fixed,2,33.33700199921926
+4194304,64,uniform,Triton fixed histogram,2,24.820367495218914
+4194304,64,uniform,torch.bincount,2,63.375880320866905
+4194304,64,uniform,scatter_add,2,845.9494759639105
+4194304,64,uniform,Triton fixed histogram,3,23.332734902699787
+4194304,64,uniform,torch.bincount,3,61.39092147350311
+4194304,64,uniform,scatter_add,3,845.9265033404032
+4194304,64,uniform,torch.histc fixed,3,33.47483774026235
+4194304,64,uniform,torch.bincount,4,62.07140783468882
+4194304,64,uniform,scatter_add,4,845.6259965896606
+4194304,64,uniform,torch.histc fixed,4,33.30409526824951
+4194304,64,uniform,Triton fixed histogram,4,23.853654662768047
+4194304,64,90% zero contiguous,torch.bincount,0,415.89637597401935
+4194304,64,90% zero contiguous,scatter_add,0,1858.695720632871
+4194304,64,90% zero contiguous,torch.histc fixed,0,389.07739023367566
+4194304,64,90% zero contiguous,Triton fixed histogram,0,24.524206916491192
+4194304,64,90% zero contiguous,scatter_add,1,1858.5994839668274
+4194304,64,90% zero contiguous,torch.histc fixed,1,388.2851451635361
+4194304,64,90% zero contiguous,Triton fixed histogram,1,24.99048908551534
+4194304,64,90% zero contiguous,torch.bincount,1,415.70452352364856
+4194304,64,90% zero contiguous,torch.histc fixed,2,787.7591997385025
+4194304,64,90% zero contiguous,Triton fixed histogram,2,311.1207236846288
+4194304,64,90% zero contiguous,torch.bincount,2,670.4038629929224
+4194304,64,90% zero contiguous,scatter_add,2,2176.490301887194
+4194304,64,90% zero contiguous,Triton fixed histogram,3,41.4742777744929
+4194304,64,90% zero contiguous,torch.bincount,3,702.5705029567083
+4194304,64,90% zero contiguous,scatter_add,3,2392.850195368131
+4194304,64,90% zero contiguous,torch.histc fixed,3,528.5820613304774
+4194304,64,90% zero contiguous,torch.bincount,4,419.31308805942535
+4194304,64,90% zero contiguous,scatter_add,4,1859.0142329533894
+4194304,64,90% zero contiguous,torch.histc fixed,4,388.7203832467397
+4194304,64,90% zero contiguous,Triton fixed histogram,4,27.90677050749461
+4194304,64,90% zero shuffled,torch.bincount,0,416.5998349587123
+4194304,64,90% zero shuffled,scatter_add,0,1928.0736645062764
+4194304,64,90% zero shuffled,torch.histc fixed,0,388.4552667538325
+4194304,64,90% zero shuffled,Triton fixed histogram,0,25.812536478042603
+4194304,64,90% zero shuffled,scatter_add,1,1927.8042018413544
+4194304,64,90% zero shuffled,torch.histc fixed,1,389.0618681907654
+4194304,64,90% zero shuffled,Triton fixed histogram,1,23.795291781425476
+4194304,64,90% zero shuffled,torch.bincount,1,415.2121643225352
+4194304,64,90% zero shuffled,torch.histc fixed,2,388.6359433333079
+4194304,64,90% zero shuffled,Triton fixed histogram,2,23.85737995306651
+4194304,64,90% zero shuffled,torch.bincount,2,414.3572101990382
+4194304,64,90% zero shuffled,scatter_add,2,1926.97470386823
+4194304,64,90% zero shuffled,Triton fixed histogram,3,25.68773925304413
+4194304,64,90% zero shuffled,torch.bincount,3,405.1588475704193
+4194304,64,90% zero shuffled,scatter_add,3,2672.384803493818
+4194304,64,90% zero shuffled,torch.histc fixed,3,429.87366517384845
+4194304,64,90% zero shuffled,torch.bincount,4,755.251074830691
+4194304,64,90% zero shuffled,scatter_add,4,2271.510660648346
+4194304,64,90% zero shuffled,torch.histc fixed,4,440.1480158170064
+4194304,64,90% zero shuffled,Triton fixed histogram,4,54.08686896165212
+4194304,1024,uniform,torch.bincount,0,50.7881244023641
+4194304,1024,uniform,scatter_add,0,269.03053124745685
+4194304,1024,uniform,torch.histc fixed,0,23.722027738889057
+4194304,1024,uniform,Triton fixed histogram,0,33.82625679175059
+4194304,1024,uniform,scatter_add,1,269.22797163327533
+4194304,1024,uniform,torch.histc fixed,1,23.250157634417217
+4194304,1024,uniform,Triton fixed histogram,1,32.59753187497457
+4194304,1024,uniform,torch.bincount,1,50.17966032028198
+4194304,1024,uniform,torch.histc fixed,2,23.096799850463867
+4194304,1024,uniform,Triton fixed histogram,2,32.18650817871094
+4194304,1024,uniform,torch.bincount,2,50.17966032028198
+4194304,1024,uniform,scatter_add,2,269.45645610491437
+4194304,1024,uniform,Triton fixed histogram,3,128.82426381111145
+4194304,1024,uniform,torch.bincount,3,79.20215527216594
+4194304,1024,uniform,scatter_add,3,269.0671632687251
+4194304,1024,uniform,torch.histc fixed,3,23.528312643369038
+4194304,1024,uniform,torch.bincount,4,50.688162446022034
+4194304,1024,uniform,scatter_add,4,268.6971177657445
+4194304,1024,uniform,torch.histc fixed,4,23.16199243068695
+4194304,1024,uniform,Triton fixed histogram,4,33.5679699977239
+4194304,1024,90% zero contiguous,torch.bincount,0,464.6747062603633
+4194304,1024,90% zero contiguous,scatter_add,0,1753.1998455524445
+4194304,1024,90% zero contiguous,torch.histc fixed,0,438.6547952890396
+4194304,1024,90% zero contiguous,Triton fixed histogram,0,33.05884699026743
+4194304,1024,90% zero contiguous,scatter_add,1,1753.5121490557988
+4194304,1024,90% zero contiguous,torch.histc fixed,1,439.52278792858124
+4194304,1024,90% zero contiguous,Triton fixed histogram,1,33.33513935407003
+4194304,1024,90% zero contiguous,torch.bincount,1,464.5182440678279
+4194304,1024,90% zero contiguous,torch.histc fixed,2,438.78331780433655
+4194304,1024,90% zero contiguous,Triton fixed histogram,2,32.03625480333964
+4194304,1024,90% zero contiguous,torch.bincount,2,464.6790524323781
+4194304,1024,90% zero contiguous,scatter_add,2,1753.0874659617741
+4194304,1024,90% zero contiguous,Triton fixed histogram,3,33.47607950369517
+4194304,1024,90% zero contiguous,torch.bincount,3,464.83054757118225
+4194304,1024,90% zero contiguous,scatter_add,3,2128.9015809694924
+4194304,1024,90% zero contiguous,torch.histc fixed,3,728.157659371694
+4194304,1024,90% zero contiguous,torch.bincount,4,773.4329750140508
+4194304,1024,90% zero contiguous,scatter_add,4,2357.45000342528
+4194304,1024,90% zero contiguous,torch.histc fixed,4,439.02918696403503
+4194304,1024,90% zero contiguous,Triton fixed histogram,4,39.183845122655235
+4194304,1024,90% zero shuffled,torch.bincount,0,465.7004028558731
+4194304,1024,90% zero shuffled,scatter_add,0,1769.8295414447784
+4194304,1024,90% zero shuffled,torch.histc fixed,0,440.05053738753
+4194304,1024,90% zero shuffled,Triton fixed histogram,0,32.981857657432556
+4194304,1024,90% zero shuffled,scatter_add,1,1770.0220147768657
+4194304,1024,90% zero shuffled,torch.histc fixed,1,440.6645894050598
+4194304,1024,90% zero shuffled,Triton fixed histogram,1,33.157567183176674
+4194304,1024,90% zero shuffled,torch.bincount,1,460.73893706003827
+4194304,1024,90% zero shuffled,torch.histc fixed,2,421.517218152682
+4194304,1024,90% zero shuffled,Triton fixed histogram,2,30.98510205745697
+4194304,1024,90% zero shuffled,torch.bincount,2,447.14535276095074
+4194304,1024,90% zero shuffled,scatter_add,2,1689.35830394427
+4194304,1024,90% zero shuffled,Triton fixed histogram,3,31.399851044019062
+4194304,1024,90% zero shuffled,torch.bincount,3,448.3219236135483
+4194304,1024,90% zero shuffled,scatter_add,3,1689.2893860737483
+4194304,1024,90% zero shuffled,torch.histc fixed,3,423.2109834750493
+4194304,1024,90% zero shuffled,torch.bincount,4,449.16383922100067
+4194304,1024,90% zero shuffled,scatter_add,4,1688.7634992599487
+4194304,1024,90% zero shuffled,torch.histc fixed,4,422.74221777915955
+4194304,1024,90% zero shuffled,Triton fixed histogram,4,35.36231815814972

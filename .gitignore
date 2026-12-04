@@ -7,3 +7,4 @@ __pycache__/
 /requirements-resolved.txt
 /results/*
 !/results/rtx3080/
+!/results/rtx4090/
