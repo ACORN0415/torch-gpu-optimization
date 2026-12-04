@@ -75,10 +75,14 @@ class PackedInt8Attention(torch.nn.Module):
         head_shape = (*input_shape, -1, self.head_dim)
         q, k, v = (part.view(head_shape).transpose(1, 2)
                    for part in self.qkv(hidden_states).split(self.qkv_sizes, dim=-1))
-        if self.fuse_rope and input_shape == (1, 1) and q.dtype == torch.bfloat16:
-            q, k = rotary_single(q, k, *position_embeddings)
+        cos, sin = position_embeddings
+        if (self.fuse_rope and input_shape == (1, 1) and q.is_cuda
+                and q.dtype == cos.dtype == sin.dtype == torch.bfloat16
+                and q.device == cos.device == sin.device
+                and cos.shape == sin.shape == (1, 1, self.head_dim) and self.head_dim % 2 == 0):
+            q, k = rotary_single(q, k, cos, sin)
         else:
-            q, k = apply_rotary_pos_emb(q, k, *position_embeddings)
+            q, k = apply_rotary_pos_emb(q, k, cos, sin)
         if past_key_values is not None:
             k, v = past_key_values.update(k, v, self.layer_idx)
         attention = ALL_ATTENTION_FUNCTIONS.get_interface(
