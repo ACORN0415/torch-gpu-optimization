@@ -13,12 +13,13 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, DynamicCache, Stat
 
 from granite_dense_int8_model import CALIBRATION, HELD_OUT, calibrate, install_int8, projections
 from granite_prepare import benchmark_provenance
+from granite_visible_cache import prefix_cache
 
 
 STEPS = 16
 MODES = ("bf16", "separate", "fused")
 PREFIXES = (128, 512, 2048)
-LAYOUTS = ("dynamic", "static")
+LAYOUTS = ("dynamic", "static", "prefix")
 
 
 def cache_bytes(cache):
@@ -30,11 +31,16 @@ def cache_bytes(cache):
     return sum(storages.values())
 
 
-def measure(model, tokens, length, layout, profile=False):
+def make_cache(model, layout, length):
     if layout == "static":
-        cache = StaticCache(config=model.config, max_cache_len=length + STEPS)
-    else:
-        cache = DynamicCache(config=model.config)
+        return StaticCache(config=model.config, max_cache_len=length + STEPS)
+    if layout == "prefix":
+        return prefix_cache(model.config, length + STEPS)
+    return DynamicCache(config=model.config)
+
+
+def measure(model, tokens, length, layout, profile=False):
+    cache = make_cache(model, layout, length)
     prompt = tokens[:, :length]
     steps = tokens[:, length:].split(1, dim=-1)
     torch.cuda.synchronize()
@@ -65,8 +71,7 @@ def measure(model, tokens, length, layout, profile=False):
 
 
 def check_cache(model, tokens, length, layout):
-    cache = (StaticCache(config=model.config, max_cache_len=length + STEPS) if layout == "static"
-             else DynamicCache(config=model.config))
+    cache = make_cache(model, layout, length)
     inputs = [tokens[:, :length], *tokens[:, length:length + 2].split(1, dim=-1)]
     return [model(input_ids=x, past_key_values=cache, use_cache=True, logits_to_keep=1).logits.cpu()
             for x in inputs]
@@ -81,7 +86,11 @@ def main():
     parser.add_argument("--mode", choices=MODES, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--profile", choices=LAYOUTS)
+    parser.add_argument("--layouts", choices=LAYOUTS, nargs="+", default=LAYOUTS[:2])
+    parser.add_argument("--prefixes", choices=PREFIXES, type=int, nargs="+", default=PREFIXES)
     args = parser.parse_args()
+    if len(set(args.layouts)) != len(args.layouts):
+        parser.error("--layouts must contain distinct values")
     torch.set_num_threads(2)
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
@@ -114,18 +123,23 @@ def main():
         timing, quality = csv.writer(f, lineterminator="\n"), csv.writer(g, lineterminator="\n")
         timing.writerow(("offset", "prefix", "cache", "repeat", "prefill_ms", "decode_ms_per_token",
                          "resident_bytes", "prefill_peak_bytes", "decode_peak_bytes", "final_cache_bytes"))
-        quality.writerow(("offset", "prefix", "step", "max_abs_logit_delta", "relative_l2", "argmax_match"))
-        for length in PREFIXES:
+        quality.writerow(("offset", "prefix", "cache", "step", "max_abs_logit_delta", "relative_l2", "argmax_match"))
+        for length in args.prefixes:
             for offset in HELD_OUT:
                 x = ids[offset:offset + length + STEPS].unsqueeze(0)
-                dynamic, static = [check_cache(model, x, length, layout) for layout in LAYOUTS]
-                for step, (ref, other) in enumerate(zip(dynamic, static)):
-                    delta = other.float() - ref.float()
-                    quality.writerow((offset, length, step, delta.abs().max().item(),
-                                      (delta.norm() / ref.float().norm()).item(),
-                                      int(ref.argmax() == other.argmax())))
-                for repeat in range(2):
-                    ordered = LAYOUTS if (args.phase + repeat) % 2 == 0 else LAYOUTS[::-1]
+                dynamic = check_cache(model, x, length, "dynamic")
+                for layout in args.layouts:
+                    if layout == "dynamic":
+                        continue
+                    other = check_cache(model, x, length, layout)
+                    for step, (ref, actual) in enumerate(zip(dynamic, other)):
+                        delta = actual.float() - ref.float()
+                        quality.writerow((offset, length, layout, step, delta.abs().max().item(),
+                                          (delta.norm() / ref.float().norm()).item(),
+                                          int(ref.argmax() == actual.argmax())))
+                for repeat in range(len(args.layouts)):
+                    start = (args.phase + repeat) % len(args.layouts)
+                    ordered = args.layouts[start:] + args.layouts[:start]
                     for layout in ordered:
                         timing.writerow((offset, length, layout, repeat + 1, *measure(model, x, length, layout)))
                 f.flush()
