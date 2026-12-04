@@ -1,0 +1,8 @@
+E=3, width=73, random: residual/norm differing bits [0, 0]
+E=3, width=73, cancellation: residual/norm differing bits [0, 0]
+E=8, width=1024, random: residual/norm differing bits [0, 0]
+E=8, width=1024, cancellation: residual/norm differing bits [1015, 1020]
+E=16, width=2048, random: residual/norm differing bits [0, 0]
+E=16, width=2048, cancellation: residual/norm differing bits [2043, 2044]
+E=17, width=73, random: residual/norm differing bits [0, 0]
+E=17, width=73, cancellation: residual/norm differing bits [0, 0]
