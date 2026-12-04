@@ -516,7 +516,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         value_tile = min(block_v, value_tile)
     degree_tile = _row_tile(plan.max_degree, plan.nnz)
     online_tile = online_edges if online_edges is not None and degree_tile > online_edges else 0
-    parallel_cutoff = max(online_tile, split_above or 0)
+    parallel_cutoff = max(online_edges or 0, split_above or 0)
     if edge_slots is not None and (
         not parallel_edges or edge_slots.edge_tile != online_edges or edge_slots.cutoff != parallel_cutoff
         or any(t.device != a.device or t.dtype != torch.int32 or t.ndim != 1 or not t.is_contiguous()

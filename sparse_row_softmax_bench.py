@@ -225,7 +225,7 @@ def check_attention_packing():
 
 
 def check_online_attention(*, parallel=False, cutoff=None, compact=False):
-    lengths = (0, 1, 17, 65, 513, 0)
+    lengths = (0, 1, 17, 65, 257, 513, 900, 0) if compact else (0, 1, 17, 65, 513, 0)
     cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
     cpu_plan = make_row_buckets(cpu)
     plan = cpu_plan.to("cuda")
@@ -235,7 +235,7 @@ def check_online_attention(*, parallel=False, cutoff=None, compact=False):
     a = torch.randn((len(lengths), 65), device="cuda", dtype=torch.float16) * 3
     b = torch.randn((len(columns), 65), device="cuda", dtype=torch.float16) * 3
     values = torch.randn((len(columns), 67), device="cuda")
-    empty = torch.tensor((0, 5), device="cuda", dtype=torch.int32)
+    empty = torch.tensor((0, len(lengths) - 1), device="cuda", dtype=torch.int32)
 
     def run():
         return sampled_csr_attention(a, b, values, offsets, columns, plan,
