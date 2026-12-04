@@ -242,3 +242,22 @@ Run the same commit and Python environment on both machines. This harness uses C
 The standard run compares the project kernels without vLLM. Use `--with-vllm` in a compatible vLLM environment on both devices to include its default W8A16 path. Compare wall and CUDA Graph timings independently.
 
 The initial [RTX 3080 baseline](results/rtx3080/cross-gpu/) was measured with project kernels at source commit `5829980`. In CUDA Graph replay, the 16-row tile led at 32, 64, and 256 tokens, while the 32-row tile led at 1,024 tokens. This baseline has no RTX 4090 or vLLM measurements.
+
+#### Ordered output combination with bounded workspace
+
+`combine_chunk_cols` processes columns of the down projection in stripes and reuses the assignment buffer. Each stripe is reduced in the original token assignment order without atomics. The option works with FP16, BF16, INT8, and packed INT4 on the direct scheduler. It can be used with deterministic algorithms enabled.
+
+| 1,024 tokens, balanced top-8 | Wall time | CUDA Graph GPU time | Peak temporary allocation |
+|---|---:|---:|---:|
+| Full ordered buffer | 465 µs | 363 µs | 20.06 MiB |
+| FP32 atomics | 502 µs | 377 µs | 8.13 MiB |
+| Ordered, 128-column stripes | 1,429 µs | 417 µs | 8.06 MiB |
+| Ordered, 256-column stripes | 883 µs | 371 µs | 10.06 MiB |
+
+These are medians of three RTX 3080 runs. Smaller stripes trade GPU memory for extra launches. They are an explicit option. The default remains the full ordered reduction.
+
+```bash
+(cd results/local && ../../.venv/bin/python ../../moe_chunked_combine_bench.py)
+```
+
+[Three-run ordered combination results](results/rtx3080/moe-chunked-combine.csv)

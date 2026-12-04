@@ -112,17 +112,18 @@ def _swiglu_kernel(source, output, total, width: tl.constexpr, block: tl.constex
 
 @triton.jit
 def _combine_kernel(source, inverse, probabilities, output, total,
-                    hidden: tl.constexpr, top_k: tl.constexpr, block: tl.constexpr):
+                    source_stride, output_stride, hidden: tl.constexpr,
+                    top_k: tl.constexpr, block: tl.constexpr):
     index = tl.program_id(0) * block + tl.arange(0, block)
     token, column = index // hidden, index % hidden
     acc = tl.full((block,), 0, tl.float32)
     for i in tl.static_range(top_k):
         assignment = token * top_k + i
         row = tl.load(inverse + assignment, index < total, 0)
-        value = tl.load(source + row.to(tl.int64) * hidden + column, index < total, 0)
+        value = tl.load(source + row.to(tl.int64) * source_stride + column, index < total, 0)
         weight = tl.load(probabilities + assignment, index < total, 0)
         acc += value.to(tl.float32) * weight.to(tl.float32)
-    tl.store(output + index, acc, index < total)
+    tl.store(output + token.to(tl.int64) * output_stride + column, acc, index < total)
 
 
 def swiglu(source):
@@ -134,21 +135,37 @@ def swiglu(source):
     return out
 
 
-def combine(source, inverse, probabilities):
+def combine(source, inverse, probabilities, out=None):
     tokens, top_k = probabilities.shape
     hidden = source.shape[1]
-    out = torch.empty((tokens, hidden), device=source.device, dtype=source.dtype)
+    if out is None:
+        out = torch.empty((tokens, hidden), device=source.device, dtype=source.dtype)
     if out.numel():
         _combine_kernel[(triton.cdiv(out.numel(), 256),)](
-            source, inverse, probabilities, out, out.numel(), hidden, top_k, 256,
+            source, inverse, probabilities, out, out.numel(), source.stride(0), out.stride(0),
+            hidden, top_k, 256,
         )
+    return out
+
+
+def _chunked_down(activated, down, route, probabilities, width, config, scales, int4_group):
+    hidden = down.shape[2]
+    out = activated.new_empty((probabilities.shape[0], hidden))
+    scratch = activated.new_empty((activated.shape[0], min(width, hidden)))
+    for start in range(0, hidden, width):
+        end = min(start + width, hidden)
+        pending = scratch[:, :end - start]
+        grouped_gemm_direct(activated, down[..., start:end], route.offsets, out=pending, config=config,
+                            weight_scales=None if scales is None else scales[..., start:end],
+                            int4_group=int4_group)
+        combine(pending, route.inverse, probabilities, out=out[:, start:end])
     return out
 
 
 @torch.no_grad()
 def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, config=None,
                 scheduler="direct", fused_swiglu=False, down_config=None, fused_combine=False,
-                route_kernel_sort=False, weight_scales=None, int4_group=0):
+                route_kernel_sort=False, weight_scales=None, int4_group=0, combine_chunk_cols=None):
     """Return one output row per token, with FP32 weighted accumulation.
 
     Weights are [experts, hidden, 2*intermediate] and
@@ -163,6 +180,7 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     Set route_kernel_sort to use single-kernel routing for up to 512 assignments.
     Pass per-output scales for INT8 gate/up and down weights with direct scheduling.
     For packed INT4 weights, set int4_group and pass group-wise FP32 scales.
+    Set combine_chunk_cols to bound the ordered combine workspace by output columns.
     """
     if (a.ndim != 2 or gate_up.ndim != 3 or down.ndim != 3
             or expert_ids.ndim != 2 or expert_ids.shape != probabilities.shape
@@ -187,6 +205,10 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
                                       or any(scale is None for scale in weight_scales)):
         raise ValueError("Quantized mode requires direct scheduling and two scale tensors")
     scale_up, scale_down = (None, None) if weight_scales is None else weight_scales
+    if combine_chunk_cols is not None and (
+            not isinstance(combine_chunk_cols, int) or combine_chunk_cols < 1 or fused_combine
+            or scheduler != "direct"):
+        raise ValueError("Chunked combine requires a positive width and direct ordered scheduling")
     fused_combine = fused_combine and not torch.are_deterministic_algorithms_enabled()
     if fused_combine and scheduler != "direct":
         raise ValueError("Fused combine requires direct scheduling")
@@ -202,6 +224,9 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
         del first
         config_down = config if down_config is None else down_config
         probabilities = probabilities.contiguous()
+        if combine_chunk_cols is not None and combine_chunk_cols < hidden:
+            return _chunked_down(activated, down, route, probabilities, combine_chunk_cols,
+                                 config_down, scale_down, int4_group)
         if fused_combine:
             accum = torch.zeros(a.shape, device=a.device, dtype=torch.float32)
             grouped_gemm_direct(activated, down, route.offsets, out=accum, config=config_down,
