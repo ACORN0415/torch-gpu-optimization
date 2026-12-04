@@ -84,6 +84,68 @@ def _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexp
         begin = end
 
 
+@triton.jit
+def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
+                       R: tl.constexpr, E: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
+                       N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr):
+    ids = index + tl.arange(0, R)
+    present = ids < stop_index
+    row = tl.load(row_ids + ids, present, 0).to(tl.int64)
+    start = tl.load(offsets + row, present, 0).to(tl.int64)
+    stop = tl.load(offsets + row + 1, present, 0).to(tl.int64)
+    edge = start[:, None] + tl.arange(0, E)[None, :]
+    valid = edge < stop[:, None]
+    col = tl.load(cols + edge, valid, 0).to(tl.int64)
+    feature = tl.arange(0, F)
+    q = tl.load(a + row[:, None] * K + feature[None, :],
+                present[:, None] & (feature[None, :] < K), 0).to(tl.float32)
+    k = tl.load(b + col[:, :, None] * K + feature[None, None, :],
+                valid[:, :, None] & (feature[None, None, :] < K), 0).to(tl.float32)
+    score = tl.sum(q[:, None, :] * k, axis=2) * SCALE
+    score = tl.where(valid, score, -float("inf"))
+    maximum = tl.where(present, tl.max(score, axis=1), 0.0)
+    weights = tl.exp(score - maximum[:, None])
+    denom = tl.where(present, tl.sum(weights, axis=1), 1.0)
+    probabilities = weights / denom[:, None]
+    for block in tl.static_range(tl.cdiv(N, V)):
+        lane = block * V + tl.arange(0, V)
+        values = tl.load(v + col[:, :, None] * N + lane[None, None, :],
+                         valid[:, :, None] & (lane[None, None, :] < N), 0)
+        result = tl.sum(probabilities[:, :, None] * values, axis=1)
+        tl.store(out + row[:, None] * N + lane[None, :], result,
+                 present[:, None] & (lane[None, :] < N))
+
+
+@triton.jit
+def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
+                      TILES: tl.constexpr, R: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
+                      N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
+                      empty_rows, empty_count, active_grid):
+    pid = tl.program_id(0)
+    grid_begin = 0
+    row_begin = 0
+    for band in tl.static_range(len(TILES)):
+        grid_end = grid_ends[band]
+        row_end = row_ends[band]
+        if (pid >= grid_begin) & (pid < grid_end):
+            if TILES[band] <= 16:
+                index = row_begin + (pid - grid_begin).to(tl.int64) * R
+                _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, row_end,
+                                   R, TILES[band], K, F, N, V, SCALE)
+            else:
+                index = row_begin + (pid - grid_begin)
+                row = tl.load(row_ids + index).to(tl.int64)
+                start = tl.load(offsets + row).to(tl.int64)
+                stop = tl.load(offsets + row + 1).to(tl.int64)
+                _write_row(a, b, None, cols, out, row, start, stop, TILES[band],
+                           K, F, SCALE, True, v, N, V)
+        grid_begin = grid_end
+        row_begin = row_end
+    if empty_rows is not None:
+        if pid >= active_grid:
+            _store_spmm_zeros(pid - active_grid, out, empty_rows, empty_count, N, 16, 128)
+
+
 def _row_tile(max_degree, nnz):
     if (type(max_degree) is not int or not 0 <= max_degree <= 1024
             or (nnz and not max_degree)):
@@ -219,7 +281,7 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
     return result
 
 
-def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None):
+def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None, rows_per_cta=1):
     """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous FP32 and use the
@@ -230,7 +292,10 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     requiring more than eight chunks use the default full-width tile.
     With split_degree, degree bands above the threshold use a separate
     four-warp launch. Other bands use num_warps. Empty rows are filled once.
-    This is a forward-only operator.
+    rows_per_cta optionally packs up to four rows per CTA in degree bands
+    of capacity 16 or less. Packing uses a single attention launch and
+    cannot be combined with split_degree. Large packed tiles retain one row
+    per CTA. This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True)
     _validate_row_buckets(a, offsets, cols, plan)
@@ -253,6 +318,10 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         type(split_degree) is not int or split_degree not in (4, 8, 16, 32, 64, 128, 256, 512)
     ):
         raise ValueError("Expected a supported degree band boundary")
+    if type(rows_per_cta) is not int or rows_per_cta not in (1, 2, 4):
+        raise ValueError("Expected one, two or four rows per CTA")
+    if rows_per_cta != 1 and split_degree is not None:
+        raise ValueError("Choose either row packing or degree splitting")
     width = values.shape[1]
     shape = (a.shape[0], width)
     if not width:
@@ -269,6 +338,25 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     out = allocate(shape, device=a.device, dtype=torch.float32)
     empty_count = empty_rows.numel() if empty_rows is not None else 0
     zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
+    if (rows_per_cta != 1 and plan.bands and plan.bands[0][0] <= 16
+            and min(16, _row_tile(plan.max_degree, plan.nnz)) * rows_per_cta
+            * max(feature_tile, value_tile) <= 32768):
+        tiles, row_ends, grid_ends = [], [], []
+        grid = 0
+        for tile, begin, count in plan.bands:
+            packed = rows_per_cta if tile <= 16 else 1
+            grid += triton.cdiv(count, packed)
+            tiles.append(tile)
+            row_ends.append(begin + count)
+            grid_ends.append(grid)
+        with torch.cuda.device(a.device):
+            _packed_attention[(grid + zero_tiles,)](
+                a, b, values, offsets, cols, out, plan.row_ids, tuple(row_ends), tuple(grid_ends),
+                tuple(tiles), rows_per_cta, a.shape[1], feature_tile, width, value_tile,
+                a.shape[1]**-0.5, empty_rows if zero_tiles else None, empty_count, grid,
+                num_warps=num_warps,
+            )
+        return out
     groups = ((plan.bands, num_warps),)
     if split_degree is not None:
         lower = tuple(band for band in plan.bands if band[0] <= split_degree)

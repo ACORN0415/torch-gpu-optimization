@@ -34,6 +34,14 @@ ATTENTION_SPLITS = {
 }
 
 
+ATTENTION_PACKS = {
+    "attention-pack2-v64": (2, 4, 64),
+    "attention-pack4-v64": (4, 4, 64),
+    "attention-pack4-w2-v64": (4, 2, 64),
+    "attention-pack4-v16": (4, 4, 16),
+}
+
+
 def expected_probabilities(a, b, rows, cols, degrees):
     if not cols.numel():
         return torch.empty_like(cols, dtype=torch.float32)
@@ -157,14 +165,42 @@ def check_attention():
     print("Attention replay, empty rows, odd widths, wide tiled fusion and fallback passed", flush=True)
 
 
+def check_attention_packing():
+    lengths = (0, 1, 1, 5, 4, 0, 17, 16, 1)
+    offsets_cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
+    plan = make_row_buckets(offsets_cpu).to("cuda")
+    offsets = offsets_cpu.cuda()
+    cols = (torch.arange(sum(lengths), device="cuda", dtype=torch.int32) % 9).contiguous()
+    a = torch.randn((len(lengths), 17), device="cuda", dtype=torch.float16)
+    b = torch.randn((9, 17), device="cuda", dtype=torch.float16)
+    values = torch.randn((9, 19), device="cuda")
+    empty = torch.tensor((0, 5), device="cuda", dtype=torch.int32)
+    for packed in (2, 4):
+        def run():
+            return sampled_csr_attention(a, b, values, offsets, cols, plan, empty_rows=empty,
+                                         block_v=16, rows_per_cta=packed)
+
+        run()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            out = run()
+        values.add_(0.25)
+        out.fill_(float("nan"))
+        graph.replay()
+        expected = sampled_csr_attention(a, b, values, offsets, cols, plan)
+        torch.testing.assert_close(out, expected, atol=4e-6, rtol=2e-5)
+    print("Packed attention replay, partial bands, mixed degree and empty rows passed", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS))
+    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
+    parser.add_argument("--attention-pack-sweep", action="store_true")
     parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
     parser.add_argument("--attention", action="store_true")
@@ -175,10 +211,11 @@ def main():
         parser.error("--value-width must be positive")
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
     split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
-    if (tile_sweep or split_sweep) and args.value_width > 128:
+    pack_sweep = args.attention_pack_sweep or args.profile in ATTENTION_PACKS
+    if (tile_sweep or split_sweep or pack_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
-    attention = args.attention or tile_sweep or split_sweep or args.profile in ATTENTION_METHODS
-    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS):
+    attention = args.attention or tile_sweep or split_sweep or pack_sweep or args.profile in ATTENTION_METHODS
+    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -250,6 +287,12 @@ def main():
                     a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
                     num_warps=warps, block_v=tile, split_degree=degree,
                 )
+        if pack_sweep:
+            for name, (packed, warps, tile) in ATTENTION_PACKS.items():
+                methods[name] = lambda packed=packed, warps=warps, tile=tile: sampled_csr_attention(
+                    a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                    num_warps=warps, block_v=tile, rows_per_cta=packed,
+                )
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
                 value_width=args.value_width if attention else None, phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
@@ -257,6 +300,7 @@ def main():
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
                     for name, (warps, tile) in ATTENTION_TILES.items()
                 } if tile_sweep else {},
+                attention_packs=ATTENTION_PACKS if pack_sweep else {},
                 attention_splits={
                     name: {
                         "boundary": degree, "low_warps": warps, "high_warps": 4,
@@ -316,7 +360,7 @@ def main():
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "clock", "repeat", "us"))
         for clock in ("graph-gpu", "eager-wall"):
-            for repeat in range(len(names) if split_sweep else 12 if attention else 2 * len(names)):
+            for repeat in range(len(names) if split_sweep or pack_sweep else 12 if attention else 2 * len(names)):
                 pivot = (args.phase + repeat) % len(names)
                 for name in names[pivot:] + names[:pivot]:
                     run = graphs[name].replay if clock == "graph-gpu" else methods[name]
