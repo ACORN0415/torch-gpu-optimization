@@ -513,13 +513,16 @@ def main():
         direct = methods["direct-bf16-output"]()
         cast = output_fp32.bfloat16()
         bit_distance = (direct.view(torch.int16).int() - cast.view(torch.int16).int()).abs()
+        absolute_difference = (direct.float() - cast.float()).abs()
         meta["output_bit_differences"] = bit_distance.count_nonzero().item()
-        meta["output_max_abs_vs_cast"] = (direct.float() - cast.float()).abs().max().item() if direct.numel() else 0.0
-        # Signed zero has two encodings but represents the same numeric value.
-        if ((bit_distance > 1) & (direct != cast)).any():
-            raise AssertionError("Direct BF16 storage differs by more than one encoding step")
-        del direct, cast, output_fp32, bit_distance
+        meta["output_max_abs_vs_cast"] = absolute_difference.max().item() if direct.numel() else 0.0
+        # Near zero, a small FP32 reduction difference can span several BF16 values.
+        multiple_steps = (bit_distance > 1) & (absolute_difference > 0)
+        meta["output_more_than_one_bf16_step"] = multiple_steps.count_nonzero().item()
         (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
+        if (multiple_steps & (absolute_difference > 4e-6)).any():
+            raise AssertionError("Direct BF16 storage exceeded one encoding step and the absolute tolerance")
+        del direct, cast, output_fp32, bit_distance, absolute_difference, multiple_steps
     with (args.out / "quality.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "max_abs", "peak_tensor_bytes"))
