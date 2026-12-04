@@ -1,5 +1,6 @@
 """Prepared batched residual RMSNorm with Granite rounding semantics."""
 
+from ctypes import c_float
 import math
 
 import torch
@@ -41,6 +42,7 @@ def prepare_residual_rms_norm(update, residual, weight, *, eps=1e-6, scale=1.0,
     Update, residual and weight may change values in place. Keep the binding
     and storage alive until work finishes. Order accesses across streams.
     """
+    eps, scale = c_float(eps).value, c_float(scale).value
     if (update.ndim != 2 or not update.is_cuda or update.dtype not in (torch.float16, torch.bfloat16)
             or residual.shape != update.shape or weight.shape != (update.shape[1],)
             or not 1 <= update.shape[1] <= 8192 or not math.isfinite(eps) or eps <= 0
@@ -62,7 +64,7 @@ def prepare_residual_rms_norm(update, residual, weight, *, eps=1e-6, scale=1.0,
         return lambda: result
     device = update.device
     args = (update.detach(), weight.detach(), out.detach(), residual.detach(), combined.detach(),
-            width, triton.next_power_of_2(width), float(eps), True, float(scale))
+            width, triton.next_power_of_2(width), eps, True, scale)
     launch = _rms_norm[(rows,)]
 
     def run():

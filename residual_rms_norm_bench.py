@@ -39,6 +39,7 @@ def check_edges(dtype):
     g = capture(run)
     update.mul_(0.25)
     residual.add_(0.125)
+    weight.mul_(0.5)
     combined.fill_(float("nan"))
     out.fill_(float("nan"))
     g.replay()
@@ -53,6 +54,12 @@ def check_edges(dtype):
         pass
     else:
         raise AssertionError("Accepted an aliased combined output")
+    for scalars in ({"eps": 1e-50}, {"scale": 1e100}):
+        try:
+            prepare_residual_rms_norm(update, residual, weight, **scalars)
+        except ValueError:
+            continue
+        raise AssertionError("Accepted a scalar outside the FP32 domain")
 
 
 @torch.inference_mode()
@@ -64,10 +71,12 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(962 + args.phase)
-    compiled = (torch.compile(eager, fullgraph=True, dynamic=False)
+    compiled = (torch.compile(eager, fullgraph=True, dynamic=False,
+                              options={"emulate_precision_casts": True})
                 if args.profile in (None, "torch-compiled") else None)
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 phase=args.phase, profile=args.profile, scale=SCALE, epsilon=EPS,
+                compiled_emulates_precision_casts=True,
                 commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
@@ -108,7 +117,8 @@ def main():
                 expected_sum, expected_norm = eager(*inputs)
                 for label, method in methods.items():
                     actual_sum, actual_norm = method()
-                    torch.testing.assert_close(actual_sum, expected_sum, atol=0.0, rtol=0.008)
+                    torch.testing.assert_close(actual_sum.view(torch.int16), expected_sum.view(torch.int16),
+                                               atol=0, rtol=0)
                     torch.testing.assert_close(actual_norm, expected_norm, atol=0.01, rtol=0.015)
                     quality.writerow((rows, width, str(dtype), label,
                                       (actual_sum.view(torch.int16) != expected_sum.view(torch.int16)).sum().item(),
