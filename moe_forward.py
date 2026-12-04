@@ -158,7 +158,7 @@ def combine(source, inverse, probabilities, out=None, *, token_tiles=False):
     hidden = source.shape[1]
     if out is None:
         out = torch.empty((tokens, hidden), device=source.device, dtype=source.dtype)
-    if out.numel() and token_tiles:
+    if out.numel() and token_tiles and triton.cdiv(hidden, 256) <= 65535:
         _combine_token_kernel[(tokens, triton.cdiv(hidden, 256))](
             source, inverse, probabilities, out, source.stride(0), out.stride(0), hidden, top_k, 256,
         )

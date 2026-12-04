@@ -11,6 +11,10 @@ from grouped_gemm_schedule_bench import capture, sample
 from moe_forward import _chunked_down, combine, prepare_route
 
 
+def assert_bits(actual, expected):
+    torch.testing.assert_close(actual.view(torch.int16), expected.view(torch.int16), atol=0, rtol=0)
+
+
 def check():
     for dtype in (torch.float16, torch.bfloat16):
         for tokens, width, top_k in ((0, 73, 2), (19, 73, 1), (9, 129, 2), (13, 513, 4),
@@ -19,17 +23,20 @@ def check():
             inverse = torch.randperm(tokens * top_k, device="cuda", dtype=torch.int32)
             probabilities = torch.randn(tokens, top_k, device="cuda").softmax(-1)
             out = source.new_empty((tokens, width + 7))[:, :width]
-            torch.testing.assert_close(combine(source, inverse, probabilities, out=out, token_tiles=True),
-                                       combine(source, inverse, probabilities), atol=0, rtol=0)
-            torch.testing.assert_close(combine(source, None, probabilities, token_tiles=True),
-                                       combine(source, None, probabilities), atol=0, rtol=0)
+            assert_bits(combine(source, inverse, probabilities, out=out, token_tiles=True),
+                        combine(source, inverse, probabilities))
+            assert_bits(combine(source, None, probabilities, token_tiles=True),
+                        combine(source, None, probabilities))
             if tokens:
                 graph = torch.cuda.CUDAGraph()
                 with torch.cuda.graph(graph):
                     combine(source, inverse, probabilities, out=out, token_tiles=True)
                 inverse.copy_(inverse.roll(1))
                 graph.replay()
-                torch.testing.assert_close(out, combine(source, inverse, probabilities), atol=0, rtol=0)
+                assert_bits(out, combine(source, inverse, probabilities))
+    source = torch.zeros((1, 65535 * 256 + 1), device="cuda", dtype=torch.float16)
+    probabilities = torch.ones((1, 1), device="cuda")
+    assert_bits(combine(source, None, probabilities, token_tiles=True), source)
     print("Bitwise parity for FP16/BF16, odd widths, strided output, empty tokens and changed routes.", flush=True)
 
 
@@ -74,7 +81,7 @@ def main():
                     run = methods(tokens, hidden, skewed)
                     for mode in ("combine", "ordered", "256", "512"):
                         callbacks = [lambda enabled=enabled: run(mode, enabled) for enabled in (False, True)]
-                        torch.testing.assert_close(callbacks[0](), callbacks[1](), atol=0, rtol=0)
+                        assert_bits(callbacks[0](), callbacks[1]())
                         graphs = [capture(callback) for callback in callbacks]
                         for clock in ("graph-gpu", "eager-wall"):
                             for repeat in range(5):
