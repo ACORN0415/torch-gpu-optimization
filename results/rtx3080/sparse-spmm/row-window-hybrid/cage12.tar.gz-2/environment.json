@@ -1,0 +1,26 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "commit": "4a328b685e738dec1889d64e8930ba287fe0c59c",
+  "shape": [
+    130228,
+    130228
+  ],
+  "width": 64,
+  "nnz": 2032536,
+  "phase": 2,
+  "tc_windows": 0,
+  "residual_rows": 130228,
+  "tc_edges": 0,
+  "max_error": {
+    "hybrid": 5.7220458984375e-06,
+    "csr-half": 5.7220458984375e-06,
+    "csr4": 5.7220458984375e-06,
+    "csr2": 5.7220458984375e-06,
+    "torch-csr": 1.9073486328125e-06
+  },
+  "plan_bytes": 520912,
+  "prepare_us": 113094.08699162304,
+  "profile": null,
+  "graph_profile": false
+}

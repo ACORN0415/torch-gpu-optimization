@@ -28,3 +28,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Matched comparison of random and contiguous empty rows](empty-layout/)
 
 [64- versus 128-column active tiles](wide-tiles/)
+
+[Row-window Tensor Core and SIMT hybrid](row-window-hybrid/)

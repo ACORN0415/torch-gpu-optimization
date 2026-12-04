@@ -1,0 +1,2 @@
+torch.float16 partial row tile and width 67 replay passed
+torch.bfloat16 partial row tile and width 67 replay passed
