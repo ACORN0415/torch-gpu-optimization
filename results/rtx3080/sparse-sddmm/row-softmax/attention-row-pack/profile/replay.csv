@@ -1,0 +1,6 @@
+trace,calls,kernels_per_call,median_total_kernel_us,grid_x_in_launch_order,block_threads_in_launch_order,registers_per_thread_in_launch_order
+cage12.tar.gz-attention-pack4-w2-v64,32,1,470.522,71965,64,72
+email-Eu-core.txt.gz-attention-pack4-v16,32,1,17.282,589,128,158
+p2p-Gnutella31.txt.gz-attention-pack4-w2-v64,32,1,85.013,7154,64,128
+p2p-Gnutella31.txt.gz-attention-split16,32,2,88.245,19052/223,32/128,52/64
+p2p-Gnutella31.txt.gz-attention-w2-v64,32,1,127.035,19275,64,134

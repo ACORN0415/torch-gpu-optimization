@@ -1,0 +1,67 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 130228,
+  "columns": 130228,
+  "nnz": 2032536,
+  "max_degree": 33,
+  "value_width": 64,
+  "phase": 7,
+  "matrix": "cage12.tar.gz",
+  "profile": "attention-pack4-w2-v64",
+  "profile_clock": "graph-gpu",
+  "attention_tiles": {},
+  "attention_packs": {
+    "attention-pack2-v64": [
+      2,
+      4,
+      64
+    ],
+    "attention-pack4-v64": [
+      4,
+      4,
+      64
+    ],
+    "attention-pack4-w2-v64": [
+      4,
+      2,
+      64
+    ],
+    "attention-pack4-v16": [
+      4,
+      4,
+      16
+    ]
+  },
+  "attention_splits": {},
+  "bands": [
+    [
+      8,
+      0,
+      8768
+    ],
+    [
+      16,
+      8768,
+      68916
+    ],
+    [
+      32,
+      77684,
+      52496
+    ],
+    [
+      64,
+      130180,
+      48
+    ]
+  ],
+  "active_rows": 130228,
+  "row_plan_bytes": 520912,
+  "empty_plan_bytes": 0,
+  "bucket_prepare_us": 2214.6920091472566,
+  "commit": "2244c460b5c324bfbf2731366c66dbd7e3d24f52"
+}
