@@ -278,10 +278,12 @@ def main():
             fused_router = mode in ("direct-fused-router", "direct-fused-router-projection")
             router_projection = mode == "direct-fused-router-projection"
             decode_backend = "grouped_mm" if mode == "grouped_mm" else "batched_mm"
+            down_weight = expert_sum or mode == "direct-fused-down"
+            gate = down_weight or mode == "direct-fused-gate"
             for expert in experts:
-                expert.enabled = mode in ("direct", "direct-fused-gate", "direct-fused-down", "direct-fused-sum", "direct-fused-router", "direct-fused-router-projection")
-                expert.fuse_gate = mode in ("direct-fused-gate", "direct-fused-down", "direct-fused-sum", "direct-fused-router", "direct-fused-router-projection")
-                expert.fuse_down_weight = mode in ("direct-fused-down", "direct-fused-sum", "direct-fused-router")
+                expert.enabled = gate or mode == "direct"
+                expert.fuse_gate = gate
+                expert.fuse_down_weight = down_weight
 
         paired_experts(model, ids, args.out, decode, select, expert_modes)
         return
