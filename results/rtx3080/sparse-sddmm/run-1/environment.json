@@ -1,0 +1,9 @@
+{
+  "device": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 1,
+  "tf32": false,
+  "matrix_size": 4096,
+  "source_commit": "e95afe662e2e37c79e8a3175b7d03c862f901daf"
+}
