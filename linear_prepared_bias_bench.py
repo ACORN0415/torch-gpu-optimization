@@ -56,6 +56,31 @@ def check_edges(dtype):
         raise AssertionError("Invalid bias accepted")
 
 
+def check_gelu_edges(dtype):
+    a, weight = inputs((3, 65, 129), dtype)
+    bias = torch.zeros((65,), device=a.device, dtype=dtype)
+    out = a.new_empty((3, 65))
+    for approximate in ("none", "tanh"):
+        run = prepare_linear(a, weight, bias=bias, gelu=approximate, out=out)
+        graph = capture(run)
+        a.mul_(0.5)
+        bias.add_(0.25)
+        out.fill_(float("nan"))
+        graph.replay()
+        linear = (a.double() @ weight.double().T + bias.double()).to(dtype)
+        expected = torch.nn.functional.gelu(linear, approximate=approximate)
+        torch.testing.assert_close(out, expected, atol=0.008, rtol=0.008)
+        zero_k = prepare_linear(a[:, :0].contiguous(), weight[:, :0].contiguous(), bias=bias,
+                                gelu=approximate, out=out)
+        assert zero_k() is out
+        torch.testing.assert_close(out, torch.nn.functional.gelu(bias, approximate=approximate).expand_as(out),
+                                   atol=0, rtol=0)
+        no_bias = prepare_linear(a, weight, gelu=approximate, out=out)
+        linear = (a.double() @ weight.double().T).to(dtype)
+        torch.testing.assert_close(no_bias(), torch.nn.functional.gelu(linear, approximate=approximate),
+                                   atol=0.008, rtol=0.008)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -84,6 +109,8 @@ def main():
         quality.writerow(("m", "n", "k", "dtype", "method", "max_abs", "rms"))
         for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
             check_edges(dtype)
+            if use_gelu:
+                check_gelu_edges(dtype)
             cases = (SHAPES[2],) if args.profile else SHAPES
             if use_gelu and not args.profile:
                 cases = (SHAPES[0], SHAPES[2], SHAPES[3], SHAPES[-1])
