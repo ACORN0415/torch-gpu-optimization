@@ -57,23 +57,23 @@ def _row_probabilities(a, b, logits, offsets, cols, out, E: tl.constexpr, K: tl.
 def _dispatch_bands(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr,
                     K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr,
                     v=None, N: tl.constexpr = 0, V: tl.constexpr = 0,
-                    empty_rows=None, active_count=0, empty_count=0):
+                    empty_rows=None, active_count=0, empty_count=0, row_begin=0):
     pid = tl.program_id(0)
     if empty_rows is not None:
         if pid >= active_count:
             _store_spmm_zeros(pid - active_count, out, empty_rows, empty_count, N, 16, 128)
         else:
-            _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V)
+            _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V, row_begin)
     else:
-        _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V)
+        _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V, row_begin)
 
 
 @triton.jit
 def _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr,
                      K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr, v,
-                     N: tl.constexpr, V: tl.constexpr):
+                     N: tl.constexpr, V: tl.constexpr, row_begin):
     pid = tl.program_id(0)
-    row = tl.load(row_ids + pid).to(tl.int64)
+    row = tl.load(row_ids + row_begin + pid).to(tl.int64)
     first = tl.load(offsets + row).to(tl.int64)
     stop = tl.load(offsets + row + 1).to(tl.int64)
     begin = 0
@@ -219,7 +219,7 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
     return result
 
 
-def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None):
+def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None):
     """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous FP32 and use the
@@ -228,6 +228,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     into the attention launch. block_v optionally limits the number of value
     columns reduced at once while reusing the row probabilities. Requests
     requiring more than eight chunks use the default full-width tile.
+    With split_degree, degree bands above the threshold use a separate
+    four-warp launch. Other bands use num_warps. Empty rows are filled once.
     This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True)
@@ -247,6 +249,10 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         raise ValueError("Expected one, two or four warps")
     if block_v is not None and (type(block_v) is not int or block_v not in (16, 32, 64, 128)):
         raise ValueError("Expected a value tile of 16, 32, 64 or 128")
+    if split_degree is not None and (
+        type(split_degree) is not int or split_degree not in (4, 8, 16, 32, 64, 128, 256, 512)
+    ):
+        raise ValueError("Expected a supported degree band boundary")
     width = values.shape[1]
     shape = (a.shape[0], width)
     if not width:
@@ -263,13 +269,23 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     out = allocate(shape, device=a.device, dtype=torch.float32)
     empty_count = empty_rows.numel() if empty_rows is not None else 0
     zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
-    if active_count or zero_tiles:
-        tiles = tuple(size for size, _, _ in plan.bands)
-        ends = tuple(begin + count for _, begin, count in plan.bands)
-        with torch.cuda.device(a.device):
-            _dispatch_bands[(active_count + zero_tiles,)](
-                a, b, offsets, cols, out, plan.row_ids, ends, tiles, a.shape[1],
-                feature_tile, a.shape[1]**-0.5, values, width, value_tile,
-                empty_rows if zero_tiles else None, active_count, empty_count, num_warps=num_warps,
-            )
+    groups = ((plan.bands, num_warps),)
+    if split_degree is not None:
+        lower = tuple(band for band in plan.bands if band[0] <= split_degree)
+        higher = plan.bands[len(lower):]
+        groups = tuple((bands, warps) for bands, warps in ((lower, num_warps), (higher, 4)) if bands) or groups
+    with torch.cuda.device(a.device):
+        for group, (bands, warps) in enumerate(groups):
+            row_begin = bands[0][1] if bands else 0
+            tiles = tuple(size for size, _, _ in bands)
+            ends = tuple(begin + count - row_begin for _, begin, count in bands)
+            active = ends[-1] if ends else 0
+            fill = zero_tiles if group == 0 else 0
+            if active or fill:
+                _dispatch_bands[(active + fill,)](
+                    a, b, offsets, cols, out, plan.row_ids, ends, tiles, a.shape[1],
+                    feature_tile, a.shape[1]**-0.5, values, width, value_tile,
+                    empty_rows if fill else None, active, empty_count if fill else 0,
+                    row_begin, num_warps=warps,
+                )
     return out

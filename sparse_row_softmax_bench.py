@@ -27,6 +27,13 @@ ATTENTION_TILES = {f"attention-w{warps}-v{tile}": (warps, tile)
                    for warps in (1, 2, 4) for tile in (16, 32, 64)}
 
 
+ATTENTION_SPLITS = {
+    "attention-split16": (16, 1, 64),
+    "attention-split32": (32, 1, 64),
+    "attention-split64-v16": (64, 1, 16),
+}
+
+
 def expected_probabilities(a, b, rows, cols, degrees):
     if not cols.numel():
         return torch.empty_like(cols, dtype=torch.float32)
@@ -131,7 +138,7 @@ def check_attention():
 
         def run():
             return sampled_csr_attention(a, b, values, offsets, cols, plan, empty_rows=empty_rows,
-                                         num_warps=2, block_v=16)
+                                         num_warps=2, block_v=16, split_degree=4)
 
         assert sampled_csr_attention(a, b, values[:, :0].contiguous(), offsets, cols, plan).shape == (len(lengths), 0)
         run()
@@ -156,8 +163,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES))
+    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
+    parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
     parser.add_argument("--attention", action="store_true")
     parser.add_argument("--value-width", type=int, default=64)
@@ -166,10 +174,11 @@ def main():
     if args.value_width < 1:
         parser.error("--value-width must be positive")
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
-    if tile_sweep and args.value_width > 128:
+    if (tile_sweep or split_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
-    attention = args.attention or tile_sweep or args.profile in ATTENTION_METHODS
-    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES):
+    split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
+    attention = args.attention or tile_sweep or split_sweep or args.profile in ATTENTION_METHODS
+    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -235,6 +244,12 @@ def main():
                     a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
                     num_warps=warps, block_v=tile,
                 )
+        if split_sweep:
+            for name, (degree, warps, tile) in ATTENTION_SPLITS.items():
+                methods[name] = lambda degree=degree, warps=warps, tile=tile: sampled_csr_attention(
+                    a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                    num_warps=warps, block_v=tile, split_degree=degree,
+                )
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
                 value_width=args.value_width if attention else None, phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
@@ -242,6 +257,15 @@ def main():
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
                     for name, (warps, tile) in ATTENTION_TILES.items()
                 } if tile_sweep else {},
+                attention_splits={
+                    name: {
+                        "boundary": degree, "low_warps": warps, "high_warps": 4,
+                        "value_tile": min(tile, triton.next_power_of_2(args.value_width)),
+                        "low_rows": sum(count for size, _, count in buckets.bands if size <= degree),
+                        "high_rows": sum(count for size, _, count in buckets.bands if size > degree),
+                    }
+                    for name, (degree, warps, tile) in ATTENTION_SPLITS.items()
+                } if split_sweep else {},
                 bands=buckets.bands if bucket_sweep else (),
                 active_rows=buckets.row_ids.numel() if bucket_sweep else None,
                 row_plan_bytes=buckets.row_ids.numel() * buckets.row_ids.element_size() if bucket_sweep else 0,
@@ -292,7 +316,7 @@ def main():
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "clock", "repeat", "us"))
         for clock in ("graph-gpu", "eager-wall"):
-            for repeat in range(12 if attention else 2 * len(names)):
+            for repeat in range(len(names) if split_sweep else 12 if attention else 2 * len(names)):
                 pivot = (args.phase + repeat) % len(names)
                 for name in names[pivot:] + names[:pivot]:
                     run = graphs[name].replay if clock == "graph-gpu" else methods[name]
