@@ -1,0 +1,3 @@
+torch.float16 empty rows, odd feature width, stable softmax and replay passed
+torch.bfloat16 empty rows, odd feature width, stable softmax and replay passed
+torch.float32 empty rows, odd feature width, stable softmax and replay passed

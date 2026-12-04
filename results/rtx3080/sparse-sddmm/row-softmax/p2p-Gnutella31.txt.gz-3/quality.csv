@@ -1,0 +1,4 @@
+method,max_abs,peak_tensor_bytes
+edge-then-softmax,1.4901161193847656e-07,1183744
+csr-then-softmax,1.4901161193847656e-07,1183744
+fused,1.7881393432617188e-07,591872

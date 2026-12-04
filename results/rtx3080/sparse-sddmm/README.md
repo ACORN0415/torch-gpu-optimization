@@ -36,3 +36,5 @@ The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the
 [Narrow column IDs with compact SIMT row metadata](compact-columns/)
 
 [17-bit column packing for larger sparse matrices](column-bitplane/)
+
+[Fused sampled dot and CSR row softmax](row-softmax/)

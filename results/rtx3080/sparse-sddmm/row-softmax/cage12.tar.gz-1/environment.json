@@ -1,0 +1,15 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 130228,
+  "columns": 130228,
+  "nnz": 2032536,
+  "max_degree": 33,
+  "phase": 1,
+  "matrix": "cage12.tar.gz",
+  "profile": null,
+  "commit": "739f8b62ef70287ff033831560f31d9f608c220c"
+}
