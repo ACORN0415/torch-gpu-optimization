@@ -61,7 +61,7 @@ def _rms_norm_group(x, w, out, residual, combined, rows, D: tl.constexpr,
 
 
 def prepare_residual_rms_norm(update, residual, weight, *, eps=1e-6, scale=1.0,
-                              combined=None, out=None, rows_per_program=1):
+                              combined=None, out=None, rows_per_program=1, num_warps=4):
     """Bind 2D CUDA inputs and return a reusable callable producing both outputs.
 
     Update, residual and weight may change values in place. Keep the binding
@@ -75,6 +75,8 @@ def prepare_residual_rms_norm(update, residual, weight, *, eps=1e-6, scale=1.0,
         raise ValueError("Expected matching CUDA residual RMSNorm operands, finite scale and positive epsilon")
     if type(rows_per_program) is not int or rows_per_program not in (1, 2, 4):
         raise ValueError("Expected 1, 2 or 4 rows per program")
+    if type(num_warps) is not int or num_warps not in (1, 2, 4):
+        raise ValueError("Expected 1, 2 or 4 warps per program")
     if combined is None:
         combined = torch.empty_like(update)
     if out is None:
@@ -101,10 +103,10 @@ def prepare_residual_rms_norm(update, residual, weight, *, eps=1e-6, scale=1.0,
 
     def run():
         if torch.cuda.current_device() == device.index:
-            launch(*args, num_warps=4, enable_fp_fusion=False)
+            launch(*args, num_warps=num_warps, enable_fp_fusion=False)
         else:
             with torch.cuda.device(device):
-                launch(*args, num_warps=4, enable_fp_fusion=False)
+                launch(*args, num_warps=num_warps, enable_fp_fusion=False)
         return result
 
     return run

@@ -16,7 +16,9 @@ EPS = 1e-6
 SCALE = 0.22
 SHAPES = ((1, 2048), (16, 4096), (128, 4096), (512, 2048), (3, 73), (512, 73), (2048, 256))
 GROUPS = {"triton-rows2": 2, "triton-rows4": 4}
-METHODS = ("torch-eager", "torch-compiled", "torch-out", "triton-prepared", *GROUPS)
+WARP_TILES = {f"triton-rows{rows}-w{warps}": (rows, warps)
+              for rows in (1, 2, 4) for warps in (1, 2)}
+METHODS = ("torch-eager", "torch-compiled", "torch-out", "triton-prepared", *GROUPS, *WARP_TILES)
 
 
 def eager(update, residual, weight):
@@ -78,7 +80,9 @@ def main():
     parser.add_argument("--profile", choices=METHODS)
     parser.add_argument("--profile-case", type=int, choices=range(len(SHAPES)), default=1)
     parser.add_argument("--profile-dtype", choices=("fp16", "bf16"), default="fp16")
+    parser.add_argument("--warp-sweep", action="store_true")
     args = parser.parse_args()
+    sweep_warps = args.warp_sweep or args.profile in WARP_TILES
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(962 + args.phase)
     torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, 2 * len(SHAPES))
@@ -86,7 +90,7 @@ def main():
                               options={"emulate_precision_casts": True})
                 if args.profile in (None, "torch-compiled") else None)
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
-                phase=args.phase, profile=args.profile, scale=SCALE, epsilon=EPS,
+                phase=args.phase, profile=args.profile, scale=SCALE, epsilon=EPS, warp_sweep=sweep_warps,
                 profile_shape=SHAPES[args.profile_case] if args.profile else None,
                 profile_dtype=args.profile_dtype if args.profile else None,
                 compiled_emulates_precision_casts=True,
@@ -128,6 +132,10 @@ def main():
                 }
                 for name, count in GROUPS.items():
                     methods[name] = prepare_residual_rms_norm(*inputs, scale=SCALE, rows_per_program=count)
+                if sweep_warps:
+                    for name, (count, warps) in WARP_TILES.items():
+                        methods[name] = prepare_residual_rms_norm(*inputs, scale=SCALE,
+                                                                  rows_per_program=count, num_warps=warps)
                 if compiled is not None:
                     methods["torch-compiled"] = lambda: compiled(*inputs)
                 expected_sum, expected_norm = eager(*inputs)
