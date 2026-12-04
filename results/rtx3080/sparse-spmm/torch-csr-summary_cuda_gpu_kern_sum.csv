@@ -1,0 +1,5 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+71.6,495434,32,15482.3,15391.5,15039,17279,378.5,"void cusparse::csrmm_alg2_kernel<cusparse::CsrMMPolicy<int, float, float, float, float>, (bool)0, (bool)0, (bool)0, int, int, int, int, float, float, float, float>(T5, T5, T6, T5, int, int, cusparse::KernelCoeffs<T12>, int, int, const T5 *, const T8 *, const T7 *, const T9 *, long, const T10 *, T5, long, T11 *, T5, long)"
+12.4,85695,32,2678.0,2624.0,2624,4096,259.1,"void cusparse::csrmm_alg2_partition_kernel<(int)128, int, int>(const T3 *, T2, T3, T3, int, T2 *)"
+9.1,62684,32,1958.9,1952.0,1920,2016,19.5,"void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, (bool)1, long, float, float>(T3, T3, T3, long, cusparse::KernelCoeff<T4>, T5 *)"
+7.0,48159,32,1505.0,1504.0,1472,1856,65.8,"void at::native::vectorized_elementwise_kernel<(int)4, at::native::FillFunctor<float>, std::array<char *, (unsigned long)1>, (bool)0>(int, T2, T3)"
