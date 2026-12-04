@@ -29,7 +29,8 @@ TILE_OPTIONS = {"default": (None, None), "auto": (None, None),
                 "tile-9-down": (config(TILES[0]), config(TILES[9])),
                 "tile-9-up": (config(TILES[9]), config(TILES[0])),
                 "tile-32x64x64": (config((32, 64, 64, 4, 2, 1)), None),
-                "tile-64x128x64": (config((64, 128, 64, 4, 2, 1)), None)}
+                "tile-64x128x64": (config((64, 128, 64, 4, 2, 1)), None),
+                "tile-9-post": (config(TILES[9]), None)}
 
 
 class PrefillExperts(ProjectExperts):
@@ -41,7 +42,8 @@ class PrefillExperts(ProjectExperts):
                            fused_swiglu=True, route_kernel_sort=True,
                            weight_scales=(self.up_scale, self.down_scale),
                            auto_int8_tiles=self.mode == "auto", config=config_up, down_config=config_down,
-                           int4_group=self.up_group, down_int4_group=self.down_group)
+                           int4_group=self.up_group, down_int4_group=self.down_group,
+                           int4_up_scale_after_dot=self.mode == "tile-9-post")
 
 
 def compare(methods, repeats, clock, phase):
@@ -93,7 +95,8 @@ def synthetic(out, args):
                                   route_kernel_sort=True, weight_scales=(up_scale, down_scale),
                                   auto_int8_tiles=name == "auto", config=TILE_OPTIONS[name][0],
                                   down_config=config(TILES[0]) if args.int4_up else TILE_OPTIONS[name][1],
-                                  int4_group=64 if args.int4_up else 0, down_int4_group=0)
+                                  int4_group=64 if args.int4_up else 0, down_int4_group=0,
+                                  int4_up_scale_after_dot=name == "tile-9-post")
                     for name in ("default", "auto", *args.tiles)
                 }
                 expected = methods["default"]()
@@ -182,6 +185,8 @@ def main():
     args = parser.parse_args()
     if args.repeats < 1 or (args.stage == "real" and (args.model is None or args.corpus is None)):
         parser.error("positive repeats and both model and corpus for the real stage are required")
+    if "tile-9-post" in args.tiles and not args.int4_up:
+        parser.error("tile-9-post requires --int4-up")
     if min(args.lengths) < 1 or min(args.offsets) < 0:
         parser.error("lengths must be positive and offsets nonnegative")
     args.out.mkdir(parents=True, exist_ok=True)

@@ -34,11 +34,16 @@ DEFAULT_CONFIG = dict(BLOCK_M=64, BLOCK_N=128, BLOCK_K=32, GROUP_M=8, num_warps=
 
 
 @triton.jit
-def _int4_weight(pointers, packed_rows, k_left, scales):
+def _int4_codes(pointers, packed_rows, k_left):
     packed = tl.load(pointers, mask=2 * packed_rows[:, None] < k_left, other=0).to(tl.int32)
     low = tl.trans((packed & 15) - 8)
     high = tl.trans((packed >> 4) - 8)
-    codes = tl.trans(tl.interleave(low, high))
+    return tl.trans(tl.interleave(low, high))
+
+
+@triton.jit
+def _int4_weight(pointers, packed_rows, k_left, scales):
+    codes = _int4_codes(pointers, packed_rows, k_left)
     return codes.to(tl.float32) * tl.load(scales)[None, :]
 
 
@@ -49,7 +54,7 @@ def _gemm_tile(a_ptr, b_ptr, c_ptr, expert, row_start, row_end, pid_n, N, K,
                token_ids=None, input_rows=0, SWIGLU: tl.constexpr = False,
                combine_assignments=None, combine_weights=None, TOP_K: tl.constexpr = 1,
                weight_scales=None, INT4_GROUP: tl.constexpr = 0, scale_expert_stride=0, scale_group_stride=0,
-               activation_scales=None):
+               activation_scales=None, INT4_SCALE_AFTER_DOT: tl.constexpr = False):
     rows = row_start + tl.arange(0, BLOCK_M)
     cols = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
     rk = tl.arange(0, BLOCK_K)
@@ -79,16 +84,25 @@ def _gemm_tile(a_ptr, b_ptr, c_ptr, expert, row_start, row_end, pid_n, N, K,
         if INT4_GROUP:
             group = k * BLOCK_K // INT4_GROUP
             scale = weight_scales + expert.to(tl.int64) * scale_expert_stride + group * scale_group_stride + safe_cols
+        if INT4_SCALE_AFTER_DOT:
+            b = _int4_codes(b_ptrs, weight_rows, k_left).to(a.dtype)
+            acc += tl.dot(a, b) * tl.load(scale)[None, :]
+        elif INT4_GROUP:
             b = _int4_weight(b_ptrs, weight_rows, k_left, scale).to(a.dtype)
+            acc = tl.dot(a, b, acc)
         else:
             b = tl.load(b_ptrs, mask=rk[:, None] < k_left, other=0.0).to(a.dtype)
-        acc = tl.dot(a, b, acc)  # fp16/bf16 operands, fp32 accumulation
+            acc = tl.dot(a, b, acc)  # fp16/bf16 operands, fp32 accumulation
         if SWIGLU:
-            if INT4_GROUP:
+            if INT4_SCALE_AFTER_DOT:
+                up = _int4_codes(b_ptrs + N * stride_bn, weight_rows, k_left).to(a.dtype)
+                up_acc += tl.dot(a, up) * tl.load(scale + N)[None, :]
+            elif INT4_GROUP:
                 up = _int4_weight(b_ptrs + N * stride_bn, weight_rows, k_left, scale + N).to(a.dtype)
+                up_acc = tl.dot(a, up, up_acc)
             else:
                 up = tl.load(b_ptrs + N * stride_bn, mask=rk[:, None] < k_left, other=0.0).to(a.dtype)
-            up_acc = tl.dot(a, up, up_acc)
+                up_acc = tl.dot(a, up, up_acc)
         a_ptrs += BLOCK_K * stride_ak
         b_ptrs += (BLOCK_K // 2 if INT4_GROUP else BLOCK_K) * stride_bk
     c_ptrs = c_ptr + rows.to(tl.int64)[:, None] * stride_cm + cols.to(tl.int64)[None, :] * stride_cn
@@ -146,7 +160,7 @@ def grouped_gemm_direct_kernel(
         BLOCK_E: tl.constexpr, GROUP_M: tl.constexpr, token_ids=None, input_rows=0,
         SWIGLU: tl.constexpr = False, combine_assignments=None, combine_weights=None, TOP_K: tl.constexpr = 1,
         weight_scales=None, INT4_GROUP: tl.constexpr = 0, scale_expert_stride=0, scale_group_stride=0,
-        activation_scales=None):
+        activation_scales=None, INT4_SCALE_AFTER_DOT: tl.constexpr = False):
     slot, pid_n = _swizzle(tl.program_id(0), num_slots, N, BLOCK_N, GROUP_M)
     e_idx = tl.arange(0, BLOCK_E)
     live = e_idx < E
@@ -164,7 +178,7 @@ def grouped_gemm_direct_kernel(
                    stride_am, stride_ak, stride_be, stride_bk, stride_bn, stride_cm, stride_cn,
                    BLOCK_M, BLOCK_N, BLOCK_K, token_ids, input_rows, SWIGLU,
                    combine_assignments, combine_weights, TOP_K, weight_scales, INT4_GROUP,
-                   scale_expert_stride, scale_group_stride, activation_scales)
+                   scale_expert_stride, scale_group_stride, activation_scales, INT4_SCALE_AFTER_DOT)
 
 
 @triton.jit
@@ -268,7 +282,7 @@ def _strides(a, b, out):
 
 def grouped_gemm_direct(a, b, offs, out=None, config=None, *, token_ids=None, swiglu=False,
                         combine_assignments=None, combine_weights=None, weight_scales=None, int4_group=0,
-                        activation_scales=None, activation_dtype=None):
+                        activation_scales=None, activation_dtype=None, int4_scale_after_dot=False):
     """Return grouped outputs, optionally gathering token rows inside GEMM.
 
     With token_ids, offs splits the assignments rather than the input rows.
@@ -289,6 +303,8 @@ def grouped_gemm_direct(a, b, offs, out=None, config=None, *, token_ids=None, sw
     if int4_group and (int4_group not in (32, 64, 128) or cfg["BLOCK_K"] <= 0
                        or cfg["BLOCK_K"] % 2 or int4_group % cfg["BLOCK_K"]):
         raise ValueError("INT4 requires groups of 32, 64 or 128 and an even BLOCK_K dividing the group")
+    if int4_scale_after_dot and (not int4_group or cfg["BLOCK_K"] != int4_group):
+        raise ValueError("INT4 scaling after dot requires one weight group per K tile")
     if token_ids is not None:
         if (not a.is_cuda or token_ids.device != a.device or token_ids.ndim != 1
                 or token_ids.dtype not in (torch.int32, torch.int64) or not token_ids.is_contiguous()):
@@ -336,7 +352,7 @@ def grouped_gemm_direct(a, b, offs, out=None, config=None, *, token_ids=None, sw
             INT4_GROUP=int4_group,
             scale_expert_stride=weight_scales.stride(0) if weight_scales is not None else 0,
             scale_group_stride=weight_scales.stride(1) if int4_group else 0,
-            activation_scales=activation_scales,
+            activation_scales=activation_scales, INT4_SCALE_AFTER_DOT=int4_scale_after_dot,
             num_warps=cfg["num_warps"], num_stages=cfg["num_stages"])
     return out
 

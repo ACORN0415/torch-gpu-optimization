@@ -169,7 +169,7 @@ def _chunked_down(activated, down, route, probabilities, width, config, scales, 
 def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, config=None,
                 scheduler="direct", fused_swiglu=False, down_config=None, fused_combine=False,
                 route_kernel_sort=False, weight_scales=None, int4_group=0, combine_chunk_cols=None,
-                auto_int8_tiles=False, activation_int8=False, single_token_gemv=False, down_int4_group=None):
+                auto_int8_tiles=False, activation_int8=False, single_token_gemv=False, down_int4_group=None, int4_up_scale_after_dot=False):
     """Return one output row per token, with FP32 weighted accumulation.
 
     Weights are [experts, hidden, 2*intermediate] and
@@ -189,6 +189,8 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     Set combine_chunk_cols to bound the ordered combine workspace by output columns.
     Set auto_int8_tiles to select tested W8A16 tiles for FP16 activations
     where no tiles are supplied.
+    Set int4_up_scale_after_dot to apply the gate/up scales after each group dot.
+    This experimental path requires one INT4 group per gate/up K tile.
     Set activation_int8 to quantize rows dynamically and use INT8 dot products.
     Set single_token_gemv=True for the W8A16 reduction kernel or "ordered"
     to reuse grouped GEMM accumulation in the one-token path.
@@ -260,7 +262,8 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
         first_input, first_scales = quantize_activation_rows(a) if activation_int8 else (a, None)
         first = grouped_gemm_direct(first_input, gate_up, route.offsets, config=config, token_ids=route.tokens,
                                     swiglu=fused_swiglu, weight_scales=scale_up, int4_group=int4_group,
-                                    activation_scales=first_scales, activation_dtype=a.dtype)
+                                    activation_scales=first_scales, activation_dtype=a.dtype,
+                                    int4_scale_after_dot=int4_up_scale_after_dot)
         del first_input, first_scales
         activated = first if fused_swiglu else swiglu(first)
         del first

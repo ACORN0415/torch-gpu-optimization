@@ -34,7 +34,7 @@ def pack_projection(weights, int4_group, *, int4_scale_method="absmax"):
 
 class ProjectExperts(nn.Module):
     def __init__(self, original, mode, *, int4_group=64, tune_int4_prefill=False,
-                 int4_scale_method="absmax"):
+                 int4_scale_method="absmax", int4_up_block_k=None, int4_up_scale_after_dot=False):
         super().__init__()
         up = original.gate_up_proj.detach().transpose(-1, -2)
         down = original.down_proj.detach().transpose(-1, -2)
@@ -45,6 +45,8 @@ class ProjectExperts(nn.Module):
             tune_int4_prefill and self.up_group == 64 and self.down_group == 0
             and up.shape == (32, 1024, 1024) and down.shape == (32, 512, 1024)
         )
+        self.up_config = {"BLOCK_K": int4_up_block_k} if self.up_group and int4_up_block_k else None
+        self.up_scale_after_dot = int4_up_scale_after_dot and bool(self.up_group)
         if mode in QUANTIZED_MODES:
             up, up_scale = pack_projection(up, self.up_group, int4_scale_method=int4_scale_method)
             down, down_scale = pack_projection(down, self.down_group, int4_scale_method=int4_scale_method)
@@ -63,8 +65,9 @@ class ProjectExperts(nn.Module):
             combine_chunk_cols=256 if self.mode == "chunked" else None,
             activation_int8=self.mode == "w8a8",
             int4_group=self.up_group, down_int4_group=self.down_group,
-            config=INT4_UP_PREFILL if tune_prefill else None,
-            down_config=DEFAULT_CONFIG if tune_prefill else None,
+            config=INT4_UP_PREFILL if tune_prefill else self.up_config,
+            down_config=DEFAULT_CONFIG if tune_prefill or self.up_config else None,
+            int4_up_scale_after_dot=self.up_scale_after_dot,
             single_token_gemv="ordered" if self.mode == "gemv-ordered" else self.mode == "gemv",
         )
 
@@ -111,6 +114,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--int4-group", type=int, choices=(32, 64, 128), default=64)
     parser.add_argument("--int4-scale-method", choices=("absmax", "mse"), default="absmax")
+    parser.add_argument("--int4-up-block-k", type=int, choices=(32, 64, 128))
+    parser.add_argument("--int4-up-scale-after-dot", action="store_true")
     parser.add_argument("--tune-int4-prefill", action="store_true",
                         help="Use the experimental 512-token gate/up tile on the tested Granite shape.")
     parser.add_argument("--int4-layers", type=int, nargs="+",
@@ -124,6 +129,10 @@ def main():
         parser.error("positive evaluation chunks and repeats and a nonnegative evaluation offset are required")
     if args.long_greedy is not None and args.long_greedy < 1:
         parser.error("--long-greedy must be positive")
+    if args.int4_up_block_k and (args.mode != "int4-up" or args.int4_group % args.int4_up_block_k):
+        parser.error("--int4-up-block-k requires --mode int4-up and must divide the INT4 group")
+    if args.int4_up_scale_after_dot and args.int4_up_block_k != args.int4_group:
+        parser.error("--int4-up-scale-after-dot requires matching --int4-up-block-k and --int4-group")
     if args.tune_int4_prefill and (args.mode != "int4-up" or args.int4_group != 64):
         parser.error("--tune-int4-prefill requires --mode int4-up --int4-group 64")
     if args.int4_scale_method != "absmax" and args.mode not in INT4_MODES:
@@ -150,7 +159,9 @@ def main():
             moe = layer.block_sparse_moe
             mode = "int8" if args.mode in INT4_MODES and index not in int4_layers else args.mode
             moe.experts = ProjectExperts(moe.experts, mode, int4_group=args.int4_group,
-                                         tune_int4_prefill=args.tune_int4_prefill, int4_scale_method=args.int4_scale_method)
+                                         tune_int4_prefill=args.tune_int4_prefill, int4_scale_method=args.int4_scale_method,
+                                         int4_up_block_k=args.int4_up_block_k,
+                                         int4_up_scale_after_dot=args.int4_up_scale_after_dot)
     model.cuda()
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
@@ -182,6 +193,8 @@ def main():
     if args.mode in INT4_MODES:
         result["int4_group"] = args.int4_group
         result["int4_scale_method"] = args.int4_scale_method
+        result["int4_up_block_k"] = args.int4_up_block_k
+        result["int4_up_scale_after_dot"] = args.int4_up_scale_after_dot
         result["int4_layers"] = sorted(int4_layers)
         result["tune_int4_prefill"] = args.tune_int4_prefill
     result["quality"] = evaluate(model, ids[args.eval_offset:stop], args.eval_chunks, length)
