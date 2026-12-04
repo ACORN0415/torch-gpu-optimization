@@ -81,13 +81,14 @@ def _quantize_rows(a, channel_scale, q, scales, K: tl.constexpr, BLOCK: tl.const
 
 
 def quantize_rows_int8(a, *, inverse_channel_scale=None):
-    """Quantize finite BF16 rows, optionally after multiplying by channel scales.
+    """Quantize finite BF16 or FP32 rows, optionally after channel rescaling.
 
     If provided, inverse_channel_scale must contain positive, finite FP32
     factors whose product with the activation is finite.
     """
-    if a.ndim != 2 or not a.is_cuda or not a.is_contiguous() or a.dtype != torch.bfloat16:
-        raise ValueError("Expected a contiguous CUDA BF16 matrix")
+    if (a.ndim != 2 or not a.is_cuda or not a.is_contiguous()
+            or a.dtype not in (torch.bfloat16, torch.float32)):
+        raise ValueError("Expected a contiguous CUDA BF16 or FP32 matrix")
     m, k = a.shape
     if not 1 <= k <= 65536:
         raise ValueError("Activation width must be in [1, 65536]")

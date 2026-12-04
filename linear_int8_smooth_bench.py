@@ -32,7 +32,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("bf16", "int8", "smooth-int8"))
+    parser.add_argument("--profile", choices=("bf16", "int8", "smooth-int8", "smooth-materialized"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
@@ -46,13 +46,12 @@ def main():
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
     with (args.out / "latency.csv").open("w", newline="") as f, (args.out / "error.csv").open("w", newline="") as e:
         writer, errors = csv.writer(f, lineterminator="\n"), csv.writer(e, lineterminator="\n")
-        writer.writerow(("m", "n", "k", "method", "clock", "repeat", "us"))
+        writer.writerow(("m", "n", "k", "method", "clock", "repeat", "us", "peak_allocated_delta_bytes"))
         errors.writerow(("m", "n", "k", "distribution", "method", "relative_l2_bf16", "max_abs_bf16"))
         cases = list(zip(SHAPES, TILES))
         for (m, n, k), tile in (cases[-1:] if args.profile else cases):
             w = torch.randn((n, k), device="cuda", dtype=torch.bfloat16) / math.sqrt(k)
-            bias = torch.randn(n, device="cuda", dtype=torch.bfloat16)
-            bias32 = bias.float()
+            bias32 = torch.zeros(n, device="cuda")
             qw, sw = torch_quantize(w)
             calibration = torch.randn((128, k), device="cuda", dtype=torch.bfloat16)
             calibration[:, :4] *= 32
@@ -65,7 +64,7 @@ def main():
             del calibration, w32, a_peak, w_peak, channel
 
             def bf16(x):
-                return torch.nn.functional.linear(x, w, bias)
+                return torch.nn.functional.linear(x, w)
 
             def int8(x):
                 q, sx = quantize_rows_int8(x)
@@ -73,6 +72,10 @@ def main():
 
             def smooth(x):
                 q, sx = quantize_rows_int8(x, inverse_channel_scale=inverse)
+                return linear_int8(q, sqw, sx, ssw, bias32, tile=tile)
+
+            def materialized(x):
+                q, sx = quantize_rows_int8(x.float() * inverse)
                 return linear_int8(q, sqw, sx, ssw, bias32, tile=tile)
 
             normal = torch.randn((m, k), device="cuda", dtype=torch.bfloat16)
@@ -84,6 +87,7 @@ def main():
                 expected = torch_quantize(x.float() * inverse)
                 for got, want in zip(actual, expected):
                     torch.testing.assert_close(got, want, atol=0, rtol=0)
+                torch.testing.assert_close(smooth(x), materialized(x), atol=0, rtol=0)
                 ref = bf16(x).float()
                 norm = ref.norm()
                 for name, fn in (("int8", int8), ("smooth-int8", smooth)):
@@ -92,7 +96,8 @@ def main():
                     errors.writerow((m, n, k, distribution, name, (delta.norm() / norm).item(),
                                      delta.abs().max().item()))
             methods = {"bf16": lambda: bf16(fixed), "int8": lambda: int8(fixed),
-                       "smooth-int8": lambda: smooth(fixed)}
+                       "smooth-int8": lambda: smooth(fixed),
+                       "smooth-materialized": lambda: materialized(fixed)}
             if args.profile:
                 methods[args.profile]()
                 torch.cuda.synchronize()
@@ -104,6 +109,15 @@ def main():
                 finally:
                     torch.cuda.profiler.stop()
                 return
+            peaks = {}
+            for name, method in methods.items():
+                torch.cuda.synchronize()
+                before = torch.cuda.memory_allocated()
+                torch.cuda.reset_peak_memory_stats()
+                result = method()
+                torch.cuda.synchronize()
+                peaks[name] = torch.cuda.max_memory_allocated() - before
+                del result
             graphs = {name: capture(method) for name, method in methods.items()}
             names = tuple(methods)
             for clock in ("graph-gpu", "eager-wall"):
@@ -112,7 +126,7 @@ def main():
                     for name in names[i:] + names[:i]:
                         call = graphs[name].replay if clock == "graph-gpu" else methods[name]
                         writer.writerow((m, n, k, name, clock, repeat + 1,
-                                         round(sample(call, clock, 12, start, end), 4)))
+                                         round(sample(call, clock, 12, start, end), 4), peaks[name]))
             f.flush()
             print(m, n, k, "passed", flush=True)
 
