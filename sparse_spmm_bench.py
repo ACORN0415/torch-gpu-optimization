@@ -25,16 +25,52 @@ def matrix(rows, columns, pattern, seed):
     return offsets, indices.cuda(), values.cuda()
 
 
+def check_edges():
+    counts = (0, 63, 64, 65, 127, 128, 129, 0)
+    offsets_cpu = torch.tensor((0, *counts), dtype=torch.int32).cumsum(0, dtype=torch.int32)
+    offsets = offsets_cpu.cuda()
+    cols = torch.cat([torch.arange(n, device="cuda", dtype=torch.int32) for n in counts])
+    values = torch.randn(cols.numel(), device="cuda")
+    dense = torch.randn((131, 73), device="cuda")
+    csr = torch.sparse_csr_tensor(offsets, cols, values, size=(len(counts), dense.shape[0]),
+                                  check_invariants=True)
+    for long_only in (False, True):
+        plan = make_segment_plan(offsets_cpu, 64, long_rows_only=long_only).cuda()
+        def run():
+            return csr_spmm(offsets, cols, values, dense, segments=plan, segment_size=64)
+        run()
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            actual = run()
+        values.mul_(0.5)
+        dense.add_(0.25)
+        graph.replay()
+        torch.testing.assert_close(actual, torch.sparse.mm(csr, dense), atol=0.0002, rtol=0.0002)
+        was_enabled = torch.are_deterministic_algorithms_enabled()
+        try:
+            torch.use_deterministic_algorithms(True)
+            torch.testing.assert_close(run(), csr_spmm(offsets, cols, values, dense), atol=0, rtol=0)
+        finally:
+            torch.use_deterministic_algorithms(was_enabled)
+    empty = torch.zeros(4, device="cuda", dtype=torch.int32)
+    out = csr_spmm(empty, cols[:0], values[:0], dense)
+    torch.testing.assert_close(out, torch.zeros_like(out), atol=0, rtol=0)
+    print("Empty rows, segment boundaries, odd width, replay and deterministic fallback passed.", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--dimension", type=int, default=4096)
     parser.add_argument("--phase", type=int, default=0)
+    parser.add_argument("--profile-method", choices=("torch-csr", "triton-row", "triton-segment", "triton-hybrid"))
     args = parser.parse_args()
     if args.dimension < 1:
         parser.error("--dimension must be positive")
     args.out.mkdir(parents=True, exist_ok=True)
+    check_edges()
     size = args.dimension
     torch.set_num_threads(2)
     torch.manual_seed(424 + args.phase)
@@ -48,7 +84,7 @@ def main():
     with (args.out / "latency.csv").open("w", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(("pattern", "width", "nnz", "method", "clock", "repeat", "us", "metadata_bytes", "prepare_us"))
-        for pattern in ("uniform", "skewed"):
+        for pattern in (("skewed",) if args.profile_method else ("uniform", "skewed")):
             cpu_offsets, indices, values = matrix(size, size, pattern, 102 + args.phase)
             offsets = cpu_offsets.cuda()
             csr = torch.sparse_csr_tensor(offsets, indices, values, size=(size, size), check_invariants=True)
@@ -58,7 +94,7 @@ def main():
                 plan = make_segment_plan(cpu_offsets, 64, long_rows_only=long_only).cuda()
                 torch.cuda.synchronize()
                 plans[name] = (plan, (perf_counter() - begin) * 1e6)
-            for width in (64, 128):
+            for width in ((64,) if args.profile_method else (64, 128)):
                 dense = torch.randn((size, width), device="cuda")
                 methods = {
                     "torch-csr": lambda: torch.sparse.mm(csr, dense),
@@ -72,6 +108,17 @@ def main():
                 ref = methods["torch-csr"]()
                 for callback in methods.values():
                     torch.testing.assert_close(callback(), ref, rtol=0.0002, atol=0.0002)
+                if args.profile_method:
+                    torch.cuda.synchronize()
+                    torch.cuda.profiler.start()
+                    try:
+                        with torch.cuda.nvtx.range(f"spmm/{args.profile_method}"):
+                            for _ in range(32):
+                                methods[args.profile_method]()
+                            torch.cuda.synchronize()
+                    finally:
+                        torch.cuda.profiler.stop()
+                    return
                 graphs = {name: capture(callback) for name, callback in methods.items()}
                 names = tuple(methods)
                 for clock in ("graph-gpu", "eager-wall"):
