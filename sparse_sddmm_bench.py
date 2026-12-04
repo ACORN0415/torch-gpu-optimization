@@ -1,0 +1,120 @@
+"""Compare CSR sampled dot latency and temporary allocation on shared inputs."""
+
+import argparse
+import csv
+import json
+from pathlib import Path
+import subprocess
+from time import perf_counter
+
+import torch
+import triton
+
+from grouped_gemm_schedule_bench import capture, sample
+from sparse_spmm_bench import matrix
+from sparse_sddmm import sampled_dot
+
+
+def edge_rows(offsets, device):
+    counts = offsets.diff()
+    return torch.arange(counts.numel(), dtype=torch.int32).repeat_interleave(counts).to(device)
+
+
+def check_edges():
+    a = torch.randn((3, 73), device="cuda")
+    b = torch.randn((4, 73), device="cuda")
+    offsets = torch.tensor([0, 1, 1, 3], dtype=torch.int32)
+    cols = torch.tensor([2, 0, 3], dtype=torch.int32, device="cuda")
+    rows = edge_rows(offsets, a.device)
+
+    def call():
+        return sampled_dot(a, b, rows, cols)
+
+    output = call()
+    torch.cuda.synchronize()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        output = call()
+    a.add_(0.25)
+    b.mul_(0.5)
+    graph.replay()
+    torch.testing.assert_close(output, (a[rows] * b[cols]).sum(1), atol=2e-5, rtol=2e-5)
+    assert sampled_dot(a, b, rows[:0], cols[:0]).numel() == 0
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--phase", type=int, default=0)
+    parser.add_argument("--profile-method", choices=("torch-csr", "torch-gather", "triton-edge"))
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    torch.set_num_threads(2)
+    torch.manual_seed(751 + args.phase)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    check_edges()
+    info = dict(device=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
+                phase=args.phase, tf32=False, matrix_size=4096,
+                source_commit=subprocess.check_output(["git", "rev-parse", "HEAD"],
+                    cwd=Path(__file__).resolve().parent, text=True).strip())
+    (args.out / "environment.json").write_text(json.dumps(info, indent=2) + "\n")
+    start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    with (args.out / "latency.csv").open("w", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(("pattern", "features", "nnz", "method", "clock", "repeat", "us",
+                         "peak_allocated_delta_bytes", "metadata_bytes", "prepare_us"))
+        for pattern in (("skewed",) if args.profile_method else ("uniform", "skewed")):
+            offsets, cols, values = matrix(4096, 4096, pattern, 102 + args.phase)
+            mask = torch.sparse_csr_tensor(offsets.cuda(), cols, values, size=(4096, 4096),
+                                           check_invariants=True)
+            torch.cuda.synchronize()
+            begin = perf_counter()
+            rows = edge_rows(offsets, cols.device)
+            torch.cuda.synchronize()
+            prep = (perf_counter() - begin) * 1e6
+            for width in ((128,) if args.profile_method else (64, 128)):
+                a, b = (torch.randn((4096, width), device="cuda") for _ in range(2))
+                methods = {
+                    "torch-csr": lambda: torch.sparse.sampled_addmm(mask, a, b.T, beta=0).values(),
+                    "torch-gather": lambda: (a[rows] * b[cols]).sum(1),
+                    "triton-edge": lambda: sampled_dot(a, b, rows, cols),
+                }
+                reference = (a[rows].double() * b[cols].double()).sum(1).float()
+                peaks = {}
+                for name, call in methods.items():
+                    torch.testing.assert_close(call(), reference, atol=2e-5, rtol=2e-5)
+                    torch.cuda.synchronize()
+                    before = torch.cuda.memory_allocated()
+                    torch.cuda.reset_peak_memory_stats()
+                    output = call()
+                    torch.cuda.synchronize()
+                    peaks[name] = torch.cuda.max_memory_allocated() - before
+                    del output
+                if args.profile_method:
+                    torch.cuda.profiler.start()
+                    try:
+                        with torch.cuda.nvtx.range(f"sddmm/{args.profile_method}"):
+                            for _ in range(32):
+                                methods[args.profile_method]()
+                            torch.cuda.synchronize()
+                    finally:
+                        torch.cuda.profiler.stop()
+                    return
+                graphs = {name: capture(call) for name, call in methods.items()}
+                names = tuple(methods)
+                for clock in ("graph-gpu", "eager-wall"):
+                    for repeat in range(5):
+                        i = (repeat + args.phase) % len(names)
+                        for name in names[i:] + names[:i]:
+                            call = graphs[name].replay if clock == "graph-gpu" else methods[name]
+                            us = sample(call, clock, 12, start, end)
+                            metadata = (rows.numel() * rows.element_size(), prep) if name != "torch-csr" else (0, 0)
+                            writer.writerow((pattern, width, cols.numel(), name, clock, repeat + 1,
+                                             round(us, 4), peaks[name], *metadata))
+                f.flush()
+                print(pattern, width, "passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()
