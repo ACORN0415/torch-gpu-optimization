@@ -38,3 +38,5 @@ done
 [Fixed-size Tensor Core coverage sweep](coverage/)
 
 [64- and 128-key tiles on public CSR masks](wide-key-tiles/)
+
+[Adaptive key tile groups](variable-key-tiles/)
