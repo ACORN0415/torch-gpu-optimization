@@ -87,15 +87,17 @@ def check_cache(model, tokens, length, layout, steps, *, decode=decode_logits):
     return output
 
 
-def paired_experts(model, ids, out, decode, select, *, gate=False, down=False):
-    if down:
+def paired_experts(model, ids, out, decode, select, *, gate=False, down=False, expert_sum=False):
+    if expert_sum:
+        modes = ("direct-fused-down", "direct-fused-sum")
+    elif down:
         modes = ("direct-fused-gate", "direct-fused-down")
     elif gate:
         modes = ("direct", "direct-fused-gate")
     else:
         modes = ("batched_mm", "grouped_mm", "direct")
     orders = tuple(permutations(modes))
-    if gate or down:
+    if gate or down or expert_sum:
         orders *= 3
     with (out / "latency.csv").open("w", newline="") as timing, (out / "comparison.csv").open("w", newline="") as quality:
         timings, checks = csv.writer(timing, lineterminator="\n"), csv.writer(quality, lineterminator="\n")
@@ -146,16 +148,21 @@ def main():
     parser.add_argument("--paired-experts", action="store_true")
     parser.add_argument("--paired-gate", action="store_true")
     parser.add_argument("--paired-down", action="store_true")
+    parser.add_argument("--paired-sum", action="store_true")
+    parser.add_argument("--fuse-expert-sum", action="store_true")
     parser.add_argument("--fuse-expert-down-weight", action="store_true")
     parser.add_argument("--fuse-expert-gate", action="store_true")
     parser.add_argument("--expert-backend", choices=("batched_mm",))
     parser.add_argument("--dump-logits", action="store_true")
     parser.add_argument("--interlayer", choices=("off", "control", "fused"), default="off")
     args = parser.parse_args()
-    if (args.paired_gate or args.paired_down) and not args.paired_experts:
+    if (args.paired_gate or args.paired_down or args.paired_sum) and not args.paired_experts:
         parser.error("Paired gate or down timing requires --paired-experts")
-    if args.paired_gate and args.paired_down:
+    if sum((args.paired_gate, args.paired_down, args.paired_sum)) > 1:
         parser.error("Select only one paired fusion comparison")
+    if (args.paired_sum or args.fuse_expert_sum) and (
+            args.interlayer != "fused" or not args.direct_experts or not args.fuse_expert_down_weight):
+        parser.error("Expert sum fusion requires the fused interlayer and direct weighted-down paths")
     if args.fuse_expert_down_weight and not args.direct_experts:
         parser.error("Expert down-weight fusion requires --direct-experts")
     if args.fuse_expert_gate and not args.direct_experts:
@@ -175,9 +182,10 @@ def main():
     if len(set(args.layouts)) != len(args.layouts):
         parser.error("--layouts must contain distinct values")
     decode = decode_logits
+    expert_sum = args.fuse_expert_sum
     if args.interlayer != "off":
         def decode(model, step, cache):
-            return interlayer_logits(model, step, cache, fuse=args.interlayer == "fused")
+            return interlayer_logits(model, step, cache, fuse=args.interlayer == "fused", expert_sum=expert_sum)
     decode_backend = args.expert_backend
     if decode_backend:
         step_implementation = decode
@@ -234,7 +242,8 @@ def main():
                fuse_residual_norm=args.fuse_residual_norm, interlayer=args.interlayer, direct_experts=args.direct_experts,
                prefill_expert_backend=model.config._experts_implementation,
                decode_expert_backend=args.expert_backend or model.config._experts_implementation,
-               paired_experts=args.paired_experts, paired_gate=args.paired_gate, paired_down=args.paired_down,
+               paired_experts=args.paired_experts, paired_gate=args.paired_gate, paired_down=args.paired_down, paired_sum=args.paired_sum,
+               fuse_expert_sum=args.fuse_expert_sum,
                fuse_expert_gate=args.fuse_expert_gate, fuse_expert_down_weight=args.fuse_expert_down_weight, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
@@ -242,14 +251,15 @@ def main():
         experts = [module for module in model.modules() if isinstance(module, DirectExperts)]
 
         def select(mode):
-            nonlocal decode_backend
+            nonlocal decode_backend, expert_sum
+            expert_sum = mode == "direct-fused-sum"
             decode_backend = "grouped_mm" if mode == "grouped_mm" else "batched_mm"
             for expert in experts:
-                expert.enabled = mode in ("direct", "direct-fused-gate", "direct-fused-down")
-                expert.fuse_gate = mode in ("direct-fused-gate", "direct-fused-down")
-                expert.fuse_down_weight = mode == "direct-fused-down"
+                expert.enabled = mode in ("direct", "direct-fused-gate", "direct-fused-down", "direct-fused-sum")
+                expert.fuse_gate = mode in ("direct-fused-gate", "direct-fused-down", "direct-fused-sum")
+                expert.fuse_down_weight = mode in ("direct-fused-down", "direct-fused-sum")
 
-        paired_experts(model, ids, args.out, decode, select, gate=args.paired_gate, down=args.paired_down)
+        paired_experts(model, ids, args.out, decode, select, gate=args.paired_gate, down=args.paired_down, expert_sum=args.paired_sum)
         return
     if args.profile:
         x = ids[HELD_OUT[0]:HELD_OUT[0] + 512 + STEPS].unsqueeze(0)

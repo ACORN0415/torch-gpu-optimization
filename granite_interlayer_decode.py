@@ -4,7 +4,7 @@ import torch
 from transformers.masking_utils import create_causal_mask
 
 
-def interlayer_logits(model, input_ids, cache, *, fuse):
+def interlayer_logits(model, input_ids, cache, *, fuse, expert_sum=False):
     """Run one eager cached Granite step in the matched experimental loop."""
     if input_ids.shape != (1, 1) or torch.is_grad_enabled():
         raise ValueError("The experimental loop supports batch-one inference only")
@@ -21,10 +21,12 @@ def interlayer_logits(model, input_ids, cache, *, fuse):
     next_norms = [layer.input_layernorm for layer in layers[1:]] + [decoder.norm]
     for layer, next_norm in zip(layers, next_norms):
         residual, moe = layer.residual_components(
-            hidden, normalized, attention_mask=mask, past_key_values=cache,
+            hidden, normalized, expert_rows=expert_sum, attention_mask=mask, past_key_values=cache,
             position_embeddings=rotary, position_ids=positions, use_cache=True,
         )
-        if fuse:
+        if expert_sum:
+            hidden, normalized = next_norm.add_scaled_experts(residual, moe, layer.residual_multiplier)
+        elif fuse:
             hidden, normalized = next_norm.add_scaled(residual, moe, layer.residual_multiplier)
         else:
             hidden = residual + moe * layer.residual_multiplier

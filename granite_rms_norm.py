@@ -8,9 +8,16 @@ from transformers.models.granitemoe.modeling_granitemoe import GraniteMoeDecoder
 
 @triton.jit
 def _rms_norm(x, w, out, residual, combined, D: tl.constexpr, BLOCK: tl.constexpr,
-              EPS: tl.constexpr, ADD_RESIDUAL: tl.constexpr = False, SCALE: tl.constexpr = 1.0):
+              EPS: tl.constexpr, ADD_RESIDUAL: tl.constexpr = False, SCALE: tl.constexpr = 1.0,
+              EXPERTS: tl.constexpr = 0, EXPERT_TILE: tl.constexpr = 1):
     lane = tl.arange(0, BLOCK)
-    val = tl.load(x + lane, lane < D, 0).to(tl.float32)
+    if EXPERTS:
+        expert = tl.arange(0, EXPERT_TILE)
+        rows = tl.load(x + expert[:, None] * D + lane[None, :],
+                       (expert[:, None] < EXPERTS) & (lane[None, :] < D), 0)
+        val = tl.sum(rows.to(tl.float32), 0).to(tl.bfloat16).to(tl.float32)
+    else:
+        val = tl.load(x + lane, lane < D, 0).to(tl.float32)
     if ADD_RESIDUAL:
         val = (val * SCALE).to(tl.bfloat16).to(tl.float32)
         skip = tl.load(residual + lane, lane < D, 0).to(tl.float32)
@@ -69,6 +76,23 @@ class DecodeRMSNorm(GraniteMoeRMSNorm):
         return combined, normalized
 
 
+    def add_scaled_experts(self, residual, rows, scale):
+        width = self.weight.numel()
+        if (not self._supports(residual) or rows.ndim != 2 or rows.shape[1] != width
+                or rows.dtype != residual.dtype or rows.device != residual.device
+                or not rows.is_contiguous() or not 1 <= rows.shape[0] <= 16 or width > 2048):
+            return self.add_scaled(residual, rows.sum(dim=0, keepdim=True).reshape(residual.shape), scale)
+        combined, normalized = torch.empty_like(residual), torch.empty_like(residual)
+        count = rows.shape[0]
+        with torch.cuda.device(residual.device):
+            _rms_norm[(1,)](
+                rows, self.weight, normalized, residual, combined, width, triton.next_power_of_2(width),
+                self.variance_epsilon, True, scale, count, triton.next_power_of_2(count),
+                num_warps=4, enable_fp_fusion=False,
+            )
+        return combined, normalized
+
+
 class ResidualNormDecoder(GraniteMoeDecoderLayer):
     """Preserve Granite's layer interface while fusing the attention residual and norm."""
 
@@ -95,11 +119,19 @@ class ResidualNormDecoder(GraniteMoeDecoderLayer):
         )
         return residual + moe * self.residual_multiplier
 
-    def residual_components(self, hidden_states, normalized, **attention_kwargs):
+    def residual_components(self, hidden_states, normalized, *, expert_rows=False, **attention_kwargs):
         update, _ = self.self_attn(hidden_states=normalized, **attention_kwargs)
         residual, normalized = self.post_attention_layernorm.add_scaled(
             hidden_states, update, self.residual_multiplier
         )
+        if expert_rows:
+            moe = self.block_sparse_moe
+            flat = normalized.reshape(1, -1)
+            ids, probabilities, _ = moe.router(flat)
+            rows = moe.experts.weighted_rows(flat, ids, probabilities)
+            if rows is None:
+                raise ValueError("Expert row fusion requires the direct BF16 decoder")
+            return residual, rows
         return residual, self.block_sparse_moe(normalized)
 
 

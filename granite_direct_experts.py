@@ -44,6 +44,12 @@ class DirectExperts(torch.nn.Module):
         self.train(original.training)
 
     def forward(self, hidden_states, top_k_index, top_k_weights):
+        weighted = self.weighted_rows(hidden_states, top_k_index, top_k_weights)
+        if weighted is None:
+            return self.original(hidden_states, top_k_index, top_k_weights)
+        return weighted.sum(dim=0, keepdim=True).to(hidden_states.dtype)
+
+    def weighted_rows(self, hidden_states, top_k_index, top_k_weights):
         e = self.original
         if (not self.enabled or torch.is_grad_enabled() or hidden_states.shape[0] != 1 or not hidden_states.is_cuda
                 or hidden_states.dtype != torch.bfloat16 or e.is_transposed or not e.has_gate
@@ -52,11 +58,11 @@ class DirectExperts(torch.nn.Module):
                 or top_k_index.device != hidden_states.device or top_k_weights.device != hidden_states.device
                 or top_k_weights.dtype != hidden_states.dtype or top_k_weights.shape != top_k_index.shape
                 or not 1 <= top_k_index.numel() <= 16):
-            return e(hidden_states, top_k_index, top_k_weights)
+            return None
         up, down = e.gate_up_proj, e.down_proj
         if any(t.device != hidden_states.device or t.dtype != hidden_states.dtype
                or not t.is_contiguous() for t in (up, down)):
-            return e(hidden_states, top_k_index, top_k_weights)
+            return None
         ids = top_k_index.reshape(-1).contiguous()
         fuse_gate = self.fuse_gate and e.config.hidden_act == "silu"
         probability = top_k_weights.reshape(-1)
@@ -65,8 +71,7 @@ class DirectExperts(torch.nn.Module):
             activated = first if fuse_gate else e._apply_gate(first).contiguous()
             projected = _project(activated, down, ids, False,
                                  probabilities=probability.contiguous() if self.fuse_down_weight else None)
-        weighted = projected if self.fuse_down_weight else projected * probability[:, None]
-        return weighted.sum(dim=0, keepdim=True).to(hidden_states.dtype)
+        return projected if self.fuse_down_weight else projected * probability[:, None]
 
 
 def install_direct_experts(model):
