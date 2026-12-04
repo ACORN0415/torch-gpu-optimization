@@ -1,0 +1,2 @@
+torch.float16 width 155, split and fused shifted input, empty fill, 32-column tail replay passed
+torch.bfloat16 width 155, split and fused shifted input, empty fill, 32-column tail replay passed
