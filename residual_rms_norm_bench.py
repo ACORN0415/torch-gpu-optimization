@@ -36,17 +36,24 @@ def operands(shape, dtype):
 def check_edges(dtype):
     update, residual, weight = operands(SHAPES[4], dtype)
     combined, out = torch.empty_like(update), torch.empty_like(update)
-    run = prepare_residual_rms_norm(update, residual, weight, scale=SCALE, combined=combined, out=out)
-    g = capture(run)
-    update.mul_(0.25)
-    residual.add_(0.125)
-    weight.mul_(0.5)
-    combined.fill_(float("nan"))
-    out.fill_(float("nan"))
-    g.replay()
-    expected_sum, expected_norm = eager(update, residual, weight)
-    torch.testing.assert_close(combined.view(torch.int16), expected_sum.view(torch.int16), atol=0, rtol=0)
-    torch.testing.assert_close(out, expected_norm, atol=0.0, rtol=0.008)
+    for count in (1, 2, 4):
+        run = prepare_residual_rms_norm(update, residual, weight, scale=SCALE, combined=combined, out=out,
+                                        rows_per_program=count)
+        g = capture(run)
+        update.mul_(0.25)
+        residual.add_(0.125)
+        weight.mul_(0.5)
+        combined.fill_(float("nan"))
+        out.fill_(float("nan"))
+        g.replay()
+        expected_sum, expected_norm = eager(update, residual, weight)
+        torch.testing.assert_close(combined.view(torch.int16), expected_sum.view(torch.int16), atol=0, rtol=0)
+        torch.testing.assert_close(out, expected_norm, atol=0.0, rtol=0.008)
+    wide = operands((5, 8192), dtype)
+    actual_sum, actual_norm = prepare_residual_rms_norm(*wide, scale=SCALE, rows_per_program=4)()
+    expected_sum, expected_norm = eager(*wide)
+    torch.testing.assert_close(actual_sum.view(torch.int16), expected_sum.view(torch.int16), atol=0, rtol=0)
+    torch.testing.assert_close(actual_norm, expected_norm, atol=0.0, rtol=0.008)
     empty = prepare_residual_rms_norm(update[:0], residual[:0], weight)
     assert all(t.shape == (0, weight.numel()) for t in empty())
     try:
@@ -70,6 +77,7 @@ def main():
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--profile", choices=METHODS)
     parser.add_argument("--profile-case", type=int, choices=range(len(SHAPES)), default=1)
+    parser.add_argument("--profile-dtype", choices=("fp16", "bf16"), default="fp16")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(962 + args.phase)
@@ -80,6 +88,7 @@ def main():
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 phase=args.phase, profile=args.profile, scale=SCALE, epsilon=EPS,
                 profile_shape=SHAPES[args.profile_case] if args.profile else None,
+                profile_dtype=args.profile_dtype if args.profile else None,
                 compiled_emulates_precision_casts=True,
                 commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -90,7 +99,8 @@ def main():
         quality = csv.writer(quality_file, lineterminator="\n")
         latency.writerow(("rows", "width", "dtype", "clock", "method", "repeat", "us"))
         quality.writerow(("rows", "width", "dtype", "method", "sum_bit_differences", "max_abs_norm"))
-        for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
+        profile_dtype = torch.float16 if args.profile_dtype == "fp16" else torch.bfloat16
+        for dtype in ((profile_dtype,) if args.profile else (torch.float16, torch.bfloat16)):
             check_edges(dtype)
             for rows, width in ((SHAPES[args.profile_case],) if args.profile else SHAPES):
                 update, residual, weight = inputs = operands((rows, width), dtype)
