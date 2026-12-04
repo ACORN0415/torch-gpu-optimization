@@ -57,7 +57,7 @@ def record_inputs(model, tokens):
     return weights, inputs
 
 
-def prepare(w, calibration, tile):
+def prepare(w, calibration):
     qw, sw = torch_quantize(w)
     gw, gs = quantize_groups(w, 128)
     packed = gs.T.contiguous()
@@ -69,25 +69,28 @@ def prepare(w, calibration, tile):
     sqw, ssw = torch_quantize(w32 * factor)
     bias = torch.zeros(w.shape[0], device=w.device)
 
+    def tile(x):
+        return (16, 64, 64) if x.shape[0] <= 16 else (64, 64, 64)
+
     def rowwise(x):
         q, s = quantize_rows_int8(x)
-        return linear_int8(q, qw, s, sw, bias, tile=tile)
+        return linear_int8(q, qw, s, sw, bias, tile=tile(x))
 
     def activation_group(x):
         q, s = quantize_groups(x, 128)
-        return block_linear(q, qw, s, sw, tile=tile[:2], rowwise_weights=True)
+        return block_linear(q, qw, s, sw, tile=tile(x)[:2], rowwise_weights=True)
 
     def both_group(x):
         q, s = quantize_groups(x, 128)
-        return block_linear(q, gw, s, gs, tile=tile[:2])
+        return block_linear(q, gw, s, gs, tile=tile(x)[:2])
 
     def both_group_packed(x):
         q, s = quantize_groups(x, 128)
-        return block_linear(q, gw, s, packed, tile=tile[:2], transposed_scales=True)
+        return block_linear(q, gw, s, packed, tile=tile(x)[:2], transposed_scales=True)
 
     def smooth(x):
         q, s = quantize_rows_int8(x, inverse_channel_scale=inverse)
-        return linear_int8(q, sqw, s, ssw, bias, tile=tile)
+        return linear_int8(q, sqw, s, ssw, bias, tile=tile(x))
 
     return {"bf16": lambda x: torch.nn.functional.linear(x, w), "rowwise": rowwise,
             "activation-group": activation_group, "both-grouped": both_group,
@@ -129,7 +132,7 @@ def main():
         for name, w in weights.items():
             activations = inputs[name]
             calibration = torch.cat(activations[:len(CALIBRATION)])
-            methods = prepare(w, calibration, (64, 64, 64))
+            methods = prepare(w, calibration)
             held_out = activations[len(CALIBRATION):]
             if cli.profile:
                 x = held_out[cli.phase % len(held_out)]
