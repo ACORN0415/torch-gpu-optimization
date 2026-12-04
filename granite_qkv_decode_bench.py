@@ -4,6 +4,7 @@ import argparse
 import csv
 import hashlib
 import json
+from itertools import permutations
 from pathlib import Path
 from time import perf_counter
 
@@ -14,7 +15,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, DynamicCache, Stat
 from granite_dense_int8_model import (
     CALIBRATION, HELD_OUT, Int8Projection, PackedInt8Attention, calibrate, install_int8, projections,
 )
-from granite_direct_experts import install_direct_experts
+from granite_direct_experts import DirectExperts, install_direct_experts
 from granite_interlayer_decode import interlayer_logits
 from granite_prepare import benchmark_provenance
 from granite_rms_norm import install_decode_rms_norm
@@ -86,6 +87,37 @@ def check_cache(model, tokens, length, layout, steps, *, decode=decode_logits):
     return output
 
 
+def paired_experts(model, ids, out, decode, select):
+    modes = ("grouped_mm", "batched_mm", "direct")
+    with (out / "latency.csv").open("w", newline="") as timing, (out / "comparison.csv").open("w", newline="") as quality:
+        timings, checks = csv.writer(timing, lineterminator="\n"), csv.writer(quality, lineterminator="\n")
+        timings.writerow(("offset", "expert_mode", "repeat", "prefill_ms", "decode_ms_per_token",
+                          "resident_bytes", "prefill_peak_bytes", "decode_peak_bytes", "final_cache_bytes"))
+        checks.writerow(("offset", "expert_mode", "step", "max_abs_logit_delta", "relative_l2",
+                         "argmax_match", "exact_bits"))
+        for offset in HELD_OUT:
+            x = ids[offset:offset + 512 + STEPS].unsqueeze(0)
+            select("batched_mm")
+            reference = check_cache(model, x, 512, "dynamic", STEPS, decode=decode)
+            for mode in ("direct", "grouped_mm"):
+                select(mode)
+                candidate = check_cache(model, x, 512, "dynamic", STEPS, decode=decode)
+                for step, (ref, actual) in enumerate(zip(reference, candidate)):
+                    delta = actual.float() - ref.float()
+                    checks.writerow((offset, mode, step, delta.abs().max().item(),
+                                     (delta.norm() / ref.float().norm()).item(),
+                                     int(ref.argmax() == actual.argmax()),
+                                     int(torch.equal(ref.view(torch.int16), actual.view(torch.int16)))))
+            for repeat, order in enumerate(permutations(modes), 1):
+                for mode in order:
+                    select(mode)
+                    timings.writerow((offset, mode, repeat, *measure(model, x, 512, "dynamic", decode=decode)))
+            timing.flush()
+            quality.flush()
+            print("paired experts", offset, "timed", flush=True)
+
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -103,10 +135,13 @@ def main():
     parser.add_argument("--fuse-rms-norm", action="store_true")
     parser.add_argument("--fuse-residual-norm", action="store_true")
     parser.add_argument("--direct-experts", action="store_true")
+    parser.add_argument("--paired-experts", action="store_true")
     parser.add_argument("--expert-backend", choices=("batched_mm",))
     parser.add_argument("--dump-logits", action="store_true")
     parser.add_argument("--interlayer", choices=("off", "control", "fused"), default="off")
     args = parser.parse_args()
+    if args.paired_experts and (not args.direct_experts or args.profile):
+        parser.error("Paired expert timing requires --direct-experts outside profiler mode")
     if args.direct_experts and args.expert_backend != "batched_mm":
         parser.error("Direct expert comparison requires --expert-backend batched_mm")
     if args.interlayer != "off" and not args.fuse_residual_norm:
@@ -123,12 +158,13 @@ def main():
     if args.interlayer != "off":
         def decode(model, step, cache):
             return interlayer_logits(model, step, cache, fuse=args.interlayer == "fused")
-    if args.expert_backend:
+    decode_backend = args.expert_backend
+    if decode_backend:
         step_implementation = decode
 
         def decode(model, step, cache):
             previous = model.config._experts_implementation
-            model.config._experts_implementation = args.expert_backend
+            model.config._experts_implementation = decode_backend
             try:
                 return step_implementation(model, step, cache)
             finally:
@@ -173,9 +209,21 @@ def main():
                fuse_rope=args.fuse_rope, fuse_rms_norm=args.fuse_rms_norm,
                fuse_residual_norm=args.fuse_residual_norm, interlayer=args.interlayer, direct_experts=args.direct_experts,
                prefill_expert_backend=model.config._experts_implementation,
-               decode_expert_backend=args.expert_backend or model.config._experts_implementation, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               decode_expert_backend=args.expert_backend or model.config._experts_implementation,
+               paired_experts=args.paired_experts, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
+    if args.paired_experts:
+        experts = [module for module in model.modules() if isinstance(module, DirectExperts)]
+
+        def select(mode):
+            nonlocal decode_backend
+            decode_backend = "grouped_mm" if mode == "grouped_mm" else "batched_mm"
+            for expert in experts:
+                expert.enabled = mode == "direct"
+
+        paired_experts(model, ids, args.out, decode, select)
+        return
     if args.profile:
         x = ids[HELD_OUT[0]:HELD_OUT[0] + 512 + STEPS].unsqueeze(0)
         measure(model, x, 512, args.profile, decode=decode)

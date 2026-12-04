@@ -35,11 +35,12 @@ class DirectExperts(torch.nn.Module):
     def __init__(self, original):
         super().__init__()
         self.original = original
+        self.enabled = True
         self.train(original.training)
 
     def forward(self, hidden_states, top_k_index, top_k_weights):
         e = self.original
-        if (torch.is_grad_enabled() or hidden_states.shape[0] != 1 or not hidden_states.is_cuda
+        if (not self.enabled or torch.is_grad_enabled() or hidden_states.shape[0] != 1 or not hidden_states.is_cuda
                 or hidden_states.dtype != torch.bfloat16 or e.is_transposed or not e.has_gate
                 or not e.is_concatenated or e.has_bias or e.has_post_expert_norm or e._is_expert_parallel
                 or top_k_index.dtype not in (torch.int32, torch.int64)
