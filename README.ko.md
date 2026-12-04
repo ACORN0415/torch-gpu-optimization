@@ -323,3 +323,8 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 [Granite 전문가 투영별 INT8·INT4 혼합](results/rtx3080/granite-moe/mixed-weights/README.md)에서 gate/up을 INT4 그룹 64로 저장하면 전체 INT8 대비 상주 메모리가 339 MiB 줄었습니다. WikiText 두 구간에서 프리필 지연과 품질 변화도 확인했습니다.
 
 [RTX 3080 vLLM MoE 출력 병합 비교](results/rtx3080/vllm-combine/README.md)에서 동일한 down projection 및 합산 범위를 재현하고, 열 분할 폭별 지연과 피크 메모리를 측정했습니다.
+
+## 희소 행렬 실험
+
+- [RTX 3080 FP32 CSR SpMM](results/rtx3080/sparse-spmm/)에서 행별 처리와 긴 행 분할을 PyTorch CUDA CSR과 비교했습니다.
+- [RTX 3080 FP32 SDDMM](results/rtx3080/sparse-sddmm/)에서 샘플 내적 융합, CSR 오프셋 직접 사용, 타일별 인덱스 방식의 속도와 메모리를 비교했습니다.

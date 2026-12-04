@@ -12,3 +12,5 @@ The Triton kernel loads FP32 feature rows and reduces one dot product for each C
 Eager incremental peak allocations tracked by PyTorch were 0.25–0.36 MiB for Triton, 0.81–1.14 MiB for PyTorch CSR and 48–138 MiB for explicit gather and multiply. Triton also requires 0.25–0.36 MiB of prebuilt row IDs. Including those row IDs brings its incremental footprint to 0.50–0.71 MiB. The CSR mask and feature inputs are shared. The reported allocator peaks exclude allocations made outside the PyTorch allocator. Preparation starts from CPU CSR offsets and is timed separately.
 
 The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the cuSPARSE SDDMM kernel, two copies and a fill per call. Triton uses one sampled-dot kernel. Graph replay passed with changed features and edge IDs. Edge checks cover feature widths 1, 73 and 1024, and zero edges. The launcher selects the tensor's CUDA device. This machine has one GPU, so cross-device behavior remains unmeasured.
+
+[Follow-up comparison of direct CSR offsets and compact tile plans](offset-scheduling/)

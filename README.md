@@ -326,3 +326,8 @@ The [RTX 3080 Granite prefill tile study](results/rtx3080/granite-moe/prefill-ti
 [Mixed INT8/INT4 Granite projections](results/rtx3080/granite-moe/mixed-weights/README.md) reduced resident allocation by 339 MiB versus all INT8 when packing gate/up at INT4 group 64. The paired runs show the resulting prefill and output-quality tradeoff across two WikiText samples.
 
 [RTX 3080 vLLM MoE combine comparison](results/rtx3080/vllm-combine/README.md) reproduces the matched down-projection boundary and measures ordered stripe widths against the same vLLM source.
+
+## Sparse matrix experiments
+
+- [FP32 CSR SpMM on RTX 3080](results/rtx3080/sparse-spmm/) compares row scheduling and splitting with PyTorch CUDA CSR.
+- [FP32 SDDMM on RTX 3080](results/rtx3080/sparse-sddmm/) compares fused sampled dots, direct CSR offsets and compact tile plans.
