@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, DynamicCache, StaticCache
 
-from granite_dense_int8_model import CALIBRATION, HELD_OUT, calibrate, install_int8, projections
+from granite_dense_int8_model import CALIBRATION, HELD_OUT, Int8Projection, calibrate, install_int8, projections
 from granite_prepare import benchmark_provenance
 from granite_visible_cache import prefix_cache
 
@@ -89,7 +89,10 @@ def main():
     parser.add_argument("--layouts", choices=LAYOUTS, nargs="+", default=LAYOUTS[:2])
     parser.add_argument("--prefixes", choices=PREFIXES, type=int, nargs="+", default=PREFIXES)
     parser.add_argument("--check-steps", type=int, choices=range(1, STEPS + 1), default=2)
+    parser.add_argument("--fuse-projection", action="store_true")
     args = parser.parse_args()
+    if args.fuse_projection and args.mode == "bf16":
+        parser.error("Projection fusion requires an INT8 mode")
     if len(set(args.layouts)) != len(args.layouts):
         parser.error("--layouts must contain distinct values")
     torch.set_num_threads(2)
@@ -107,6 +110,10 @@ def main():
         maxima = calibrate(model, ids, targets)
         install_int8(model, targets, maxima, args.mode)
         del maxima, targets
+    if args.fuse_projection:
+        for module in model.modules():
+            if isinstance(module, Int8Projection):
+                module.fuse_single = True
     torch.cuda.empty_cache()
     args.out.mkdir(parents=True, exist_ok=True)
     reference_layout = "dynamic" if "dynamic" in args.layouts or "prefix" not in args.layouts else "prefix"
@@ -114,7 +121,7 @@ def main():
     env.update(mode=args.mode, phase=args.phase, calibration_offsets=CALIBRATION, evaluation_offsets=HELD_OUT,
                token_sha256=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
                steps=STEPS, check_steps=args.check_steps, reference_layout=reference_layout,
-               measured_layouts=args.layouts, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               measured_layouts=args.layouts, fuse_projection=args.fuse_projection, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
     if args.profile:
@@ -127,10 +134,15 @@ def main():
         timing.writerow(("offset", "prefix", "cache", "repeat", "prefill_ms", "decode_ms_per_token",
                          "resident_bytes", "prefill_peak_bytes", "decode_peak_bytes", "final_cache_bytes"))
         quality.writerow(("offset", "prefix", "cache", "step", "max_abs_logit_delta", "relative_l2", "argmax_match"))
+        hashes = {}
         for length in args.prefixes:
             for offset in HELD_OUT:
                 x = ids[offset:offset + length + STEPS].unsqueeze(0)
                 reference = check_cache(model, x, length, reference_layout, args.check_steps)
+                hashes[f"{offset}/{length}"] = [
+                    hashlib.sha256(tensor.contiguous().view(torch.uint8).numpy().tobytes()).hexdigest()
+                    for tensor in reference
+                ]
                 for layout in args.layouts:
                     if layout == reference_layout:
                         continue
@@ -148,6 +160,7 @@ def main():
                 f.flush()
                 g.flush()
             print(args.mode, length, "timed", flush=True)
+        (args.out / "logit-hashes.json").write_text(json.dumps(hashes, indent=2) + "\n")
 
 
 if __name__ == "__main__":

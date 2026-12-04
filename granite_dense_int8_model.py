@@ -15,7 +15,7 @@ from transformers.models.granitemoe.modeling_granitemoe import (
 from granite_dense_int8_bench import CALIBRATION, HELD_OUT, WINDOW
 from granite_model_bench import evaluate, measure
 from granite_prepare import benchmark_provenance
-from linear_int8 import linear_int8, quantize_rows_int8
+from linear_int8 import linear_int8, linear_int8_single, quantize_rows_int8
 from linear_int8_dynamic_bench import torch_quantize
 
 
@@ -32,6 +32,7 @@ class Int8Projection(torch.nn.Module):
         else:
             inverse = None
         q, scale = torch_quantize(weight)
+        self.fuse_single = False
         self.register_buffer("weight", q)
         self.register_buffer("weight_scale", scale)
         self.register_buffer("inverse", inverse)
@@ -39,9 +40,13 @@ class Int8Projection(torch.nn.Module):
 
     def forward(self, x):
         flat = x.reshape(-1, x.shape[-1]).contiguous()
-        q, s = quantize_rows_int8(flat, inverse_channel_scale=self.inverse)
-        tile = (16, 64, 64) if flat.shape[0] <= 16 else (64, 64, 64)
-        out = linear_int8(q, self.weight, s, self.weight_scale, self.bias, tile=tile)
+        if self.fuse_single and flat.shape[0] == 1 and flat.shape[1] <= 4096 and flat.dtype == torch.bfloat16:
+            out = linear_int8_single(flat, self.weight, self.weight_scale, self.bias,
+                                     inverse_channel_scale=self.inverse)
+        else:
+            q, s = quantize_rows_int8(flat, inverse_channel_scale=self.inverse)
+            tile = (16, 64, 64) if flat.shape[0] <= 16 else (64, 64, 64)
+            out = linear_int8(q, self.weight, s, self.weight_scale, self.bias, tile=tile)
         return out.reshape(*x.shape[:-1], self.weight.shape[0])
 
 

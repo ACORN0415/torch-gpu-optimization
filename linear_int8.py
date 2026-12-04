@@ -64,6 +64,15 @@ def linear_int8(a, w, scale_a, scale_w, bias, *, tile=(32, 64, 64), integer_outp
 
 
 @triton.jit
+def _quantize_vector(x):
+    peak = tl.max(tl.abs(x), 0)
+    scale = tl.where(peak == 0, 1.0, tl.maximum(peak * (1.0 / 127.0), 1.1754943508222875e-38))
+    rounded = tl.extra.cuda.libdevice.rint(tl.div_rn(x, scale))
+    qx = tl.minimum(tl.maximum(rounded, -127.0), 127.0).to(tl.int8)
+    return qx, scale
+
+
+@triton.jit
 def _quantize_rows(a, channel_scale, q, scales, K: tl.constexpr, BLOCK: tl.constexpr,
                    SMOOTH: tl.constexpr):
     row = tl.program_id(0).to(tl.int64)
@@ -72,10 +81,7 @@ def _quantize_rows(a, channel_scale, q, scales, K: tl.constexpr, BLOCK: tl.const
     if SMOOTH:
         inverse = tl.load(channel_scale + col, col < K, 1.0)
         x = x * inverse
-    peak = tl.max(tl.abs(x), 0)
-    scale = tl.where(peak == 0, 1.0, tl.maximum(peak * (1.0 / 127.0), 1.1754943508222875e-38))
-    rounded = tl.extra.cuda.libdevice.rint(tl.div_rn(x, scale))
-    qx = tl.minimum(tl.maximum(rounded, -127.0), 127.0).to(tl.int8)
+    qx, scale = _quantize_vector(x)
     tl.store(q + row * K + col, qx, col < K)
     tl.store(scales + row, scale)
 
@@ -106,3 +112,43 @@ def quantize_rows_int8(a, *, inverse_channel_scale=None):
                 inverse_channel_scale is not None, num_warps=8 if k > 4096 else 4,
             )
     return q, scales
+
+@triton.jit
+def _single_linear(a, w, inverse, sw, bias, out, N: tl.constexpr, K: tl.constexpr,
+                   BN: tl.constexpr, BK: tl.constexpr, SMOOTH: tl.constexpr):
+    col = tl.program_id(0).to(tl.int64) * BN + tl.arange(0, BN)
+    k = tl.arange(0, BK)
+    x = tl.load(a + k, k < K, 0).to(tl.float32)
+    if SMOOTH:
+        x *= tl.load(inverse + k, k < K, 1.0)
+    q, sa = _quantize_vector(x)
+    weight = tl.load(w + col[:, None] * K + k[None, :], (col[:, None] < N) & (k[None, :] < K), 0)
+    dot = tl.sum(weight.to(tl.int32) * q[None, :].to(tl.int32), axis=1)
+    scale = tl.load(sw + col, col < N, 0)
+    b = tl.load(bias + col, col < N, 0)
+    tl.store(out + col, dot.to(tl.float32) * sa * scale + b, col < N)
+
+
+def linear_int8_single(a, w, sw, bias, *, inverse_channel_scale=None, tile=8):
+    """Quantize one finite BF16 row and apply a prequantized linear in one launch."""
+    if (a.ndim != 2 or a.shape[0] != 1 or w.ndim != 2
+            or a.shape[1] != w.shape[1] or not 1 <= a.shape[1] <= 4096 or tile not in (4, 8, 16)):
+        raise ValueError("Expected one activation row and matching weight width up to 4096")
+    n, k = w.shape
+    layout = [(a, torch.bfloat16, (1, k)), (w, torch.int8, (n, k)),
+              (sw, torch.float32, (n,)), (bias, torch.float32, (n,))]
+    if inverse_channel_scale is not None:
+        layout.append((inverse_channel_scale, torch.float32, (k,)))
+    for tensor, dtype, shape in layout:
+        if (tensor.dtype != dtype or tensor.shape != shape or not tensor.is_cuda
+                or tensor.device != a.device or not tensor.is_contiguous()):
+            raise ValueError("Unexpected CUDA dtype, device or layout")
+    out = torch.empty((1, n), device=a.device, dtype=torch.bfloat16)
+    if n:
+        with torch.cuda.device(a.device):
+            _single_linear[(triton.cdiv(n, tile),)](
+                a, w, inverse_channel_scale, sw, bias, out, n, k, tile,
+                triton.next_power_of_2(k), inverse_channel_scale is not None,
+                num_warps=4, enable_fp_fusion=False,
+            )
+    return out
