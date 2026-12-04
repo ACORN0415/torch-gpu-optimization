@@ -1,0 +1,6 @@
+torch.float16 normalized replay and validation passed
+torch.float16 return_combined True allocated bytes 33554432
+torch.float16 return_combined False allocated bytes 16777216
+torch.bfloat16 normalized replay and validation passed
+torch.bfloat16 return_combined True allocated bytes 33554432
+torch.bfloat16 return_combined False allocated bytes 16777216

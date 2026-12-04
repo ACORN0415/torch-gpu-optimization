@@ -48,3 +48,5 @@ The [legacy norm check](granite-check.log) passed, and a [direct comparison with
 [Grouping short rows per CUDA program](row-groups/)
 
 [Warp and row grouping sweep](warp-sweep/)
+
+[Normalized-only output and allocation savings](normalized-only/)
