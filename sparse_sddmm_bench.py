@@ -11,6 +11,7 @@ import torch
 import triton
 
 from grouped_gemm_schedule_bench import capture, sample
+from sparse_spmm import make_segment_plan
 from sparse_spmm_bench import matrix
 from sparse_sddmm import sampled_dot, sampled_dot_csr
 
@@ -48,6 +49,7 @@ def check_edges():
         y = torch.randn((4, width), device=b.device)
         ref = (x[rows].double() * y[cols].double()).sum(1).float()
         torch.testing.assert_close(sampled_dot(x, y, rows, cols), ref, atol=2e-5, rtol=2e-5)
+
     def csr_call():
         return sampled_dot_csr(a, b, offsets_gpu, cols)
 
@@ -60,6 +62,8 @@ def check_edges():
     graph.replay()
     new_rows = torch.tensor([1, 1, 2], dtype=torch.int32, device="cuda")
     torch.testing.assert_close(output, (a[new_rows] * b[cols]).sum(1), atol=2e-5, rtol=2e-5)
+    plan = make_segment_plan(torch.tensor([0, 0, 2, 3], dtype=torch.int32), 16).cuda()
+    torch.testing.assert_close(sampled_dot_csr(a, b, offsets_gpu, cols, plan=plan), output)
     assert sampled_dot_csr(a, b, torch.zeros_like(offsets_gpu), cols[:0]).numel() == 0
 
 
@@ -68,7 +72,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile-method", choices=("torch-csr", "torch-gather", "triton-edge", "triton-csr"))
+    parser.add_argument("--profile-method", choices=("torch-csr", "torch-gather", "triton-edge", "triton-csr", "triton-tiled"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
@@ -95,6 +99,10 @@ def main():
             rows = edge_rows(offsets, cols.device)
             torch.cuda.synchronize()
             prep = (perf_counter() - begin) * 1e6
+            begin = perf_counter()
+            plan = make_segment_plan(offsets, 16).cuda()
+            torch.cuda.synchronize()
+            plan_prep = (perf_counter() - begin) * 1e6
             for width in ((128,) if args.profile_method else (64, 128)):
                 a, b = (torch.randn((4096, width), device="cuda") for _ in range(2))
                 methods = {
@@ -102,6 +110,7 @@ def main():
                     "torch-gather": lambda: (a[rows] * b[cols]).sum(1),
                     "triton-edge": lambda: sampled_dot(a, b, rows, cols),
                     "triton-csr": lambda: sampled_dot_csr(a, b, offsets_gpu, cols),
+                    "triton-tiled": lambda: sampled_dot_csr(a, b, offsets_gpu, cols, plan=plan),
                 }
                 reference = (a[rows].double() * b[cols].double()).sum(1).float()
                 peaks = {}
@@ -132,7 +141,11 @@ def main():
                         for name in names[i:] + names[:i]:
                             call = graphs[name].replay if clock == "graph-gpu" else methods[name]
                             us = sample(call, clock, 12, start, end)
-                            metadata = (rows.numel() * rows.element_size(), prep) if name in ("torch-gather", "triton-edge") else (0, 0)
+                            metadata = {
+                                "torch-gather": (rows.numel() * rows.element_size(), prep),
+                                "triton-edge": (rows.numel() * rows.element_size(), prep),
+                                "triton-tiled": (plan.numel() * plan.element_size(), plan_prep),
+                            }.get(name, (0, 0))
                             writer.writerow((pattern, width, cols.numel(), name, clock, repeat + 1,
                                              round(us, 4), peaks[name], *metadata))
                 f.flush()

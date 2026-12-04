@@ -18,10 +18,17 @@ def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F
 
 
 @triton.jit
-def _sampled_dot_csr(a, b, offsets, cols, out, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr):
-    row = tl.program_id(0).to(tl.int64)
-    start = tl.load(offsets + row).to(tl.int64)
-    stop = tl.load(offsets + row + 1).to(tl.int64)
+def _sampled_dot_csr(a, b, offsets, cols, out, plan, K: tl.constexpr, E: tl.constexpr,
+                     F: tl.constexpr, TILED: tl.constexpr):
+    pid = tl.program_id(0).to(tl.int64)
+    if TILED:
+        row = tl.load(plan + pid * 2).to(tl.int64)
+        start = tl.load(plan + pid * 2 + 1).to(tl.int64)
+        stop = tl.minimum(tl.load(offsets + row + 1).to(tl.int64), start + E)
+    else:
+        row = pid
+        start = tl.load(offsets + row).to(tl.int64)
+        stop = tl.load(offsets + row + 1).to(tl.int64)
     if start < stop:
         feature = tl.arange(0, F)
         x = tl.load(a + row * K + feature, feature < K, 0)
@@ -60,15 +67,26 @@ def sampled_dot(a, b, rows, cols):
 
 
 
-def sampled_dot_csr(a, b, offsets, cols):
-    """Compute sampled dots from valid CUDA CSR offsets and column IDs."""
+def sampled_dot_csr(a, b, offsets, cols, *, plan=None):
+    """Compute sampled dots from valid CUDA CSR offsets and column IDs.
+
+    An optional plan must contain the (row, start) tiles for these offsets
+    and a segment size of 16. Rebuild the plan when the offsets change.
+    """
     _validate(a, b, offsets, cols)
     if offsets.numel() != a.shape[0] + 1:
         raise ValueError("Expected one CSR offset per row plus a terminal offset")
+    if plan is not None and (
+        plan.ndim != 2 or plan.shape[1] != 2 or plan.dtype != torch.int32
+        or plan.device != a.device or not plan.is_contiguous()
+    ):
+        raise ValueError("Expected a contiguous CUDA int32 (row, start) tile plan")
     out = torch.empty(cols.shape, device=a.device, dtype=a.dtype)
     if cols.numel():
         with torch.cuda.device(a.device):
-            _sampled_dot_csr[(a.shape[0],)](
-                a, b, offsets, cols, out, a.shape[1], 16, triton.next_power_of_2(a.shape[1])
+            programs = a.shape[0] if plan is None else plan.shape[0]
+            _sampled_dot_csr[(programs,)](
+                a, b, offsets, cols, out, plan, a.shape[1], 16, triton.next_power_of_2(a.shape[1]),
+                plan is not None,
             )
     return out
