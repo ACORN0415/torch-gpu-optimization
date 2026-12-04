@@ -26,11 +26,14 @@ def inputs(m, k, n, dtype):
 
 def check():
     for dtype in (torch.float16, torch.bfloat16):
-        for shape in ((0, 65, 73), (2, 0, 73), (3, 65, 73), (17, 129, 97)):
+        for shape in ((0, 65, 73), (2, 0, 73), (1, 65, 73), (3, 65, 73), (17, 129, 97)):
             args = inputs(*shape, dtype)
             for approximate in ("none", "tanh"):
                 torch.testing.assert_close(linear_gelu(*args, approximate=approximate),
                                            eager(*args, approximate=approximate), rtol=0.012, atol=0.012)
+                if shape[0] == 1:
+                    torch.testing.assert_close(linear_gelu(*args, approximate=approximate, gemv=True),
+                                               eager(*args, approximate=approximate), rtol=0.012, atol=0.012)
     print("FP16/BF16, odd and empty dimensions, and both GELU variants passed.", flush=True)
 
 
@@ -80,6 +83,8 @@ def main():
                     "triton-64x32": partial(linear_gelu, *tensors, **opts, tile_n=64, tile_k=32),
                     "triton-128x64": partial(linear_gelu, *tensors, **opts, tile_n=128, tile_k=64),
                 }
+                if m == 1 and k <= 4096:
+                    methods["triton-gemv"] = partial(linear_gelu, *tensors, **opts, gemv=True)
                 expected = methods["eager"]()
                 errors = {}
                 for name, method in methods.items():
