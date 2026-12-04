@@ -95,7 +95,10 @@ def main():
     parser.add_argument("--fuse-projection", action="store_true")
     parser.add_argument("--fuse-rope", action="store_true")
     parser.add_argument("--fuse-rms-norm", action="store_true")
+    parser.add_argument("--fuse-residual-norm", action="store_true")
     args = parser.parse_args()
+    if args.fuse_residual_norm and not args.fuse_rms_norm:
+        parser.error("Residual fusion requires --fuse-rms-norm")
     if args.fuse_rope and args.mode != "fused":
         parser.error("RoPE fusion requires packed INT8 attention")
     if args.fuse_projection and args.mode == "bf16":
@@ -126,7 +129,7 @@ def main():
             if isinstance(module, PackedInt8Attention):
                 module.fuse_rope = True
     if args.fuse_rms_norm:
-        install_decode_rms_norm(model)
+        install_decode_rms_norm(model, fuse_residual=args.fuse_residual_norm)
     torch.cuda.empty_cache()
     args.out.mkdir(parents=True, exist_ok=True)
     reference_layout = "dynamic" if "dynamic" in args.layouts or "prefix" not in args.layouts else "prefix"
@@ -135,7 +138,8 @@ def main():
                token_sha256=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
                steps=STEPS, check_steps=args.check_steps, reference_layout=reference_layout,
                measured_layouts=args.layouts, fuse_projection=args.fuse_projection,
-               fuse_rope=args.fuse_rope, fuse_rms_norm=args.fuse_rms_norm, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               fuse_rope=args.fuse_rope, fuse_rms_norm=args.fuse_rms_norm,
+               fuse_residual_norm=args.fuse_residual_norm, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
     if args.profile:

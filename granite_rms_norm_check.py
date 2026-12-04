@@ -27,7 +27,16 @@ def main():
             max_rel = torch.maximum(max_rel, (difference / ref.float().abs().clamp_min(1e-8)).amax())
             different += (ref.view(torch.int16) != actual.view(torch.int16)).sum()
             torch.testing.assert_close(actual, ref, atol=0.0, rtol=0.008)
+        for residual, update in zip(inputs[:8].split(1), inputs[8:16].split(1)):
+            for scale in (0.22, 0.1, 1.0):
+                expected = residual + update * scale
+                combined, normalized = fused.add_scaled(residual, update, scale)
+                torch.testing.assert_close(combined.view(torch.int16), expected.view(torch.int16), atol=0, rtol=0)
+                torch.testing.assert_close(normalized, base(expected), atol=0, rtol=0.008)
         torch.testing.assert_close(fused(inputs), base(inputs), atol=0, rtol=0)
+        combined, normalized = fused.add_scaled(inputs, inputs, 0.22)
+        torch.testing.assert_close(combined, inputs + inputs * 0.22, atol=0, rtol=0)
+        torch.testing.assert_close(normalized, base(combined), atol=0, rtol=0)
         print(f"width={width} rows=65 different_bits={different.item()} "
               f"max_abs={max_abs.item()} max_relative={max_rel.item()}", flush=True)
 
