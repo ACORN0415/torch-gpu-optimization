@@ -310,3 +310,5 @@ After preparing the pinned Granite inputs above, run `granite_decode_gemv_test.p
 The [RTX 4090 runtime follow-up](results/rtx4090/granite-gemv/runtime128/README.md) reduced cached decode latency by 14.8–15.5%. At 128 free-running tokens per prompt, 10 of 12 continuations matched grouped W8A16 in full.
 
 On the RTX 4090, `single_token_gemv="ordered"` reused grouped projection accumulation and matched grouped logits on all 1,536 tested teacher-forced positions, while reducing cached decode time by about 15%. [Divergence replay and runtime comparison](results/rtx4090/granite-gemv/parity/README.md)
+
+[RTX 3080 ordered GEMV validation](results/rtx3080/granite-gemv/ordered/README.md) measured an 8.1–9.5% decode latency reduction and matched all 12 greedy continuations at 128 generated tokens.

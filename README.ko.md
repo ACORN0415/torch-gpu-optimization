@@ -307,3 +307,5 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 [RTX 3080 공용 경로 검증](results/rtx3080/granite-gemv/README.md)에서 디코드 지연이 8.1–9.2% 줄었고, 12토큰 자유 생성은 프롬프트 12개 모두 일치했고, 128토큰 생성은 12개 중 11개가 완전히 일치했습니다.
 
 [RTX 4090 런타임 후속 검증](results/rtx4090/granite-gemv/runtime128/README.md)에서 캐시 디코드 지연이 14.8–15.5% 줄었습니다. 프롬프트마다 128토큰을 자유 생성했을 때 12개 중 10개 응답이 기존 grouped W8A16과 끝까지 일치했습니다.
+
+[RTX 3080 ordered GEMV 검증](results/rtx3080/granite-gemv/ordered/README.md)에서 디코드 지연이 8.1–9.5% 줄었고 128토큰 자유 생성은 프롬프트 12개 모두 일치했습니다.

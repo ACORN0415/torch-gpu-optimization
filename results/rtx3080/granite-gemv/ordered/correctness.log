@@ -1,0 +1,1 @@
+Both variants passed FP16/BF16 odd dimensions, changed-route replay, and multi-token fallback.
