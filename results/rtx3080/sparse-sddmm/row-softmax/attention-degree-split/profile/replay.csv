@@ -1,0 +1,6 @@
+trace,calls,kernels_per_call,median_total_kernel_us,block_threads_in_launch_order,registers_per_thread_in_launch_order
+cage12.tar.gz-attention-split32,32,2,478.891,32/128,91/44
+email-Eu-core.txt.gz-attention-split64-v16,32,2,15.250,32/128,112/158
+email-Eu-core.txt.gz-dispatch-spmm,32,2,18.497,128/128,104/40
+p2p-Gnutella31.txt.gz-attention-split16,32,2,89.813,32/128,52/64
+p2p-Gnutella31.txt.gz-attention-w1-v64,32,1,102.279,32,255

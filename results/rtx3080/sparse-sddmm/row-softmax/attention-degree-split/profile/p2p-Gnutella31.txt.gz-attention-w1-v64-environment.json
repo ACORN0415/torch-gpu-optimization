@@ -1,0 +1,92 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 62586,
+  "columns": 62586,
+  "nnz": 147892,
+  "max_degree": 78,
+  "value_width": 64,
+  "phase": 7,
+  "matrix": "p2p-Gnutella31.txt.gz",
+  "profile": "attention-w1-v64",
+  "profile_clock": "graph-gpu",
+  "attention_tiles": {
+    "attention-w1-v16": [
+      1,
+      16
+    ],
+    "attention-w1-v32": [
+      1,
+      32
+    ],
+    "attention-w1-v64": [
+      1,
+      64
+    ],
+    "attention-w2-v16": [
+      2,
+      16
+    ],
+    "attention-w2-v32": [
+      2,
+      32
+    ],
+    "attention-w2-v64": [
+      2,
+      64
+    ],
+    "attention-w4-v16": [
+      4,
+      16
+    ],
+    "attention-w4-v32": [
+      4,
+      32
+    ],
+    "attention-w4-v64": [
+      4,
+      64
+    ]
+  },
+  "attention_splits": {},
+  "bands": [
+    [
+      4,
+      0,
+      2045
+    ],
+    [
+      8,
+      2045,
+      493
+    ],
+    [
+      16,
+      2538,
+      13626
+    ],
+    [
+      32,
+      16164,
+      173
+    ],
+    [
+      64,
+      16337,
+      48
+    ],
+    [
+      128,
+      16385,
+      2
+    ]
+  ],
+  "active_rows": 16387,
+  "row_plan_bytes": 65548,
+  "empty_plan_bytes": 184796,
+  "bucket_prepare_us": 2839.6220004651695,
+  "commit": "fc7b715c47c9f3baeae49bc8a23ba346a89265e0"
+}

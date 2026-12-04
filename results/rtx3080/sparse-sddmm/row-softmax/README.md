@@ -40,3 +40,5 @@ python sparse_row_softmax_bench.py --matrix cage12.tar.gz --phase 1 --out result
 [Attention warp and value tile sweep](attention-tiles/)
 
 [Attention settings on additional SNAP graphs](attention-heldout/)
+
+[Attention degree splitting with separate warp settings](attention-degree-split/)

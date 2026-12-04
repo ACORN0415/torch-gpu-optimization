@@ -1,0 +1,107 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 130228,
+  "columns": 130228,
+  "nnz": 2032536,
+  "max_degree": 33,
+  "value_width": 64,
+  "phase": 1,
+  "matrix": "cage12.tar.gz",
+  "profile": null,
+  "profile_clock": null,
+  "attention_tiles": {
+    "attention-w1-v16": [
+      1,
+      16
+    ],
+    "attention-w1-v32": [
+      1,
+      32
+    ],
+    "attention-w1-v64": [
+      1,
+      64
+    ],
+    "attention-w2-v16": [
+      2,
+      16
+    ],
+    "attention-w2-v32": [
+      2,
+      32
+    ],
+    "attention-w2-v64": [
+      2,
+      64
+    ],
+    "attention-w4-v16": [
+      4,
+      16
+    ],
+    "attention-w4-v32": [
+      4,
+      32
+    ],
+    "attention-w4-v64": [
+      4,
+      64
+    ]
+  },
+  "attention_splits": {
+    "attention-split16": {
+      "boundary": 16,
+      "low_warps": 1,
+      "high_warps": 4,
+      "value_tile": 64,
+      "low_rows": 77684,
+      "high_rows": 52544
+    },
+    "attention-split32": {
+      "boundary": 32,
+      "low_warps": 1,
+      "high_warps": 4,
+      "value_tile": 64,
+      "low_rows": 130180,
+      "high_rows": 48
+    },
+    "attention-split64-v16": {
+      "boundary": 64,
+      "low_warps": 1,
+      "high_warps": 4,
+      "value_tile": 16,
+      "low_rows": 130228,
+      "high_rows": 0
+    }
+  },
+  "bands": [
+    [
+      8,
+      0,
+      8768
+    ],
+    [
+      16,
+      8768,
+      68916
+    ],
+    [
+      32,
+      77684,
+      52496
+    ],
+    [
+      64,
+      130180,
+      48
+    ]
+  ],
+  "active_rows": 130228,
+  "row_plan_bytes": 520912,
+  "empty_plan_bytes": 0,
+  "bucket_prepare_us": 2142.6609891932458,
+  "commit": "94c6753760358198585ecf3c4f63255432a8c31b"
+}

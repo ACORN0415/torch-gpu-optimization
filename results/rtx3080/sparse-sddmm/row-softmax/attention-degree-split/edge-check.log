@@ -1,0 +1,4 @@
+Attention replay, empty rows, odd widths, wide tiled fusion and fallback passed
+torch.float16 bucket and active replay, empty rows and odd feature width passed
+torch.bfloat16 bucket and active replay, empty rows and odd feature width passed
+torch.float32 bucket and active replay, empty rows and odd feature width passed

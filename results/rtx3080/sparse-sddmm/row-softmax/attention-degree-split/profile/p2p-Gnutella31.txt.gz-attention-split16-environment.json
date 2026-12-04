@@ -1,0 +1,80 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 62586,
+  "columns": 62586,
+  "nnz": 147892,
+  "max_degree": 78,
+  "value_width": 64,
+  "phase": 7,
+  "matrix": "p2p-Gnutella31.txt.gz",
+  "profile": "attention-split16",
+  "profile_clock": "graph-gpu",
+  "attention_tiles": {},
+  "attention_splits": {
+    "attention-split16": {
+      "boundary": 16,
+      "low_warps": 1,
+      "high_warps": 4,
+      "value_tile": 64,
+      "low_rows": 16164,
+      "high_rows": 223
+    },
+    "attention-split32": {
+      "boundary": 32,
+      "low_warps": 1,
+      "high_warps": 4,
+      "value_tile": 64,
+      "low_rows": 16337,
+      "high_rows": 50
+    },
+    "attention-split64-v16": {
+      "boundary": 64,
+      "low_warps": 1,
+      "high_warps": 4,
+      "value_tile": 16,
+      "low_rows": 16385,
+      "high_rows": 2
+    }
+  },
+  "bands": [
+    [
+      4,
+      0,
+      2045
+    ],
+    [
+      8,
+      2045,
+      493
+    ],
+    [
+      16,
+      2538,
+      13626
+    ],
+    [
+      32,
+      16164,
+      173
+    ],
+    [
+      64,
+      16337,
+      48
+    ],
+    [
+      128,
+      16385,
+      2
+    ]
+  ],
+  "active_rows": 16387,
+  "row_plan_bytes": 65548,
+  "empty_plan_bytes": 184796,
+  "bucket_prepare_us": 1849.6770062483847,
+  "commit": "fc7b715c47c9f3baeae49bc8a23ba346a89265e0"
+}
