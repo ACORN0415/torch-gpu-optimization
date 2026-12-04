@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+75.5,1641518,32,51297.4,51249.5,50913,51586,182.4,_hybrid_spmm
+24.5,533358,32,16667.4,16704.5,16096,17056,245.2,triton_poi_fused_add_relu_0

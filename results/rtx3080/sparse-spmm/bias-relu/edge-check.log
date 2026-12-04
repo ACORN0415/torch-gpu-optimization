@@ -1,0 +1,4 @@
+torch.float16 mixed or all-empty True epilogue graph replay passed
+torch.bfloat16 mixed or all-empty True epilogue graph replay passed
+torch.float16 mixed or all-empty False epilogue graph replay passed
+torch.bfloat16 mixed or all-empty False epilogue graph replay passed
