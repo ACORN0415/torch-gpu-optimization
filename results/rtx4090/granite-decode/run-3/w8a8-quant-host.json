@@ -1,0 +1,6 @@
+{
+  "mode": "w8a8",
+  "decode_steps": 16,
+  "calls": 768,
+  "summed_cpu_us": 26203.91
+}

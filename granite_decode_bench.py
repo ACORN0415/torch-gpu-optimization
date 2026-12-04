@@ -1,0 +1,187 @@
+"""Measure Granite first-token latency, cached decode, and expert GPU kernels."""
+
+import argparse
+import csv
+import hashlib
+import json
+from pathlib import Path
+from statistics import median
+from time import perf_counter
+from unittest.mock import patch
+
+import pyarrow.parquet as pq
+import torch
+from torch.nn import functional as F
+from torch.profiler import ProfilerActivity, profile, record_function
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from granite_model_bench import ProjectExperts
+from granite_prepare import CORPUS_REV, MODEL_REV
+from moe_quantization import quantize_activation_rows
+
+
+LENGTHS = (128, 512, 2048)
+OFFSETS = (0, 4096, 8192, 12288)
+NEW_TOKENS = 12
+MODES = ("int8", "w8a8", "w8a8-prefill")
+
+
+def set_phase(experts, mode, prefill):
+    expert_mode = "w8a8" if mode == "w8a8" or (mode == "w8a8-prefill" and prefill) else "int8"
+    for expert in experts:
+        expert.mode = expert_mode
+
+
+def prefill(model, prompt):
+    return model(input_ids=prompt, use_cache=True, logits_to_keep=1)
+
+
+def decode(model, token, cache):
+    return model(input_ids=token, past_key_values=cache, use_cache=True, logits_to_keep=1)
+
+
+def timed_trial(model, experts, mode, prompt, targets):
+    set_phase(experts, mode, prefill=True)
+    torch.cuda.synchronize()
+    start = perf_counter()
+    out = prefill(model, prompt)
+    out.logits.argmax(dim=-1)
+    torch.cuda.synchronize()
+    first_ms = (perf_counter() - start) * 1e3
+
+    set_phase(experts, mode, prefill=False)
+    cache = out.past_key_values
+    start = perf_counter()
+    # Use the same forced continuation for every mode, even if greedy choices differ.
+    for index in range(NEW_TOKENS - 1):
+        out = decode(model, targets[:, index:index + 1], cache)
+        out.logits.argmax(dim=-1)
+    torch.cuda.synchronize()
+    return first_ms, (perf_counter() - start) * 1e3 / (NEW_TOKENS - 1)
+
+
+def evaluate(model, experts, mode, prompt, targets):
+    set_phase(experts, mode, prefill=True)
+    out = prefill(model, prompt)
+    cache = out.past_key_values
+    logits = [out.logits]
+    set_phase(experts, mode, prefill=False)
+    for index in range(NEW_TOKENS - 1):
+        out = decode(model, targets[:, index:index + 1], cache)
+        logits.append(out.logits)
+    logits = torch.cat(logits, dim=1).float()
+    nll = F.cross_entropy(logits.flatten(0, 1), targets.flatten()).item()
+    return nll, logits.argmax(dim=-1).flatten().tolist()
+
+
+def profile_decode(model, experts, mode, prompts, out_dir):
+    def profiled_quantize(activations):
+        with record_function("activation_quant_host"):
+            return quantize_activation_rows(activations)
+
+    kernels = {}
+    host_count, host_us = 0, 0.0
+    for prompt, targets in prompts:
+        set_phase(experts, mode, prefill=True)
+        cache = prefill(model, prompt).past_key_values
+        set_phase(experts, mode, prefill=False)
+        decode(model, targets[:, :1], cache)
+        torch.cuda.synchronize()
+        with (patch("moe_forward.quantize_activation_rows", profiled_quantize),
+              profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) as trace):
+            for index in range(1, 5):
+                decode(model, targets[:, index:index + 1], cache).logits.argmax(dim=-1)
+            torch.cuda.synchronize()
+        for event in trace.events():
+            if event.name == "activation_quant_host":
+                if event.device_type == torch.autograd.DeviceType.CPU:
+                    host_count += 1
+                    host_us += event.cpu_time_total
+                continue
+            if event.device_type != torch.autograd.DeviceType.CUDA:
+                continue
+            name = event.name
+            key = (mode, name)
+            count, us = kernels.get(key, (0, 0.0))
+            kernels[key] = (count + 1, us + event.time_range.elapsed_us())
+    steps = 4 * len(prompts)
+    with (out_dir / f"{mode}-kernels.csv").open("w", newline="") as sink:
+        writer = csv.writer(sink, lineterminator="\n")
+        writer.writerow(("mode", "decode_steps", "kernel", "calls", "gpu_us"))
+        for (mode, name), (count, us) in sorted(kernels.items(), key=lambda row: -row[1][1]):
+            writer.writerow((mode, steps, name, count, round(us, 2)))
+    (out_dir / f"{mode}-quant-host.json").write_text(json.dumps(
+        dict(mode=mode, decode_steps=steps, calls=host_count, summed_cpu_us=round(host_us, 2)),
+        indent=2) + "\n")
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--corpus", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--profile", action="store_true")
+    args = parser.parse_args()
+    if args.repeats < 1:
+        parser.error("--repeats must be positive")
+    torch.set_num_threads(2)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
+    tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
+    model = AutoModelForCausalLM.from_pretrained(
+        args.model, dtype=torch.float16, local_files_only=True, attn_implementation="sdpa").eval()
+    if model.config.model_type != "granitemoe" or model.config.hidden_act != "silu":
+        raise ValueError("Expected a Granite SwiGLU MoE checkpoint")
+    experts = []
+    for layer in model.model.layers:
+        moe = layer.block_sparse_moe
+        moe.experts = ProjectExperts(moe.experts, "int8")
+        experts.append(moe.experts)
+    model.cuda()
+    texts = pq.read_table(args.corpus, columns=["text"])["text"].to_pylist()
+    ids = tokenizer("\n".join(t for t in texts if t), add_special_tokens=False, verbose=False)["input_ids"]
+    if len(ids) < max(OFFSETS) + max(LENGTHS) + NEW_TOKENS:
+        raise ValueError("The corpus has too few input tokens")
+    corpus = torch.tensor(ids, device="cuda")
+    args.out.mkdir(parents=True, exist_ok=True)
+    metadata = dict(device=torch.cuda.get_device_name(), torch=str(torch.__version__),
+                    model_revision=MODEL_REV, corpus_revision=CORPUS_REV,
+                    corpus_token_hash=hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest(),
+                    offsets=OFFSETS, lengths=LENGTHS, new_tokens=NEW_TOKENS, repeats=args.repeats)
+    (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    profiles = []
+    quality = []
+    with (args.out / "latency.csv").open("w", newline="") as sink:
+        writer = csv.writer(sink, lineterminator="\n")
+        writer.writerow(("prompt_offset", "prompt_tokens", "repeat", "mode", "first_ms", "decode_ms_per_token"))
+        for length in LENGTHS:
+            for offset in OFFSETS:
+                prompt = corpus[offset:offset + length].unsqueeze(0)
+                targets = corpus[offset + length:offset + length + NEW_TOKENS].unsqueeze(0)
+                if length == 512:
+                    profiles.append((prompt, targets))
+                timings = {mode: [] for mode in MODES}
+                for mode in MODES:
+                    timed_trial(model, experts, mode, prompt, targets)
+                    nll, predictions = evaluate(model, experts, mode, prompt, targets)
+                    quality.append(dict(mode=mode, prompt_offset=offset, prompt_tokens=length,
+                                        nll=nll, argmax=predictions))
+                for repeat in range(args.repeats):
+                    rotation = repeat % len(MODES)
+                    for mode in MODES[rotation:] + MODES[:rotation]:
+                        first, step = timed_trial(model, experts, mode, prompt, targets)
+                        timings[mode].append((first, step))
+                        writer.writerow((offset, length, repeat + 1, mode, round(first, 4), round(step, 4)))
+                for mode, rows in timings.items():
+                    print(length, offset, mode, *(round(median(column), 3) for column in zip(*rows)), flush=True)
+                sink.flush()
+    (args.out / "quality.json").write_text(json.dumps(quality, indent=2) + "\n")
+    if args.profile:
+        for mode in ("int8", "w8a8"):
+            profile_decode(model, experts, mode, profiles, args.out)
+
+
+if __name__ == "__main__":
+    main()
