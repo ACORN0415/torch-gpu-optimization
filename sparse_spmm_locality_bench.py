@@ -118,6 +118,8 @@ def main():
         fractions = (args.empty_percent,) if args.profile else (0, 25, 50, 75, 90)
         layouts = ("random", "tail") if args.empty_layout == "compare" else (args.empty_layout,)
         if args.empty_layout == "compare":
+            if args.phase % 2:
+                layouts = layouts[::-1]
             fractions = (25, 50, 75)
         cases = [(65536, 32768, width, (percent, layout))
                  for width in widths for percent in fractions for layout in layouts]
