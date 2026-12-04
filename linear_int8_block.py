@@ -7,7 +7,8 @@ import triton.language as tl
 
 @triton.jit
 def _block_linear(a, w, sa, sw, out, M: tl.constexpr, N: tl.constexpr,
-                  K: tl.constexpr, G: tl.constexpr, BM: tl.constexpr, BN: tl.constexpr):
+                  K: tl.constexpr, G: tl.constexpr, BM: tl.constexpr, BN: tl.constexpr,
+                  TRANSPOSED_SCALES: tl.constexpr):
     r = tl.program_id(0).to(tl.int64) * BM + tl.arange(0, BM)
     c = tl.program_id(1).to(tl.int64) * BN + tl.arange(0, BN)
     lane = tl.arange(0, 64)
@@ -20,19 +21,23 @@ def _block_linear(a, w, sa, sw, out, M: tl.constexpr, N: tl.constexpr,
             y = tl.load(w + c[:, None] * K + k[None, :], c[:, None] < N, 0)
             partial = tl.dot(x, tl.trans(y), partial)
         sx = tl.load(sa + r * (K // G) + group, r < M, 0)
-        sy = tl.load(sw + c * (K // G) + group, c < N, 0)
+        if TRANSPOSED_SCALES:
+            sy = tl.load(sw + group * N + c, c < N, 0)
+        else:
+            sy = tl.load(sw + c * (K // G) + group, c < N, 0)
         acc += partial.to(tl.float32) * sx[:, None] * sy[None, :]
     tl.store(out + r[:, None] * N + c[None, :], acc, (r[:, None] < M) & (c[None, :] < N))
 
 
-def block_linear(a, w, sa, sw, *, group=128, tile=(32, 64), num_warps=4):
-    """Apply separate FP32 scales to each INT32 dot product over a K group."""
+def block_linear(a, w, sa, sw, *, group=128, tile=(32, 64), num_warps=4, transposed_scales=False):
+    """Apply per-group FP32 scales, optionally storing weight scales group first."""
     if (a.ndim != 2 or w.ndim != 2 or group not in (64, 128, 256)
             or a.shape[1] != w.shape[1] or not a.shape[1] or a.shape[1] % group):
         raise ValueError("Expected matching matrices with a reduction width divisible by the group size")
     m, k = a.shape
     n = w.shape[0]
-    if sa.shape != (m, k // group) or sw.shape != (n, k // group):
+    weight_shape = (k // group, n) if transposed_scales else (n, k // group)
+    if sa.shape != (m, k // group) or sw.shape != weight_shape:
         raise ValueError("Expected one scale per row and reduction group")
     for tensor, dtype in ((a, torch.int8), (w, torch.int8), (sa, torch.float32), (sw, torch.float32)):
         if not tensor.is_cuda or tensor.device != a.device or tensor.dtype != dtype or not tensor.is_contiguous():
@@ -44,6 +49,7 @@ def block_linear(a, w, sa, sw, *, group=128, tile=(32, 64), num_warps=4):
     if m and n:
         with torch.cuda.device(a.device):
             _block_linear[(triton.cdiv(m, bm), triton.cdiv(n, bn))](
-                a, w, sa, sw, out, m, n, k, group, bm, bn, num_warps=num_warps, enable_fp_fusion=False,
+                a, w, sa, sw, out, m, n, k, group, bm, bn, transposed_scales,
+                num_warps=num_warps, enable_fp_fusion=False,
             )
     return out
