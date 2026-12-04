@@ -60,6 +60,21 @@ def check_edges(dtype, use_residual=False):
     graph.replay()
     tol = 0.003 if dtype == torch.float16 else 0.025
     torch.testing.assert_close(out, reference(*args, residual), atol=tol, rtol=tol)
+    if residual is not None:
+        separate = prepare_mlp(a, up, down, up_bias=u, down_bias=v)().add_(residual)
+        torch.testing.assert_close(out.view(torch.int16), separate.view(torch.int16), atol=0, rtol=0)
+        zero_input = a[:, :0].contiguous()
+        zero_weight = down[:, :0].contiguous()
+        negative_zero = torch.full_like(residual, -0.0)
+        zero_result = prepare_linear(zero_input, zero_weight, residual=negative_zero)()
+        torch.testing.assert_close(zero_result.view(torch.int16), torch.zeros_like(zero_result).view(torch.int16),
+                                   atol=0, rtol=0)
+        try:
+            prepare_mlp(a, up, down, up_bias=u, down_bias=v, residual=residual, out=residual)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("MLP accepted an output alias of its residual")
     square = make_inputs((3, 79, 65, 79), dtype)
     try:
         prepare_mlp(*square[:3], up_bias=square[3], down_bias=square[4], out=square[0])

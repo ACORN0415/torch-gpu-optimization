@@ -132,9 +132,9 @@ def prepare_linear(a, weight, *, bias=None, gelu=None, residual=None, tile_n=32,
         if residual is not None:
             def empty_residual():
                 if bias is None:
-                    return output.copy_(residual)
+                    return torch.add(residual, 0.0, out=output)
                 term = bias if gelu is None else torch.nn.functional.gelu(bias, approximate=gelu)
-                return torch.add(residual, term, out=output)
+                return torch.add(term, residual, out=output)
 
             return empty_residual
         if bias is None:
