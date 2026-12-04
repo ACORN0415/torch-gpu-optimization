@@ -50,7 +50,7 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128):
         empty = torch.empty(0, dtype=torch.int32)
         rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff())
         return TilePlan((m, n), len(indices), empty.view(0, 2), empty.view(0, 256),
-                        rows, cols.contiguous(), empty)
+                        rows, cols.clone(memory_format=torch.contiguous_format), empty)
     blocks, maps, rows, columns, dests = [], [], [], [], []
     for block, edges in groups.items():
         if len(edges) >= minimum:
