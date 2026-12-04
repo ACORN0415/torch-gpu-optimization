@@ -34,6 +34,7 @@ SUITES = {
     "baseline": ((32, 2), (64, 2), (256, 4), (1024, 4)),
     "boundary": ((256, 4), (257, 4)),
     "transition": ((384, 4), (512, 4), (768, 4)),
+    "crossover": ((576, 4), (640, 4), (704, 4)),
     "held-out": ((48, 2), (128, 4), (320, 4), (640, 4), (896, 4), (1536, 4)),
 }
 
@@ -103,7 +104,7 @@ def collect(args, vllm_experts=None, vllm_config=None):
                     for name, tile in CONFIGS.items()
                 }
                 picked = None
-                if args.suite in ("boundary", "held-out"):
+                if args.suite in ("boundary", "crossover", "held-out"):
                     methods["auto"] = lambda: moe_forward(a, q1, q2, ids, p, **common, auto_int8_tiles=True)
                     picked = select_int8_tile(device.name, tokens, EXPERTS, HIDDEN, INTERMEDIATE, top_k)
                 if vllm_experts is not None:
