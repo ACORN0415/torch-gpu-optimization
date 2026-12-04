@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import subprocess
+import tempfile
 from pathlib import Path
 from time import perf_counter
 
@@ -22,6 +23,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--phase", type=int, required=True)
+    parser.add_argument("--profile-preparation", choices=("fresh", "cached"))
     args = parser.parse_args()
     torch.set_num_threads(2)
     torch.manual_seed(551 + args.phase)
@@ -34,7 +36,6 @@ def main():
         return cached_attention_window_plan(offsets, columns, shape, cache_dir=directory, **options)
 
     # An empty, unique directory measures a miss without disturbing persistent hits.
-    import tempfile
     with tempfile.TemporaryDirectory() as directory:
         t0 = perf_counter()
         initial = host_cache(directory)
@@ -74,9 +75,21 @@ def main():
     methods = (("packed", packed), ("fresh", fresh), ("cached", reused))
     meta = dict(matrix=args.matrix.name, rows=shape[0], columns=shape[1], edges=columns.numel(),
                 phase=args.phase, gpu=torch.cuda.get_device_name(), torch=str(torch.__version__),
-                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+                profile=args.profile_preparation, commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                 cache_miss_us=miss, plan_bytes=cached.nbytes, selected_edges=cached.covered_edges)
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
+    if args.profile_preparation:
+        prepare = fresh if args.profile_preparation == "fresh" else reused
+        torch.cuda.synchronize()
+        torch.cuda.profiler.start()
+        try:
+            for _ in range(12):
+                run = prepare()
+                torch.cuda.synchronize()
+                del run
+        finally:
+            torch.cuda.profiler.stop()
+        return
     with (args.out / "latency.csv").open("w", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(("phase", "calls", "method", "setup_us", "batch_us", "total_us"))

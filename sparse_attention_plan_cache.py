@@ -14,7 +14,7 @@ from sparse_attention_hybrid import AttentionWindowPlan, make_attention_window_p
 from sparse_row_softmax import RowBuckets
 
 
-_FORMAT = 1
+_FORMAT = 2  # Bump if the plan representation or planner semantics change.
 _TENSORS = ("starts", "columns", "masks", "offsets", "remaining", "row_ids", "empty_rows")
 
 
@@ -29,14 +29,26 @@ def _cache_key(offsets, columns, shape, options):
     return digest.hexdigest()
 
 
+def _payload_digest(metadata, arrays):
+    digest = hashlib.sha256(metadata.encode())
+    for array in arrays:
+        digest.update(json.dumps((array.dtype.str, array.shape)).encode())
+        digest.update(array)
+    return digest.hexdigest()
+
+
 def _read_plan(path, key):
     with np.load(path, allow_pickle=False) as data:
-        meta = json.loads(str(data["metadata"].item()))
-        if meta["key"] != key or meta["format"] != _FORMAT:
+        metadata = data["metadata"].item()
+        meta = json.loads(metadata)
+        if not isinstance(meta, dict) or meta.get("key") != key or meta.get("format") != _FORMAT:
             raise ValueError("Plan cache identity mismatch")
-        starts, columns, masks, offsets, remaining, rows, empty = map(
-            lambda name: torch.from_numpy(data[name]), _TENSORS,
-        )
+        arrays = tuple(data[name] for name in _TENSORS)
+        if any(a.ndim != 1 or not a.flags.c_contiguous for a in arrays):
+            raise ValueError("Invalid cache tensor layout")
+        if data["payload_digest"].item() != _payload_digest(metadata, arrays):
+            raise ValueError("Plan cache payload checksum mismatch")
+        starts, columns, masks, offsets, remaining, rows, empty = map(torch.from_numpy, arrays)
     if any(t.ndim != 1 or t.dtype != torch.int32 for t in (starts, masks, offsets, remaining, rows, empty)):
         raise ValueError("Invalid cache index tensors")
     if columns.ndim != 1 or columns.dtype not in (torch.int16, torch.int32):
@@ -51,10 +63,12 @@ def _write_plan(path, key, plan):
     meta = dict(format=_FORMAT, key=key, shape=plan.shape, covered_edges=plan.covered_edges,
                 tile_groups=plan.tile_groups, bucket_counts=plan.buckets[:3], bands=plan.buckets.bands)
     arrays = {name: tensor.numpy() for name, tensor in zip(_TENSORS, plan._tensors(), strict=True)}
+    metadata = json.dumps(meta)
+    checksum = _payload_digest(metadata, arrays.values())
     with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as stream:
         temporary = Path(stream.name)
         try:
-            np.savez(stream, metadata=np.asarray(json.dumps(meta)), **arrays)
+            np.savez(stream, metadata=np.asarray(metadata), payload_digest=np.asarray(checksum), **arrays)
             stream.close()
             os.replace(temporary, path)
         finally:
@@ -67,7 +81,8 @@ def cached_attention_window_plan(offsets, columns, shape, *, cache_dir, minimum=
 
     Input CSR and planning options determine the cache identity. Plans are
     immutable snapshots. Concurrent misses may build twice but publish whole
-    files. Cache directories should only contain this application's files.
+    files. The checksum detects accidental modification. Cache directories
+    should only contain this application's files. Write failures propagate.
     """
     options = dict(minimum=minimum, key_tile=key_tile, adaptive_keys=adaptive_keys, compact_keys=compact_keys)
     key = _cache_key(offsets, columns, shape, options)
@@ -75,7 +90,7 @@ def cached_attention_window_plan(offsets, columns, shape, *, cache_dir, minimum=
     path = directory / (key + ".npz")
     try:
         return _read_plan(path, key)
-    except (OSError, ValueError, EOFError, KeyError, BadZipFile):
+    except (OSError, ValueError, EOFError, KeyError, TypeError, BadZipFile):
         pass
     plan = make_attention_window_plan(offsets, columns, shape, **options)
     directory.mkdir(parents=True, exist_ok=True)
