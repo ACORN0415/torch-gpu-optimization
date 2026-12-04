@@ -85,7 +85,11 @@ def _tile_sddmm(a, b, blocks, mapping, out, M: tl.constexpr, N: tl.constexpr, K:
 
 
 def sampled_dot_hybrid(a, b, plan):
-    """Sample FP16/BF16 features to FP32 values in the original CSR order."""
+    """Sample FP16/BF16 features to FP32 values in the original CSR order.
+
+    Supply a plan from make_hybrid_plan whose index tensors have not been
+    modified. Its mask structure is fixed for the lifetime of the plan.
+    """
     if (a.ndim != 2 or b.ndim != 2 or (a.shape[0], b.shape[0]) != plan.shape
             or a.shape[1] != b.shape[1] or not 1 <= a.shape[1] <= 1024
             or not a.is_cuda or b.device != a.device or b.dtype != a.dtype

@@ -43,24 +43,27 @@ def _sampled_dot_csr(a, b, offsets, cols, out, plan, K: tl.constexpr, E: tl.cons
             tl.store(out + edge, tl.sum(x[None, :] * y, axis=1), edge < stop)
 
 
-def _validate(a, b, index, cols):
+def _validate(a, b, index, cols, *, low_precision=False):
     if (a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[1]
             or not 1 <= a.shape[1] <= 1024):
         raise ValueError("Expected two matrices with a common feature width in [1, 1024]")
     if index.ndim != 1 or cols.ndim != 1:
         raise ValueError("Expected one-dimensional CSR indices")
-    for tensor, dtype in ((a, torch.float32), (b, torch.float32),
+    allowed = (torch.float32, torch.float16, torch.bfloat16) if low_precision else (torch.float32,)
+    if a.dtype not in allowed or b.dtype != a.dtype:
+        raise ValueError("Expected matching supported feature dtype")
+    for tensor, dtype in ((a, a.dtype), (b, a.dtype),
                           (index, torch.int32), (cols, torch.int32)):
         if tensor.dtype != dtype or not tensor.is_cuda or tensor.device != a.device or not tensor.is_contiguous():
-            raise ValueError("Expected contiguous FP32 features and int32 IDs on the same CUDA device")
+            raise ValueError("Expected contiguous features and int32 IDs on the same CUDA device")
 
 
 def sampled_dot(a, b, rows, cols):
-    """Return one value per supplied pair of valid, precomputed row and column IDs."""
-    _validate(a, b, rows, cols)
+    """Return FP32 sampled dots for valid IDs and matching FP32, FP16 or BF16 features."""
+    _validate(a, b, rows, cols, low_precision=True)
     if rows.shape != cols.shape:
         raise ValueError("Expected matching vectors of CSR row and column IDs")
-    out = torch.empty(rows.shape, device=a.device, dtype=a.dtype)
+    out = torch.empty(rows.shape, device=a.device, dtype=torch.float32)
     if rows.numel():
         with torch.cuda.device(a.device):
             _sampled_dot[(triton.cdiv(rows.numel(), 8),)](

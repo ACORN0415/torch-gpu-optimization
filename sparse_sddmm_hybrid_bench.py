@@ -51,6 +51,13 @@ def check_edges():
     torch.testing.assert_close(result, ref, atol=2e-5, rtol=2e-5)
     empty = make_hybrid_plan(torch.zeros(36, dtype=torch.int32), cols[:0], (35, 35)).to("cuda")
     assert sampled_dot_hybrid(a, b, empty).numel() == 0
+    shifted = cols + 1
+    plan = make_hybrid_plan(offsets, shifted, (35, 41), minimum=64).to("cuda")
+    left = a.half()
+    right = torch.randn((41, 73), device="cuda", dtype=torch.float16)
+    ref = (left[rows].double() * right[shifted.cuda()].double()).sum(1).float()
+    torch.testing.assert_close(sampled_dot_hybrid(left, right, plan), ref, atol=2e-5, rtol=2e-5)
+    torch.testing.assert_close(sampled_dot(left, right, rows.int(), shifted.cuda()), ref, atol=2e-5, rtol=2e-5)
 
 
 @torch.inference_mode()
@@ -58,7 +65,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("hybrid", "triton-edge", "torch-csr"))
+    parser.add_argument("--profile", choices=("hybrid", "triton-edge-bf16", "triton-edge-fp32", "torch-csr"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
@@ -92,7 +99,8 @@ def main():
                 af, bf = a.float(), b.float()
                 methods = {
                     "hybrid": lambda: sampled_dot_hybrid(a, b, plan),
-                    "triton-edge": lambda: sampled_dot(af, bf, rows, cols_gpu),
+                    "triton-edge-bf16": lambda: sampled_dot(a, b, rows, cols_gpu),
+                    "triton-edge-fp32": lambda: sampled_dot(af, bf, rows, cols_gpu),
                     "torch-csr": lambda: torch.sparse.sampled_addmm(mask, af, bf.T, beta=0).values(),
                 }
                 ref = (af[rows].double() * bf[cols_gpu].double()).sum(1).float()
@@ -118,11 +126,11 @@ def main():
                 graphs = {name: capture(call) for name, call in methods.items()}
                 names = tuple(methods)
                 for clock in ("graph-gpu", "eager-wall"):
-                    for repeat in range(6):
+                    for repeat in range(8):
                         i = (repeat + args.phase) % len(names)
                         for name in names[i:] + names[:i]:
                             call = graphs[name].replay if clock == "graph-gpu" else methods[name]
-                            size = plan.nbytes if name == "hybrid" else rows.numel()*4 if name == "triton-edge" else 0
+                            size = plan.nbytes if name == "hybrid" else rows.numel()*4 if name.startswith("triton-edge") else 0
                             writer.writerow((pattern, width, cols.numel(), plan.blocks.shape[0], plan.tail_rows.numel(),
                                              name, clock, repeat + 1, round(sample(call, clock, 12, start, end), 4),
                                              peaks[name], size, prep if name == "hybrid" else 0))
