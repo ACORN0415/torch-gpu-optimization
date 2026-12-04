@@ -188,7 +188,8 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     Set auto_int8_tiles to select tested W8A16 tiles for FP16 activations
     where no tiles are supplied.
     Set activation_int8 to quantize rows dynamically and use INT8 dot products.
-    Set single_token_gemv to opt into ordered W8A16 GEMV for one token.
+    Set single_token_gemv=True for the W8A16 reduction kernel or "ordered"
+    to reuse grouped GEMM accumulation in the one-token path.
     """
     if (a.ndim != 2 or gate_up.ndim != 3 or down.ndim != 3
             or expert_ids.ndim != 2 or expert_ids.shape != probabilities.shape
@@ -241,7 +242,8 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
                         for scale, weight in zip(weight_scales, (gate_up, down)))):
             from granite_decode_gemv import single_token
 
-            return single_token(a, gate_up, down, weight_scales, expert_ids, probabilities)
+            return single_token(a, gate_up, down, weight_scales, expert_ids, probabilities,
+                                ordered=single_token_gemv == "ordered")
         if route is None:
             route = prepare_route(expert_ids, gate_up.shape[0], keep_assignments=fused_combine,
                                   kernel_sort=route_kernel_sort)

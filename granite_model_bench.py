@@ -27,7 +27,7 @@ class ProjectExperts(nn.Module):
         up = original.gate_up_proj.detach().transpose(-1, -2)
         down = original.down_proj.detach().transpose(-1, -2)
         self.mode = mode
-        if mode in ("int8", "w8a8", "gemv"):
+        if mode in ("int8", "w8a8", "gemv", "gemv-ordered"):
             up, up_scale = quantize_expert_weights(up.cuda())
             down, down_scale = quantize_expert_weights(down.cuda())
             self.register_buffer("up_scale", up_scale, persistent=False)
@@ -36,14 +36,14 @@ class ProjectExperts(nn.Module):
         self.register_buffer("down", down, persistent=False)
 
     def forward(self, hidden_states, expert_ids, probabilities):
-        scales = (self.up_scale, self.down_scale) if self.mode in ("int8", "w8a8", "gemv") else None
+        scales = (self.up_scale, self.down_scale) if self.mode in ("int8", "w8a8", "gemv", "gemv-ordered") else None
         return moe_forward(
             hidden_states, self.up, self.down, expert_ids, probabilities,
             fused_swiglu=True, route_kernel_sort=True, weight_scales=scales,
             fused_combine=self.mode == "atomic",
             combine_chunk_cols=256 if self.mode == "chunked" else None,
             activation_int8=self.mode == "w8a8",
-            single_token_gemv=self.mode == "gemv",
+            single_token_gemv="ordered" if self.mode == "gemv-ordered" else self.mode == "gemv",
         )
 
 
