@@ -41,3 +41,5 @@ Reproduce the prefix-view comparison with `granite_qkv_decode_bench.py --mode fu
 [Single-row RMSNorm fusion on the optimized Granite decode path](fused-rms-norm/)
 
 [Fused attention residual and post-attention RMSNorm](fused-residual-norm/)
+
+[MoE residual and next-layer RMSNorm fusion with a matched loop](interlayer-residual-norm/)
