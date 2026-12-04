@@ -5,17 +5,19 @@ import csv
 import json
 import subprocess
 from pathlib import Path
+from time import perf_counter
 
 import torch
 import triton
 
 from grouped_gemm_schedule_bench import capture, sample
-from sparse_row_softmax import csr_row_softmax, sampled_csr_softmax
+from sparse_row_softmax import csr_row_softmax, make_row_buckets, sampled_csr_softmax, sampled_csr_softmax_bucketed
 from sparse_sddmm import sampled_dot, sampled_dot_csr
 from sparse_sddmm_reorder_bench import reference, synthetic
 from sparse_spmm_locality_bench import load_matrix
 
 METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
+BUCKET_METHODS = ("active", "bucketed")
 
 
 def expected_probabilities(a, b, rows, cols, degrees):
@@ -72,8 +74,10 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=METHODS)
+    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS))
+    parser.add_argument("--bucket-sweep", action="store_true")
     args = parser.parse_args()
+    bucket_sweep = args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
     torch.manual_seed(1162 + args.phase)
@@ -88,6 +92,14 @@ def main():
     maximum = degrees.max().item() if degrees.numel() else 0
     if maximum > 512:
         parser.error("This K=64 fusion benchmark supports row degrees up to 512")
+    buckets = None
+    bucket_prepare_us = 0
+    if bucket_sweep:
+        torch.cuda.synchronize()
+        started = perf_counter()
+        buckets = make_row_buckets(offsets).to("cuda")
+        torch.cuda.synchronize()
+        bucket_prepare_us = (perf_counter() - started) * 1e6
     offsets, cols, degrees = offsets.cuda(), cols.cuda(), degrees.cuda()
     a, b = (torch.randn((count, 64), dtype=torch.bfloat16, device="cuda") for count in (m, n))
     scale = a.shape[1]**-0.5
@@ -98,10 +110,19 @@ def main():
             sampled_dot_csr(a, b, offsets, cols, num_warps=2), offsets, maximum, scale=scale),
         "fused": lambda: sampled_csr_softmax(a, b, offsets, cols, maximum),
     }
+    if bucket_sweep:
+        methods.update({
+            "active": lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, buckets, one_tile=True),
+            "bucketed": lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, buckets),
+        })
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
                 phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
                 profile=args.profile,
+                bands=buckets.bands if bucket_sweep else (),
+                active_rows=buckets.row_ids.numel() if bucket_sweep else None,
+                row_plan_bytes=buckets.row_ids.numel() * buckets.row_ids.element_size() if bucket_sweep else 0,
+                bucket_prepare_us=bucket_prepare_us,
                 commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
     expected = expected_probabilities(a, b, rows, cols, degrees)
@@ -132,13 +153,14 @@ def main():
         return
     graphs = {name: capture(method) for name, method in methods.items()}
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    names = tuple(methods)
     with (args.out / "latency.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "clock", "repeat", "us"))
         for clock in ("graph-gpu", "eager-wall"):
-            for repeat in range(2 * len(METHODS)):
-                pivot = (args.phase + repeat) % len(METHODS)
-                for name in METHODS[pivot:] + METHODS[:pivot]:
+            for repeat in range(2 * len(names)):
+                pivot = (args.phase + repeat) % len(names)
+                for name in names[pivot:] + names[:pivot]:
                     run = graphs[name].replay if clock == "graph-gpu" else methods[name]
                     writer.writerow((name, clock, repeat + 1, round(sample(run, clock, 12, start, end), 4)))
     print(meta["matrix"], meta["nnz"], "passed", flush=True)

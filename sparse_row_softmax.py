@@ -1,6 +1,7 @@
 """CSR row probabilities with optional fused sampled dot products."""
 
 from ctypes import c_float
+from typing import NamedTuple
 import math
 
 import torch
@@ -12,8 +13,10 @@ from sparse_sddmm import _validate, sampled_dot_csr
 
 @triton.jit
 def _row_probabilities(a, b, logits, offsets, cols, out, E: tl.constexpr, K: tl.constexpr,
-                       F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr):
+                       F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr, row_ids=None, row_begin=0):
     row = tl.program_id(0).to(tl.int64)
+    if row_ids is not None:
+        row = tl.load(row_ids + row_begin + row).to(tl.int64)
     first = tl.load(offsets + row).to(tl.int64)
     stop = tl.load(offsets + row + 1).to(tl.int64)
     if first < stop:
@@ -67,7 +70,7 @@ def sampled_csr_softmax(a, b, offsets, cols, max_degree):
     """Return scaled sampled-dot softmax in original CSR edge order.
 
     Offsets and columns must form a valid CSR mask, and max_degree must
-    bound every row. Feature width times padded degree is limited to 32768.
+    bound every row. Tiles above 32768 padded elements fall back to two passes.
     """
     _validate(a, b, offsets, cols, low_precision=True)
     if offsets.numel() != a.shape[0] + 1:
@@ -85,3 +88,67 @@ def sampled_csr_softmax(a, b, offsets, cols, max_degree):
                 scale, True, num_warps=4,
             )
     return out
+
+
+class RowBuckets(NamedTuple):
+    row_count: int
+    nnz: int
+    max_degree: int
+    row_ids: torch.Tensor
+    bands: tuple
+
+    def to(self, device):
+        return self._replace(row_ids=self.row_ids.to(device))
+
+
+def make_row_buckets(offsets):
+    """Prepare degree buckets from CPU CSR offsets for a fixed mask."""
+    if (offsets.ndim != 1 or not offsets.numel() or offsets.device.type != "cpu"
+            or offsets.dtype != torch.int32 or offsets.numel() - 1 > torch.iinfo(torch.int32).max
+            or offsets[0].item() != 0 or (offsets[1:] < offsets[:-1]).any().item()):
+        raise ValueError("Expected nondecreasing CPU int32 CSR offsets starting at zero")
+    degrees = offsets.diff()
+    max_degree = degrees.max().item() if degrees.numel() else 0
+    nnz = offsets[-1].item()
+    maximum_tile = _row_tile(max_degree, nnz)
+    left = begin = 0
+    bands, groups = [], []
+    for tile in (4, 8, 16, 32, 64, 128, 256, 512, 1024):
+        tile = min(tile, maximum_tile)
+        rows = torch.nonzero((degrees > left) & (degrees <= tile), as_tuple=True)[0].int()
+        if rows.numel():
+            bands.append((tile, begin, rows.numel()))
+            groups.append(rows)
+            begin += rows.numel()
+        if tile == maximum_tile:
+            break
+        left = tile
+    ids = torch.cat(groups) if groups else torch.empty(0, dtype=torch.int32)
+    return RowBuckets(degrees.numel(), nnz, max_degree, ids, tuple(bands))
+
+
+def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False):
+    """Use active rows from an unchanged plan built for the supplied offsets.
+
+    By default each occupied degree band gets its own launch. one_tile uses
+    one launch for all active rows, with the highest band capacity.
+    """
+    _validate(a, b, offsets, cols, low_precision=True)
+    if (plan.row_count != a.shape[0] or offsets.numel() != plan.row_count + 1 or cols.numel() != plan.nnz
+            or plan.row_ids.ndim != 1 or plan.row_ids.device != a.device
+            or plan.row_ids.dtype != torch.int32 or not plan.row_ids.is_contiguous()):
+        raise ValueError("Expected a matching CUDA row bucket plan")
+    tile = _row_tile(plan.max_degree, plan.nnz)
+    features = triton.next_power_of_2(a.shape[1])
+    if tile * features > 32768:
+        return sampled_csr_softmax(a, b, offsets, cols, plan.max_degree)
+    result = torch.empty(cols.shape, device=a.device, dtype=torch.float32)
+    if plan.nnz:
+        bands = ((tile, 0, plan.row_ids.numel()),) if one_tile else plan.bands
+        with torch.cuda.device(a.device):
+            for bucket_tile, begin, count in bands:
+                _row_probabilities[(count,)](
+                    a, b, None, offsets, cols, result, bucket_tile, a.shape[1], features,
+                    a.shape[1]**-0.5, True, row_ids=plan.row_ids, row_begin=begin, num_warps=4,
+                )
+    return result
