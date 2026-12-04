@@ -1,0 +1,109 @@
+"""Compare row-window Tensor Core SpMM to CUDA-core CSR and PyTorch CSR."""
+
+import argparse
+import csv
+import json
+from pathlib import Path
+import subprocess
+from time import perf_counter
+
+import torch
+
+from grouped_gemm_schedule_bench import capture, sample
+from sparse_spmm import csr_spmm
+from sparse_spmm_hybrid import hybrid_spmm, make_spmm_tiles
+from sparse_spmm_locality_bench import load_matrix
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--matrix", type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--phase", type=int, default=1)
+    parser.add_argument("--width", type=int, default=64)
+    parser.add_argument("--graph-profile", action="store_true")
+    parser.add_argument("--profile", choices=("hybrid", "csr-half", "csr4", "csr2", "torch-csr"))
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    torch.manual_seed(451 + args.phase)
+    torch.set_num_threads(2)
+    if args.matrix:
+        offsets, columns, _, (rows, cols) = load_matrix(args.matrix)
+    else:
+        rows = cols = 8192
+        # Three quarters of windows have 32 shared neighbors. The remaining
+        # windows use dispersed columns so both backends execute.
+        row = torch.arange(rows, dtype=torch.int32)
+        group = row // 16
+        col = torch.arange(32, dtype=torch.int32)
+        column_base = (group % 480)[:, None] * 16
+        shared = column_base + col
+        dispersed = column_base + (row % 16)[:, None] * 32 + col
+        columns = torch.where((group % 4 != 0)[:, None], shared, dispersed).flatten()
+        offsets = torch.arange(rows + 1, dtype=torch.int32) * 32
+    values = torch.randn(columns.numel(), device="cuda", dtype=torch.float16)
+    dense = torch.randn((cols, args.width), device="cuda", dtype=torch.float16)
+    torch.cuda.synchronize()
+    started = perf_counter()
+    plan = make_spmm_tiles(offsets, columns).to("cuda")
+    torch.cuda.synchronize()
+    prepare_us = (perf_counter() - started) * 1e6
+    if args.matrix is None:
+        assert plan.bases.numel() and plan.residual.numel()
+    offsets, columns = offsets.cuda(), columns.cuda()
+    values32, dense32 = values.float(), dense.float()
+    matrix = torch.sparse_csr_tensor(offsets, columns, values32, size=(rows, cols))
+    csr_plan = plan._replace(bases=plan.bases[:0], neighbors=plan.neighbors[:0],
+                             mapping=plan.mapping[:0], residual=torch.arange(rows, device="cuda", dtype=torch.int32))
+    methods = {
+        "hybrid": lambda: hybrid_spmm(offsets, columns, values, dense, plan),
+        "csr-half": lambda: hybrid_spmm(offsets, columns, values, dense, csr_plan),
+        "csr4": lambda: csr_spmm(offsets, columns, values32, dense32),
+        "csr2": lambda: csr_spmm(offsets, columns, values32, dense32, num_warps=2),
+        "torch-csr": lambda: matrix @ dense32,
+    }
+    expected = methods["torch-csr"]()
+    max_error = {}
+    for name, method in methods.items():
+        actual = method()
+        torch.testing.assert_close(actual, expected, atol=1e-4, rtol=2e-5)
+        max_error[name] = (actual - expected).abs().max().item()
+    (args.out / "environment.json").write_text(json.dumps({
+        "gpu": torch.cuda.get_device_name(), "torch": str(torch.__version__),
+        "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        "shape": [rows, cols], "width": args.width, "nnz": columns.numel(), "phase": args.phase,
+        "tc_windows": plan.bases.numel(), "residual_rows": plan.residual.numel(),
+        "tc_edges": (plan.mapping >= 0).sum().item(), "max_error": max_error,
+        "plan_bytes": sum(t.numel() * t.element_size() for t in plan), "prepare_us": prepare_us,
+        "profile": args.profile, "graph_profile": args.graph_profile,
+    }, indent=2) + "\n")
+    if args.profile:
+        callback = methods[args.profile]
+        graph = capture(callback) if args.graph_profile else None
+        run = graph.replay if graph is not None else callback
+        torch.cuda.synchronize()
+        torch.cuda.profiler.start()
+        try:
+            for _ in range(32):
+                run()
+            torch.cuda.synchronize()
+        finally:
+            torch.cuda.profiler.stop()
+        return
+    graphs = {name: capture(method) for name, method in methods.items()}
+    start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    names = tuple(methods)
+    with (args.out / "latency.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(("method", "clock", "repeat", "us"))
+        for clock in ("graph-gpu", "eager-wall"):
+            for repeat in range(12):
+                pivot = (args.phase + repeat) % len(names)
+                for name in names[pivot:] + names[:pivot]:
+                    run = graphs[name].replay if clock == "graph-gpu" else methods[name]
+                    writer.writerow((name, clock, repeat + 1, round(sample(run, clock, 12, start, end), 4)))
+
+
+if __name__ == "__main__":
+    main()
