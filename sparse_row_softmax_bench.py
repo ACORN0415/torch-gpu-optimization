@@ -157,6 +157,7 @@ def main():
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
     parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES))
+    parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
     parser.add_argument("--attention-tile-sweep", action="store_true")
     parser.add_argument("--attention", action="store_true")
     parser.add_argument("--value-width", type=int, default=64)
@@ -237,7 +238,7 @@ def main():
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
                 value_width=args.value_width if attention else None, phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
-                profile=args.profile, attention_tiles={
+                profile=args.profile, profile_clock=args.profile_clock if args.profile else None, attention_tiles={
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
                     for name, (warps, tile) in ATTENTION_TILES.items()
                 } if tile_sweep else {},
@@ -271,11 +272,15 @@ def main():
             writer.writerow((name, max_abs, torch.cuda.max_memory_allocated() - before))
             del output
     if args.profile:
+        run = methods[args.profile]
+        graph = capture(run) if args.profile_clock == "graph-gpu" else None
+        if graph is not None:
+            run = graph.replay
         torch.cuda.synchronize()
         torch.cuda.profiler.start()
         try:
             for _ in range(32):
-                methods[args.profile]()
+                run()
             torch.cuda.synchronize()
         finally:
             torch.cuda.profiler.stop()
