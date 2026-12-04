@@ -15,3 +15,5 @@ Timing is synchronized no-cache prefill and returns the last logits only. The IN
 | Fused INT8 QKV | 68.27 | 69.07 | 68.17 | 2485.18 | 2521.53 |
 
 Run the Granite model benchmark with `--mode smooth --qkv separate` and `--mode smooth --qkv fused`. Run `granite_qkv_parity.py --model <local-model>` for the cache test.
+
+[Cached decode comparison with dynamic, static and append-only layouts](cached-decode/)
