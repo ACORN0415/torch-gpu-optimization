@@ -62,7 +62,9 @@ ATTENTION_ONLINE = {
 
 
 ATTENTION_PARALLEL = {
-    f"attention-parallel{edges}-qk32": edges for edges in (32, 64, 128)
+    **{f"attention-parallel{edges}-qk32": (edges, edges) for edges in (32, 64, 128)},
+    **{f"attention-parallel{edges}-above{cutoff}": (edges, cutoff)
+       for edges in (32, 64) for cutoff in (64, 128, 256) if cutoff > edges},
 }
 
 
@@ -216,7 +218,7 @@ def check_attention_packing():
     print("Packed attention replay, partial bands, mixed degree and empty rows passed", flush=True)
 
 
-def check_online_attention(*, parallel=False):
+def check_online_attention(*, parallel=False, cutoff=None):
     lengths = (0, 1, 17, 65, 513, 0)
     cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
     plan = make_row_buckets(cpu).to("cuda")
@@ -230,7 +232,7 @@ def check_online_attention(*, parallel=False):
     def run():
         return sampled_csr_attention(a, b, values, offsets, columns, plan,
                                      empty_rows=empty, rows_per_cta=4, block_qk=16,
-                                     block_v=16, online_edges=32, parallel_edges=parallel)
+                                     block_v=16, online_edges=32, parallel_edges=parallel, split_above=cutoff)
 
     run()
     graph = torch.cuda.CUDAGraph()
@@ -399,12 +401,12 @@ def main():
                 block_qk=k, online_edges=edges,
             )
         if parallel_sweep:
-            for name, edges in ATTENTION_PARALLEL.items():
-                if f"attention-online{edges}-qk32" in online_tiles:
-                    methods[name] = lambda edges=edges: sampled_csr_attention(
+            for name, (edges, cutoff) in ATTENTION_PARALLEL.items():
+                if triton.next_power_of_2(max(1, maximum)) > cutoff:
+                    methods[name] = lambda edges=edges, cutoff=cutoff: sampled_csr_attention(
                         a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
                         num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64,
-                        block_qk=32, online_edges=edges, parallel_edges=True,
+                        block_qk=32, online_edges=edges, parallel_edges=True, split_above=cutoff,
                     )
         if qk_sweep and args.profile and args.profile not in methods:
             parser.error("The requested QK variant exceeds the fused attention tile limit")

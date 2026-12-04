@@ -215,7 +215,7 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                       TILES: tl.constexpr, R: tl.constexpr, LIMIT: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
                       N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
                       empty_rows, empty_count, active_grid,
-                      ONLINE: tl.constexpr = 0, FULL_V: tl.constexpr = 0, work=None, first_slot=0):
+                      ONLINE: tl.constexpr = 0, FULL_V: tl.constexpr = 0, work=None, first_slot=0, SPLIT_ABOVE: tl.constexpr = 0):
     pid = tl.program_id(0)
     grid_begin = 0
     row_begin = 0
@@ -229,7 +229,7 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                                    R, TILES[band], K, F, N, V, SCALE)
             else:
                 local = pid - grid_begin
-                if work is not None and ONLINE and TILES[band] > ONLINE:
+                if work is not None and TILES[band] > SPLIT_ABOVE:
                     parts: tl.constexpr = TILES[band] // ONLINE
                     index = row_begin + local // parts
                 else:
@@ -238,7 +238,7 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                 start = tl.load(offsets + row).to(tl.int64)
                 stop = tl.load(offsets + row + 1).to(tl.int64)
                 if ONLINE and TILES[band] > ONLINE:
-                    if work is not None:
+                    if work is not None and TILES[band] > SPLIT_ABOVE:
                         _write_attention_partial(
                             a, b, v, cols, work, row, start + (local % parts) * ONLINE,
                             stop, pid - first_slot, ONLINE, K, F, N, FULL_V, SCALE,
@@ -392,7 +392,8 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
 
 
 def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None,
-                          rows_per_cta=1, pack_degree=16, block_qk=None, online_edges=None, parallel_edges=False):
+                          rows_per_cta=1, pack_degree=16, block_qk=None, online_edges=None, parallel_edges=False,
+                          split_above=None):
     """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous FP32 and use the
@@ -412,7 +413,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     online softmax and a full-width value accumulator. It shares a launch
     with ordinary short rows and cannot be combined with split_degree.
     parallel_edges optionally computes long-row tiles in independent CTAs
-    and merges their normalized outputs in a second launch.
+    and merges their normalized outputs in a second launch. split_above
+    restricts parallel splitting to degree bands above that cutoff.
     This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True)
@@ -448,6 +450,10 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         raise ValueError("Expected an online edge tile of 32, 64 or 128")
     if type(parallel_edges) is not bool or (parallel_edges and online_edges is None):
         raise ValueError("Parallel edge tiles require an online edge size")
+    if split_above is not None and (
+        not parallel_edges or type(split_above) is not int or split_above not in (32, 64, 128, 256, 512)
+    ):
+        raise ValueError("Expected a parallel degree cutoff between 32 and 512")
     if online_edges is not None and split_degree is not None:
         raise ValueError("Choose either online edges or degree splitting")
     width = values.shape[1]
@@ -463,6 +469,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         value_tile = min(block_v, value_tile)
     degree_tile = _row_tile(plan.max_degree, plan.nnz)
     online_tile = online_edges if online_edges is not None and degree_tile > online_edges else 0
+    parallel_cutoff = max(online_tile, split_above or 0)
     tile_elements = (online_tile * max(feature_tile, full_value_tile) if online_tile
                      else degree_tile * max(feature_tile, value_tile))
     if tile_elements > 32768:
@@ -485,7 +492,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         first_row = first_slot = 0
         for tile, begin, count in plan.bands:
             packed = rows_per_cta if tile <= pack_limit else 1
-            if parallel_edges and online_tile and tile > online_tile:
+            if parallel_edges and online_tile and tile > parallel_cutoff:
                 if not parts:
                     first_row, first_slot = begin, grid
                 parts.append(tile // online_tile)
@@ -503,7 +510,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                 a, b, values, offsets, cols, out, plan.row_ids, tuple(row_ends), tuple(grid_ends),
                 tuple(tiles), rows_per_cta, pack_limit, a.shape[1], feature_tile, width, value_tile,
                 a.shape[1]**-0.5, empty_rows if zero_tiles else None, empty_count, grid,
-                online_tile, full_value_tile if online_tile else 0, work, first_slot,
+                online_tile, full_value_tile if online_tile else 0, work, first_slot, parallel_cutoff,
                 num_warps=num_warps,
             )
             if parts:
