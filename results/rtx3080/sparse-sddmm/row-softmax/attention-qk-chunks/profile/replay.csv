@@ -1,0 +1,7 @@
+trace,calls,kernels_per_call,median_total_kernel_us,grid_x_in_launch_order,threads_in_launch_order,registers_in_launch_order
+cage12.tar.gz-attention-qk32-w2-v64-d64,32,1,605.231,32557,64,255
+cage12.tar.gz-attention-qk64-w2-v64-d64,32,1,630.620,32557,64,255
+email-Eu-core.txt.gz-attention-qk32-w4-v16-d64,32,1,13.680,303,128,128
+wiki-Vote.txt.gz-attention-qk16-w4-v16-d64,32,1,62.587,1982,128,168
+wiki-Vote.txt.gz-attention-qk32-w4-v16-d64,32,1,66.698,1982,128,255
+wiki-Vote.txt.gz-dispatch-spmm,32,3,77.279,8298/8298/8298,128/128/128,36/45/40

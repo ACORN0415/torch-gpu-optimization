@@ -1,0 +1,4 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+40.1,996691,32,31146.6,30879.5,29344,40320,1880.7,_sampled_dot_csr
+31.3,778933,32,24341.7,24383.5,23423,25440,598.5,_csr_spmm
+28.6,710487,32,22202.7,22192.0,22080,22368,67.1,_row_probabilities

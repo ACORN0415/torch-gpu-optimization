@@ -46,3 +46,5 @@ python sparse_row_softmax_bench.py --matrix cage12.tar.gz --phase 1 --out result
 [Multiple short attention rows per CTA](attention-row-pack/)
 
 [Maximum degree sweep for row packing](attention-pack-limit/)
+
+[QK feature chunks for large-degree CSR attention](attention-qk-chunks/)

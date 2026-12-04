@@ -1,0 +1,122 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 1005,
+  "columns": 1005,
+  "nnz": 25571,
+  "max_degree": 334,
+  "value_width": 64,
+  "phase": 7,
+  "matrix": "email-Eu-core.txt.gz",
+  "profile": "attention-qk32-w4-v16-d64",
+  "profile_clock": "graph-gpu",
+  "attention_tiles": {},
+  "attention_qk_tiles": {
+    "attention-qk16-w2-v64-d32": [
+      16,
+      2,
+      64,
+      32
+    ],
+    "attention-qk32-w2-v64-d32": [
+      32,
+      2,
+      64,
+      32
+    ],
+    "attention-qk64-w2-v64-d32": [
+      64,
+      2,
+      64,
+      32
+    ],
+    "attention-qk16-w2-v64-d64": [
+      16,
+      2,
+      64,
+      64
+    ],
+    "attention-qk32-w2-v64-d64": [
+      32,
+      2,
+      64,
+      64
+    ],
+    "attention-qk64-w2-v64-d64": [
+      64,
+      2,
+      64,
+      64
+    ],
+    "attention-qk16-w4-v16-d64": [
+      16,
+      4,
+      16,
+      64
+    ],
+    "attention-qk32-w4-v16-d64": [
+      32,
+      4,
+      16,
+      64
+    ],
+    "attention-qk64-w4-v16-d64": [
+      64,
+      4,
+      16,
+      64
+    ]
+  },
+  "attention_packs": {},
+  "attention_splits": {},
+  "bands": [
+    [
+      4,
+      0,
+      190
+    ],
+    [
+      8,
+      190,
+      64
+    ],
+    [
+      16,
+      254,
+      131
+    ],
+    [
+      32,
+      385,
+      208
+    ],
+    [
+      64,
+      593,
+      174
+    ],
+    [
+      128,
+      767,
+      85
+    ],
+    [
+      256,
+      852,
+      15
+    ],
+    [
+      512,
+      867,
+      1
+    ]
+  ],
+  "active_rows": 868,
+  "row_plan_bytes": 3472,
+  "empty_plan_bytes": 548,
+  "bucket_prepare_us": 893.5390214901417,
+  "commit": "7552123053ada311f77cafec4a6b315bc798133a"
+}
