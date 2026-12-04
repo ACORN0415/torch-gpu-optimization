@@ -315,3 +315,5 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 [RTX 3080 장기 디코드 검증](results/rtx3080/granite-gemv/ordered/long-decode/README.md)에서 독립 프로세스 3개로 측정한 64·128스텝 디코드 지연은 기존 grouped 경로보다 9.9–11.5% 낮았습니다.
 
 [RTX 3080 Granite 프리필 타일 실험](results/rtx3080/granite-moe/prefill-tiles/README.md)에서 고정 타일이 일부 프롬프트를 개선했습니다. 새 프롬프트에서 자동 선택 경로의 개선은 재현되지 않아 Granite 크기에는 기존 기본 타일을 유지합니다.
+
+[작은 배치 Linear + GELU 검증](results/rtx3080/linear-gelu/README.md)에서는 Triton 융합과 PyTorch eager·고정 shape autotune을 비교했습니다. FP16 한 조건에서 CUDA Graph 지연 개선이 반복됐고, 프로파일링한 조건에서는 컴파일러도 Triton과 동일하게 커널 하나와 출력 버퍼 하나를 사용했습니다.

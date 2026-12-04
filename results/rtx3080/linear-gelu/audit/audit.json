@@ -1,0 +1,181 @@
+[
+  {
+    "m": 1,
+    "k": 1024,
+    "n": 4096,
+    "method": "eager",
+    "peak_extra_bytes": 16384,
+    "output_bytes": 8192,
+    "gpu_events": {
+      "void cutlass::Kernel2<cutlass_80_wmma_tensorop_f16_s161616gemm_f16_16x16_128x1_tn_align8>(cutlass_80_wmma_tensorop_f16_s161616gemm_f16_16x16_128x1_tn_align8::Params)": 1,
+      "void at::native::vectorized_elementwise_kernel<4, at::native::GeluCUDAKernelImpl(at::TensorIteratorBase&, at::native::GeluType)::{lambda()#2}::operator()() const::{lambda()#3}::operator()() const::{lambda(c10::Half)#1}, std::array<char*, 2ul>, false>(int, at::native::GeluCUDAKernelImpl(at::TensorIteratorBase&, at::native::GeluType)::{lambda()#2}::operator()() const::{lambda()#3}::operator()() const::{lambda(c10::Half)#1}, std::array<char*, 2ul>)": 1
+    }
+  },
+  {
+    "m": 1,
+    "k": 1024,
+    "n": 4096,
+    "method": "compile",
+    "peak_extra_bytes": 8192,
+    "output_bytes": 8192,
+    "gpu_events": {
+      "triton_tem_fused_addmm_gelu_t_0": 1
+    }
+  },
+  {
+    "m": 1,
+    "k": 1024,
+    "n": 4096,
+    "method": "triton-32x32",
+    "peak_extra_bytes": 8192,
+    "output_bytes": 8192,
+    "gpu_events": {
+      "_linear_gelu": 1
+    }
+  },
+  {
+    "m": 1,
+    "k": 1024,
+    "n": 4096,
+    "method": "triton-64x32",
+    "peak_extra_bytes": 8192,
+    "output_bytes": 8192,
+    "gpu_events": {
+      "_linear_gelu": 1
+    }
+  },
+  {
+    "m": 1,
+    "k": 1024,
+    "n": 4096,
+    "method": "triton-128x64",
+    "peak_extra_bytes": 8192,
+    "output_bytes": 8192,
+    "gpu_events": {
+      "_linear_gelu": 1
+    }
+  },
+  {
+    "m": 1,
+    "k": 1024,
+    "n": 4096,
+    "method": "triton-gemv",
+    "peak_extra_bytes": 8192,
+    "output_bytes": 8192,
+    "gpu_events": {
+      "_gemv_gelu": 1
+    }
+  },
+  {
+    "m": 8,
+    "k": 1024,
+    "n": 4096,
+    "method": "eager",
+    "peak_extra_bytes": 131072,
+    "output_bytes": 65536,
+    "gpu_events": {
+      "ampere_fp16_s16816gemm_fp16_64x64_sliced1x2_ldg8_relu_f2f_stages_64x6_tn": 1,
+      "void at::native::vectorized_elementwise_kernel<4, at::native::GeluCUDAKernelImpl(at::TensorIteratorBase&, at::native::GeluType)::{lambda()#2}::operator()() const::{lambda()#3}::operator()() const::{lambda(c10::Half)#1}, std::array<char*, 2ul>, false>(int, at::native::GeluCUDAKernelImpl(at::TensorIteratorBase&, at::native::GeluType)::{lambda()#2}::operator()() const::{lambda()#3}::operator()() const::{lambda(c10::Half)#1}, std::array<char*, 2ul>)": 1
+    }
+  },
+  {
+    "m": 8,
+    "k": 1024,
+    "n": 4096,
+    "method": "compile",
+    "peak_extra_bytes": 65536,
+    "output_bytes": 65536,
+    "gpu_events": {
+      "triton_tem_fused_addmm_gelu_t_0": 1
+    }
+  },
+  {
+    "m": 8,
+    "k": 1024,
+    "n": 4096,
+    "method": "triton-32x32",
+    "peak_extra_bytes": 65536,
+    "output_bytes": 65536,
+    "gpu_events": {
+      "_linear_gelu": 1
+    }
+  },
+  {
+    "m": 8,
+    "k": 1024,
+    "n": 4096,
+    "method": "triton-64x32",
+    "peak_extra_bytes": 65536,
+    "output_bytes": 65536,
+    "gpu_events": {
+      "_linear_gelu": 1
+    }
+  },
+  {
+    "m": 8,
+    "k": 1024,
+    "n": 4096,
+    "method": "triton-128x64",
+    "peak_extra_bytes": 65536,
+    "output_bytes": 65536,
+    "gpu_events": {
+      "_linear_gelu": 1
+    }
+  },
+  {
+    "m": 32,
+    "k": 1024,
+    "n": 4096,
+    "method": "eager",
+    "peak_extra_bytes": 524288,
+    "output_bytes": 262144,
+    "gpu_events": {
+      "ampere_fp16_s16816gemm_fp16_64x64_ldg8_relu_f2f_stages_64x6_tn": 1,
+      "void at::native::vectorized_elementwise_kernel<4, at::native::GeluCUDAKernelImpl(at::TensorIteratorBase&, at::native::GeluType)::{lambda()#2}::operator()() const::{lambda()#3}::operator()() const::{lambda(c10::Half)#1}, std::array<char*, 2ul>, false>(int, at::native::GeluCUDAKernelImpl(at::TensorIteratorBase&, at::native::GeluType)::{lambda()#2}::operator()() const::{lambda()#3}::operator()() const::{lambda(c10::Half)#1}, std::array<char*, 2ul>)": 1
+    }
+  },
+  {
+    "m": 32,
+    "k": 1024,
+    "n": 4096,
+    "method": "compile",
+    "peak_extra_bytes": 262144,
+    "output_bytes": 262144,
+    "gpu_events": {
+      "triton_tem_fused_addmm_gelu_t_0": 1
+    }
+  },
+  {
+    "m": 32,
+    "k": 1024,
+    "n": 4096,
+    "method": "triton-32x32",
+    "peak_extra_bytes": 262144,
+    "output_bytes": 262144,
+    "gpu_events": {
+      "_linear_gelu": 1
+    }
+  },
+  {
+    "m": 32,
+    "k": 1024,
+    "n": 4096,
+    "method": "triton-64x32",
+    "peak_extra_bytes": 262144,
+    "output_bytes": 262144,
+    "gpu_events": {
+      "_linear_gelu": 1
+    }
+  },
+  {
+    "m": 32,
+    "k": 1024,
+    "n": 4096,
+    "method": "triton-128x64",
+    "peak_extra_bytes": 262144,
+    "output_bytes": 262144,
+    "gpu_events": {
+      "_linear_gelu": 1
+    }
+  }
+]

@@ -318,3 +318,5 @@ On the RTX 4090, `single_token_gemv="ordered"` reused grouped projection accumul
 [RTX 3080 long decode](results/rtx3080/granite-gemv/ordered/long-decode/README.md) confirmed 9.9–11.5% lower cached decode latency at the 64- and 128-step checkpoints across three fresh processes.
 
 The [RTX 3080 Granite prefill tile study](results/rtx3080/granite-moe/prefill-tiles/README.md) found modest fixed-tile gains on some prompts. Automatic selection did not reproduce them on new prompts, so the Granite shape uses the previous default.
+
+[Small-batch Linear + GELU](results/rtx3080/linear-gelu/README.md) compares a fused Triton prototype with PyTorch eager and fixed-shape autotuned compilation. One FP16 shape showed a repeatable graph latency gain. The compiler matched the prototype's kernel count and output-only allocation in the profiled shapes.
