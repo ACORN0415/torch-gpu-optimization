@@ -90,6 +90,8 @@ def check_cache(model, tokens, length, layout, steps, *, decode=decode_logits):
 def paired_expert_modes(args):
     if not args.paired_experts:
         return ()
+    if args.paired_router_projection:
+        return "direct-fused-router", "direct-fused-router-projection"
     if args.paired_router:
         return "direct-fused-sum", "direct-fused-router"
     if args.paired_sum:
@@ -156,6 +158,8 @@ def main():
     parser.add_argument("--paired-down", action="store_true")
     parser.add_argument("--paired-sum", action="store_true")
     parser.add_argument("--paired-router", action="store_true")
+    parser.add_argument("--paired-router-projection", action="store_true")
+    parser.add_argument("--fuse-router-projection", action="store_true")
     parser.add_argument("--fuse-expert-router", action="store_true")
     parser.add_argument("--fuse-expert-sum", action="store_true")
     parser.add_argument("--fuse-expert-down-weight", action="store_true")
@@ -164,10 +168,12 @@ def main():
     parser.add_argument("--dump-logits", action="store_true")
     parser.add_argument("--interlayer", choices=("off", "control", "fused"), default="off")
     args = parser.parse_args()
-    if (args.paired_gate or args.paired_down or args.paired_sum or args.paired_router) and not args.paired_experts:
+    if (args.paired_gate or args.paired_down or args.paired_sum or args.paired_router or args.paired_router_projection) and not args.paired_experts:
         parser.error("Paired fusion timing requires --paired-experts")
-    if sum((args.paired_gate, args.paired_down, args.paired_sum, args.paired_router)) > 1:
+    if sum((args.paired_gate, args.paired_down, args.paired_sum, args.paired_router, args.paired_router_projection)) > 1:
         parser.error("Select only one paired fusion comparison")
+    if (args.paired_router_projection or args.fuse_router_projection) and not args.fuse_expert_router:
+        parser.error("Router projection fusion requires fused expert selection")
     if (args.paired_router or args.fuse_expert_router) and not args.fuse_expert_sum:
         parser.error("Router fusion requires the fused expert sum")
     if (args.paired_sum or args.fuse_expert_sum) and (
@@ -194,10 +200,11 @@ def main():
     decode = decode_logits
     expert_sum = args.fuse_expert_sum
     fused_router = args.fuse_expert_router
+    router_projection = args.fuse_router_projection
     if args.interlayer != "off":
         def decode(model, step, cache):
             return interlayer_logits(model, step, cache, fuse=args.interlayer == "fused", expert_sum=expert_sum,
-                                     fused_router=fused_router)
+                                     fused_router=fused_router, router_projection=router_projection)
     decode_backend = args.expert_backend
     if decode_backend:
         step_implementation = decode
@@ -257,7 +264,8 @@ def main():
                decode_expert_backend=args.expert_backend or model.config._experts_implementation,
                paired_experts=args.paired_experts, paired_gate=args.paired_gate, paired_down=args.paired_down, paired_sum=args.paired_sum, expert_modes=expert_modes,
                fuse_expert_sum=args.fuse_expert_sum, paired_router=args.paired_router,
-               fuse_expert_router=args.fuse_expert_router,
+               fuse_expert_router=args.fuse_expert_router, paired_router_projection=args.paired_router_projection,
+               fuse_router_projection=args.fuse_router_projection,
                fuse_expert_gate=args.fuse_expert_gate, fuse_expert_down_weight=args.fuse_expert_down_weight, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
@@ -265,13 +273,14 @@ def main():
         experts = [module for module in model.modules() if isinstance(module, DirectExperts)]
 
         def select(mode):
-            nonlocal decode_backend, expert_sum, fused_router
-            expert_sum = mode in ("direct-fused-sum", "direct-fused-router")
-            fused_router = mode == "direct-fused-router"
+            nonlocal decode_backend, expert_sum, fused_router, router_projection
+            expert_sum = mode in ("direct-fused-sum", "direct-fused-router", "direct-fused-router-projection")
+            fused_router = mode in ("direct-fused-router", "direct-fused-router-projection")
+            router_projection = mode == "direct-fused-router-projection"
             decode_backend = "grouped_mm" if mode == "grouped_mm" else "batched_mm"
             for expert in experts:
-                expert.enabled = mode in ("direct", "direct-fused-gate", "direct-fused-down", "direct-fused-sum", "direct-fused-router")
-                expert.fuse_gate = mode in ("direct-fused-gate", "direct-fused-down", "direct-fused-sum", "direct-fused-router")
+                expert.enabled = mode in ("direct", "direct-fused-gate", "direct-fused-down", "direct-fused-sum", "direct-fused-router", "direct-fused-router-projection")
+                expert.fuse_gate = mode in ("direct-fused-gate", "direct-fused-down", "direct-fused-sum", "direct-fused-router", "direct-fused-router-projection")
                 expert.fuse_down_weight = mode in ("direct-fused-down", "direct-fused-sum", "direct-fused-router")
 
         paired_experts(model, ids, args.out, decode, select, expert_modes)

@@ -5,7 +5,7 @@ import triton
 import triton.language as tl
 from transformers.models.granitemoe.modeling_granitemoe import GraniteMoeDecoderLayer, GraniteMoeRMSNorm
 
-from granite_router import select_experts
+from granite_router import project_and_select, select_experts
 
 
 @triton.jit
@@ -121,7 +121,7 @@ class ResidualNormDecoder(GraniteMoeDecoderLayer):
         )
         return residual + moe * self.residual_multiplier
 
-    def residual_components(self, hidden_states, normalized, *, expert_rows=False, fused_router=False,
+    def residual_components(self, hidden_states, normalized, *, expert_rows=False, fused_router=False, router_projection=False,
                             **attention_kwargs):
         update, _ = self.self_attn(hidden_states=normalized, **attention_kwargs)
         residual, normalized = self.post_attention_layernorm.add_scaled(
@@ -130,7 +130,9 @@ class ResidualNormDecoder(GraniteMoeDecoderLayer):
         if expert_rows:
             moe = self.block_sparse_moe
             flat = normalized.reshape(1, -1)
-            if fused_router:
+            if router_projection:
+                ids, probabilities = project_and_select(flat, moe.router.weight, moe.router.top_k)
+            elif fused_router:
                 logits = torch.nn.functional.linear(flat, moe.router.weight)
                 ids, probabilities = select_experts(logits, moe.router.top_k)
             else:
