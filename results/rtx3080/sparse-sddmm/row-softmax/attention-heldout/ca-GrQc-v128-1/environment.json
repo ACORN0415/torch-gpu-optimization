@@ -1,0 +1,90 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 26197,
+  "columns": 26197,
+  "nnz": 28980,
+  "max_degree": 81,
+  "value_width": 128,
+  "phase": 1,
+  "matrix": "ca-GrQc.txt.gz",
+  "profile": null,
+  "attention_tiles": {
+    "attention-w1-v16": [
+      1,
+      16
+    ],
+    "attention-w1-v32": [
+      1,
+      32
+    ],
+    "attention-w1-v64": [
+      1,
+      64
+    ],
+    "attention-w2-v16": [
+      2,
+      16
+    ],
+    "attention-w2-v32": [
+      2,
+      32
+    ],
+    "attention-w2-v64": [
+      2,
+      64
+    ],
+    "attention-w4-v16": [
+      4,
+      16
+    ],
+    "attention-w4-v32": [
+      4,
+      32
+    ],
+    "attention-w4-v64": [
+      4,
+      64
+    ]
+  },
+  "bands": [
+    [
+      4,
+      0,
+      3585
+    ],
+    [
+      8,
+      3585,
+      821
+    ],
+    [
+      16,
+      4406,
+      471
+    ],
+    [
+      32,
+      4877,
+      236
+    ],
+    [
+      64,
+      5113,
+      120
+    ],
+    [
+      128,
+      5233,
+      9
+    ]
+  ],
+  "active_rows": 5242,
+  "row_plan_bytes": 20968,
+  "empty_plan_bytes": 83820,
+  "bucket_prepare_us": 1799.6449896600097,
+  "commit": "adbfb6407bc8a2115bf133bd21485964590823e9"
+}

@@ -1,0 +1,101 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 1005,
+  "columns": 1005,
+  "nnz": 25571,
+  "max_degree": 334,
+  "value_width": 64,
+  "phase": 7,
+  "matrix": "email-Eu-core.txt.gz",
+  "profile": "attention-w2-v64",
+  "profile_clock": "graph-gpu",
+  "attention_tiles": {
+    "attention-w1-v16": [
+      1,
+      16
+    ],
+    "attention-w1-v32": [
+      1,
+      32
+    ],
+    "attention-w1-v64": [
+      1,
+      64
+    ],
+    "attention-w2-v16": [
+      2,
+      16
+    ],
+    "attention-w2-v32": [
+      2,
+      32
+    ],
+    "attention-w2-v64": [
+      2,
+      64
+    ],
+    "attention-w4-v16": [
+      4,
+      16
+    ],
+    "attention-w4-v32": [
+      4,
+      32
+    ],
+    "attention-w4-v64": [
+      4,
+      64
+    ]
+  },
+  "bands": [
+    [
+      4,
+      0,
+      190
+    ],
+    [
+      8,
+      190,
+      64
+    ],
+    [
+      16,
+      254,
+      131
+    ],
+    [
+      32,
+      385,
+      208
+    ],
+    [
+      64,
+      593,
+      174
+    ],
+    [
+      128,
+      767,
+      85
+    ],
+    [
+      256,
+      852,
+      15
+    ],
+    [
+      512,
+      867,
+      1
+    ]
+  ],
+  "active_rows": 868,
+  "row_plan_bytes": 3472,
+  "empty_plan_bytes": 548,
+  "bucket_prepare_us": 879.4729947112501,
+  "commit": "b244a7df1976a70b880ddea35edc743993413633"
+}

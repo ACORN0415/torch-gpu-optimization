@@ -1,0 +1,91 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 68746,
+  "columns": 68746,
+  "nnz": 51971,
+  "max_degree": 65,
+  "value_width": 64,
+  "phase": 2,
+  "matrix": "ca-HepTh.txt.gz",
+  "profile": null,
+  "profile_clock": null,
+  "attention_tiles": {
+    "attention-w1-v16": [
+      1,
+      16
+    ],
+    "attention-w1-v32": [
+      1,
+      32
+    ],
+    "attention-w1-v64": [
+      1,
+      64
+    ],
+    "attention-w2-v16": [
+      2,
+      16
+    ],
+    "attention-w2-v32": [
+      2,
+      32
+    ],
+    "attention-w2-v64": [
+      2,
+      64
+    ],
+    "attention-w4-v16": [
+      4,
+      16
+    ],
+    "attention-w4-v32": [
+      4,
+      32
+    ],
+    "attention-w4-v64": [
+      4,
+      64
+    ]
+  },
+  "bands": [
+    [
+      4,
+      0,
+      6418
+    ],
+    [
+      8,
+      6418,
+      1778
+    ],
+    [
+      16,
+      8196,
+      1100
+    ],
+    [
+      32,
+      9296,
+      498
+    ],
+    [
+      64,
+      9794,
+      82
+    ],
+    [
+      128,
+      9876,
+      1
+    ]
+  ],
+  "active_rows": 9877,
+  "row_plan_bytes": 39508,
+  "empty_plan_bytes": 235476,
+  "bucket_prepare_us": 1990.5020017176867,
+  "commit": "b244a7df1976a70b880ddea35edc743993413633"
+}
