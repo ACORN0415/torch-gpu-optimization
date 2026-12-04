@@ -1,0 +1,5 @@
+two-pass fallback: BF16 Graph replay matches cast within BF16 rounding tolerance
+online: BF16 Graph replay matches cast within BF16 rounding tolerance
+parallel: BF16 Graph replay matches cast within BF16 rounding tolerance
+compact: BF16 Graph replay matches cast within BF16 rounding tolerance
+Zero-width output and segmented output guard passed

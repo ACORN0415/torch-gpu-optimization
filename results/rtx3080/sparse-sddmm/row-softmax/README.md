@@ -58,3 +58,5 @@ python sparse_row_softmax_bench.py --matrix cage12.tar.gz --phase 1 --out result
 [Exact edge slots for parallel attention](attention-compact/)
 
 [Native BF16 V in CSR attention and SpMM](attention-bf16-values/)
+
+[Direct BF16 output storage in CSR attention](attention-bf16-output/)
