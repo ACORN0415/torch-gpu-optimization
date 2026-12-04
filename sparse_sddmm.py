@@ -111,15 +111,24 @@ def make_compact_rows(offsets, *, edges_per_program=32):
     rows = torch.arange(row_count, dtype=torch.int32).repeat_interleave(counts, output_size=offsets[-1].item())
     if not rows.numel():
         return CompactRows(row_count, edges_per_program, rows, None)
-    bases = rows[::edges_per_program].contiguous().clone()
-    edge_tiles = torch.arange(rows.numel(), dtype=torch.int64).div(edges_per_program, rounding_mode="floor")
-    delta = rows - bases[edge_tiles]
-    maximum = delta.max().item()
-    if maximum <= 255:
-        return CompactRows(row_count, edges_per_program, delta.to(torch.uint8), bases)
-    if maximum <= 65535:
-        return CompactRows(row_count, edges_per_program, delta.to(torch.uint16), bases)
-    return CompactRows(row_count, edges_per_program, rows, None)
+    bases = rows[::edges_per_program].clone(memory_format=torch.contiguous_format)
+    complete, remainder = divmod(rows.numel(), edges_per_program)
+    complete_end = complete * edges_per_program
+    tiles = rows[:complete_end].view(complete, edges_per_program)
+    # CSR rows are nondecreasing. Only the last row of each tile
+    # is needed to choose an encoding before mutating the owned row vector.
+    largest = (tiles[:, -1] - bases[:complete]).max().item() if complete else 0
+    if remainder:
+        largest = max(largest, rows[-1].item() - bases[-1].item())
+    if largest > 65535:
+        return CompactRows(row_count, edges_per_program, rows, None)
+
+    tiles.sub_(bases[:complete, None])
+    if remainder:
+        rows[complete_end:].sub_(bases[-1])
+    dtype = torch.uint8 if largest <= 255 else torch.uint16
+    return CompactRows(row_count, edges_per_program, rows.to(dtype), bases)
+
 
 
 def sampled_dot_compact(a, b, plan, cols, *, num_warps=2):
