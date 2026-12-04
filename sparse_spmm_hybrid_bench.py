@@ -33,13 +33,16 @@ def main():
     }
     tail_configs = {f"tail-w{warps}-n{tile}": (warps, tile)
                     for warps, tile in ((4, 32), (2, 64), (4, 64), (2, 128))}
+    output_modes = ("out16-w4-n64", "out32-w4-n64", "out16-w2-n128", "out32-w2-n128",
+                    "out16-copy-w4-n64", "out16-sum-w4-n64", "contiguous-sum-w4-n64")
+    parser.add_argument("--output-pitch-sweep", action="store_true")
     parser.add_argument("--tail-sweep", action="store_true")
     parser.add_argument("--pitch-sweep", action="store_true")
     parser.add_argument("--channel-sweep", action="store_true")
     parser.add_argument("--fill-sweep", action="store_true")
     parser.add_argument("--split-sweep", action="store_true")
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs, *pitch_configs, "pitch16-copy-w4-n32", *tail_configs))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs, *pitch_configs, "pitch16-copy-w4-n32", *tail_configs, *output_modes))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -78,7 +81,8 @@ def main():
     if args.matrix is None:
         assert plan.bases.numel() and plan.residual.numel()
     pitch_sweep = args.pitch_sweep or args.profile in (*pitch_configs, "pitch16-copy-w4-n32")
-    tail_sweep = args.tail_sweep or args.profile in tail_configs
+    output_sweep = args.output_pitch_sweep or args.profile in output_modes
+    tail_sweep = output_sweep or args.tail_sweep or args.profile in tail_configs
     channel_sweep = tail_sweep or pitch_sweep or args.channel_sweep or args.profile in channel_configs
     fill_plan = None
     fill_prepare_us = None
@@ -170,12 +174,24 @@ def main():
         methods["pitch16-copy-w4-n32"] = lambda: hybrid_spmm(
             offsets, columns, values, make_pitched(16), fill_plan, num_warps=4, block_n=32,
         )
+    if output_sweep:
+        def output_run(alignment, warps=4, tile=64):
+            return hybrid_spmm(offsets, columns, values, dense, fill_plan, num_warps=warps,
+                               block_n=tile, small_tail=True, output_alignment=alignment)
+
+        for alignment in (16, 32):
+            methods[f"out{alignment}-w4-n64"] = lambda alignment=alignment: output_run(alignment)
+            methods[f"out{alignment}-w2-n128"] = lambda alignment=alignment: output_run(alignment, 2, 128)
+        methods["out16-copy-w4-n64"] = lambda: output_run(16).contiguous()
+        methods["out16-sum-w4-n64"] = lambda: output_run(16).sum(dim=1)
+        methods["contiguous-sum-w4-n64"] = lambda: output_run(1).sum(dim=1)
     expected = methods["torch-csr"]()
     max_error = {}
     for name, method in methods.items():
         actual = method()
-        torch.testing.assert_close(actual, expected, atol=1e-4, rtol=2e-5)
-        max_error[name] = (actual - expected).abs().max().item()
+        reference = expected.sum(dim=1) if "-sum-" in name else expected
+        torch.testing.assert_close(actual, reference, atol=2e-4 if "-sum-" in name else 1e-4, rtol=2e-5)
+        max_error[name] = (actual - reference).abs().max().item()
     (args.out / "environment.json").write_text(json.dumps({
         "gpu": torch.cuda.get_device_name(), "torch": str(torch.__version__),
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -202,6 +218,11 @@ def main():
                         "copy_batch_us_per_call": copy_us[alignment]}
             for alignment, tensor in pitched.items()
         },
+        "output_storage": {
+            alignment: {"stride": (args.width + alignment - 1) // alignment * alignment,
+                        "bytes": rows * ((args.width + alignment - 1) // alignment * alignment) * 4}
+            for alignment in (1, 16, 32)
+        } if output_sweep else {},
         "profile": args.profile, "graph_profile": args.graph_profile,
     }, indent=2) + "\n")
     if args.profile:

@@ -7,12 +7,12 @@ import triton.language as tl
 
 @triton.jit
 def _store_spmm_zeros(tile, out, empty_rows, count, N: tl.constexpr,
-                    row_tile: tl.constexpr, col_tile: tl.constexpr):
+                    row_tile: tl.constexpr, col_tile: tl.constexpr, out_stride: tl.constexpr = None):
     col_tiles = tl.cdiv(N, col_tile)
     i = (tile // col_tiles).to(tl.int64) * row_tile + tl.arange(0, row_tile)
     n = (tile % col_tiles) * col_tile + tl.arange(0, col_tile)
     row = tl.load(empty_rows + i, i < count, 0).to(tl.int64)
-    tl.store(out + row[:, None] * N + n[None, :], 0,
+    tl.store(out + row[:, None] * (N if out_stride is None else out_stride) + n[None, :], 0,
              (i[:, None] < count) & (n[None, :] < N))
 
 
@@ -24,7 +24,7 @@ def _zero_spmm_rows(out, empty_rows, count, N: tl.constexpr,
 
 @triton.jit
 def _compute_spmm_tile(tile, row_ptr, cols, values, dense, out, segments, row_order, width, N: tl.constexpr,
-              block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr, ordered: tl.constexpr):
+              block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr, ordered: tl.constexpr, out_stride: tl.constexpr = None):
     tiles = tl.cdiv(N, block_n)
     pid = tile // tiles
     channel_tile = tile % tiles
@@ -50,7 +50,7 @@ def _compute_spmm_tile(tile, row_ptr, cols, values, dense, out, segments, row_or
                     (entry[:, None] < stop) & (channels[None, :] < N), 0).to(tl.float32)
         accumulator += value[:, None] * x
     result = tl.sum(accumulator, axis=0)
-    address = out + row.to(tl.int64) * N + channels
+    address = out + row.to(tl.int64) * (N if out_stride is None else out_stride) + channels
     if segment_size:
         if split:
             tl.atomic_add(address, result, channels < N, sem="relaxed")
