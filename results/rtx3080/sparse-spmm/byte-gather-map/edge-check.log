@@ -1,0 +1,2 @@
+torch.float16 exact decoded indices; replay max absolute error 1.9073486328125e-06
+torch.bfloat16 exact decoded indices; replay max absolute error 9.5367431640625e-07
