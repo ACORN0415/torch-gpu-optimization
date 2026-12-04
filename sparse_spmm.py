@@ -6,8 +6,8 @@ import triton.language as tl
 
 
 @triton.jit
-def _csr_spmm(row_ptr, cols, values, dense, out, segments, width, N: tl.constexpr,
-              block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr):
+def _csr_spmm(row_ptr, cols, values, dense, out, segments, row_order, width, N: tl.constexpr,
+              block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr, ordered: tl.constexpr):
     tiles = tl.cdiv(N, block_n)
     pid = tl.program_id(0) // tiles
     channel_tile = tl.program_id(0) % tiles
@@ -19,7 +19,7 @@ def _csr_spmm(row_ptr, cols, values, dense, out, segments, width, N: tl.constexp
         row_end = tl.load(row_ptr + row + 1).to(tl.int64)
         stop = tl.where(split, tl.minimum(row_end, start + segment_size), row_end)
     else:
-        row = pid
+        row = tl.load(row_order + pid) if ordered else pid
         start = tl.load(row_ptr + row).to(tl.int64)
         stop = tl.load(row_ptr + row + 1).to(tl.int64)
     channels = channel_tile * block_n + tl.arange(0, block_n)
@@ -61,11 +61,13 @@ def make_segment_plan(offsets, size, *, long_rows_only=False):
 
 
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
-             block_k=8, num_warps=4):
+             block_k=8, num_warps=4, row_order=None):
     """Multiply valid GPU CSR by a contiguous FP32 dense matrix, forward only.
 
     Indices and offsets must satisfy CSR invariants. A segment plan must be
     built for the same offsets and segment_size and refreshed if they change.
+    An optional row_order is a CUDA int32 permutation of the output rows,
+    used only for the unsegmented path.
     Split rows use nondeterministic FP32 atomics. Deterministic mode uses row tiles.
     """
     if (offsets.ndim != 1 or columns.ndim != 1 or columns.shape != values.shape or dense.ndim != 2
@@ -81,15 +83,20 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
             or type(num_warps) is not int or num_warps not in (1, 2, 4)
             or (segment_size and (block_k, num_warps) != (8, 4))):
         raise ValueError("Unsupported SpMM tile or warp count")
+    rows, width = offsets.numel() - 1, dense.shape[1]
+    if row_order is not None and (
+        segment_size or row_order.shape != (rows,) or row_order.dtype != torch.int32
+        or row_order.device != dense.device or not row_order.is_contiguous()
+    ):
+        raise ValueError("Expected a contiguous CUDA int32 row permutation for unsegmented SpMM")
     if segment_size and torch.are_deterministic_algorithms_enabled():
         segments, segment_size = None, 0
-    rows, width = offsets.numel() - 1, dense.shape[1]
     out = dense.new_zeros((rows, width)) if segment_size else dense.new_empty((rows, width))
     programs = segments.shape[0] if segment_size else rows
     if programs and width:
         with torch.cuda.device(dense.device):
             _csr_spmm[(programs * triton.cdiv(width, 64),)](
-                offsets, columns, values, dense, out, segments, dense.stride(0), width, 64, block_k,
-                segment_size, num_warps=num_warps,
+                offsets, columns, values, dense, out, segments, row_order, dense.stride(0), width, 64, block_k,
+                segment_size, row_order is not None, num_warps=num_warps,
             )
     return out
