@@ -1,0 +1,1 @@
+SM86 PTX: mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32

@@ -14,3 +14,5 @@ Eager incremental peak allocations tracked by PyTorch were 0.25–0.36 MiB for T
 The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the cuSPARSE SDDMM kernel, two copies and a fill per call. Triton uses one sampled-dot kernel. Graph replay passed with changed features and edge IDs. Edge checks cover feature widths 1, 73 and 1024, and zero edges. The launcher selects the tensor's CUDA device. This machine has one GPU, so cross-device behavior remains unmeasured.
 
 [Follow-up comparison of direct CSR offsets and compact tile plans](offset-scheduling/)
+
+[Tensor Core tiles and SIMT tails with matched BF16 inputs](tensor-core-hybrid/)
