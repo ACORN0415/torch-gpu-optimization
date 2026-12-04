@@ -23,6 +23,7 @@ class DecodeRMSNorm(GraniteMoeRMSNorm):
         torch.nn.Module.__init__(self)
         self.weight = original.weight
         self.variance_epsilon = original.variance_epsilon
+        self.train(original.training)
 
     def forward(self, hidden_states):
         width = self.weight.numel()

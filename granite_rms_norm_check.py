@@ -12,7 +12,8 @@ def main():
     for width in (73, 1024, 8192):
         base = GraniteMoeRMSNorm(width).to(device="cuda", dtype=torch.bfloat16)
         base.weight.copy_(torch.rand_like(base.weight) + 0.5)
-        fused = DecodeRMSNorm(base)
+        fused = DecodeRMSNorm(base.eval())
+        assert fused.training == base.training
         max_abs = torch.zeros((), device="cuda")
         max_rel = torch.zeros((), device="cuda")
         different = torch.zeros((), device="cuda", dtype=torch.int64)
