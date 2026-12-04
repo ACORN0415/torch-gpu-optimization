@@ -35,3 +35,5 @@ Reproduce the prefix-view comparison with `granite_qkv_decode_bench.py --mode fu
 [Single-launch K/V append comparison and direct buffer validation](fused-kv-copy/)
 
 [Fused single-row quantization and projection on cached Granite decode](fused-single-projection/)
+
+[Fused single-token RoPE with exact BF16 output comparison](fused-rope/)
