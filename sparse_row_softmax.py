@@ -158,11 +158,64 @@ def _write_online_row(a, b, v, cols, out, row, start, stop,
 
 
 @triton.jit
+def _write_attention_partial(a, b, v, cols, work, row, first, stop, slot,
+                             E: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
+                             N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr):
+    edges = first + tl.arange(0, E)
+    valid = edges < stop
+    col = tl.load(cols + edges, valid, 0).to(tl.int64)
+    score = tl.full((E,), 0, tl.float32)
+    for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
+        feature = block * F + tl.arange(0, F)
+        query = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
+        keys = tl.load(b + col[:, None] * K + feature[None, :],
+                       valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
+        score += tl.sum(query[None, :] * keys, axis=1)
+    score = tl.where(valid, score * SCALE, -float("inf"))
+    maximum = tl.max(score, axis=0)
+    # Padded slots have no mass and write zero for every channel.
+    weights = tl.exp(score - tl.where(first < stop, maximum, 0.0))
+    mass = tl.sum(weights, axis=0)
+    channels = tl.arange(0, V)
+    values = tl.load(v + col[:, None] * N + channels[None, :],
+                     valid[:, None] & (channels[None, :] < N), 0)
+    result = tl.sum((weights / tl.where(mass > 0, mass, 1.0))[:, None] * values, axis=0)
+    base = work + slot.to(tl.int64) * (N + 2)
+    tl.store(base, maximum)
+    tl.store(base + 1, mass)
+    tl.store(base + 2 + channels, result, channels < N)
+
+
+@triton.jit
+def _merge_attention_partials(work, row_ids, out, row_ends, grid_ends, first_row, first_slot,
+                              PARTS: tl.constexpr, N: tl.constexpr, V: tl.constexpr):
+    pid = tl.program_id(0) + first_row
+    begin = first_row
+    slot_begin = first_slot
+    for band in tl.static_range(len(PARTS)):
+        end = row_ends[band]
+        if (pid >= begin) & (pid < end):
+            slots = slot_begin - first_slot + (pid - begin).to(tl.int64) * PARTS[band]
+            base = work + (slots + tl.arange(0, PARTS[band])) * (N + 2)
+            maximum = tl.load(base)
+            mass = tl.load(base + 1)
+            weights = tl.exp(maximum - tl.max(maximum, axis=0)) * mass
+            probability = weights / tl.sum(weights, axis=0)
+            channels = tl.arange(0, V)
+            values = tl.load(base[:, None] + 2 + channels[None, :], channels[None, :] < N, 0)
+            result = tl.sum(probability[:, None] * values, axis=0)
+            row = tl.load(row_ids + pid).to(tl.int64)
+            tl.store(out + row * N + channels, result, channels < N)
+        begin = end
+        slot_begin = grid_ends[band]
+
+
+@triton.jit
 def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                       TILES: tl.constexpr, R: tl.constexpr, LIMIT: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
                       N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
                       empty_rows, empty_count, active_grid,
-                      ONLINE: tl.constexpr = 0, FULL_V: tl.constexpr = 0):
+                      ONLINE: tl.constexpr = 0, FULL_V: tl.constexpr = 0, work=None, first_slot=0):
     pid = tl.program_id(0)
     grid_begin = 0
     row_begin = 0
@@ -175,13 +228,24 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                 _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, row_end,
                                    R, TILES[band], K, F, N, V, SCALE)
             else:
-                index = row_begin + (pid - grid_begin)
+                local = pid - grid_begin
+                if work is not None and ONLINE and TILES[band] > ONLINE:
+                    parts: tl.constexpr = TILES[band] // ONLINE
+                    index = row_begin + local // parts
+                else:
+                    index = row_begin + local
                 row = tl.load(row_ids + index).to(tl.int64)
                 start = tl.load(offsets + row).to(tl.int64)
                 stop = tl.load(offsets + row + 1).to(tl.int64)
                 if ONLINE and TILES[band] > ONLINE:
-                    _write_online_row(a, b, v, cols, out, row, start, stop,
-                                      ONLINE, K, F, N, FULL_V, SCALE)
+                    if work is not None:
+                        _write_attention_partial(
+                            a, b, v, cols, work, row, start + (local % parts) * ONLINE,
+                            stop, pid - first_slot, ONLINE, K, F, N, FULL_V, SCALE,
+                        )
+                    else:
+                        _write_online_row(a, b, v, cols, out, row, start, stop,
+                                          ONLINE, K, F, N, FULL_V, SCALE)
                 else:
                     _write_row(a, b, None, cols, out, row, start, stop, TILES[band],
                                K, F, SCALE, True, v, N, V)
@@ -328,7 +392,7 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
 
 
 def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None,
-                          rows_per_cta=1, pack_degree=16, block_qk=None, online_edges=None):
+                          rows_per_cta=1, pack_degree=16, block_qk=None, online_edges=None, parallel_edges=False):
     """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous FP32 and use the
@@ -347,6 +411,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     online_edges optionally streams rows in larger degree bands with an
     online softmax and a full-width value accumulator. It shares a launch
     with ordinary short rows and cannot be combined with split_degree.
+    parallel_edges optionally computes long-row tiles in independent CTAs
+    and merges their normalized outputs in a second launch.
     This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True)
@@ -380,6 +446,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         raise ValueError("Expected a QK feature tile of 16, 32 or 64")
     if online_edges is not None and (type(online_edges) is not int or online_edges not in (32, 64, 128)):
         raise ValueError("Expected an online edge tile of 32, 64 or 128")
+    if type(parallel_edges) is not bool or (parallel_edges and online_edges is None):
+        raise ValueError("Parallel edge tiles require an online edge size")
     if online_edges is not None and split_degree is not None:
         raise ValueError("Choose either online edges or degree splitting")
     width = values.shape[1]
@@ -413,19 +481,36 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     if online_tile or (plan.bands and plan.bands[0][0] <= pack_limit):
         tiles, row_ends, grid_ends = [], [], []
         grid = 0
+        parts, merge_rows, merge_grid = [], [], []
+        first_row = first_slot = 0
         for tile, begin, count in plan.bands:
             packed = rows_per_cta if tile <= pack_limit else 1
-            grid += triton.cdiv(count, packed)
+            if parallel_edges and online_tile and tile > online_tile:
+                if not parts:
+                    first_row, first_slot = begin, grid
+                parts.append(tile // online_tile)
+                grid += parts[-1] * count
+                merge_rows.append(begin + count)
+                merge_grid.append(grid)
+            else:
+                grid += triton.cdiv(count, packed)
             tiles.append(tile)
             row_ends.append(begin + count)
             grid_ends.append(grid)
+        work = out.new_empty((grid - first_slot, width + 2)) if parts else None
         with torch.cuda.device(a.device):
             _packed_attention[(grid + zero_tiles,)](
                 a, b, values, offsets, cols, out, plan.row_ids, tuple(row_ends), tuple(grid_ends),
                 tuple(tiles), rows_per_cta, pack_limit, a.shape[1], feature_tile, width, value_tile,
                 a.shape[1]**-0.5, empty_rows if zero_tiles else None, empty_count, grid,
-                online_tile, full_value_tile if online_tile else 0, num_warps=num_warps,
+                online_tile, full_value_tile if online_tile else 0, work, first_slot,
+                num_warps=num_warps,
             )
+            if parts:
+                _merge_attention_partials[(active_count - first_row,)](
+                    work, plan.row_ids, out, tuple(merge_rows), tuple(merge_grid),
+                    first_row, first_slot, tuple(parts), width, full_value_tile, num_warps=4,
+                )
         return out
     groups = ((plan.bands, num_warps),)
     if split_degree is not None:

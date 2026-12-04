@@ -61,6 +61,11 @@ ATTENTION_ONLINE = {
 }
 
 
+ATTENTION_PARALLEL = {
+    f"attention-parallel{edges}-qk32": edges for edges in (32, 64, 128)
+}
+
+
 def expected_probabilities(a, b, rows, cols, degrees):
     if not cols.numel():
         return torch.empty_like(cols, dtype=torch.float32)
@@ -211,7 +216,7 @@ def check_attention_packing():
     print("Packed attention replay, partial bands, mixed degree and empty rows passed", flush=True)
 
 
-def check_online_attention():
+def check_online_attention(*, parallel=False):
     lengths = (0, 1, 17, 65, 513, 0)
     cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
     plan = make_row_buckets(cpu).to("cuda")
@@ -225,7 +230,7 @@ def check_online_attention():
     def run():
         return sampled_csr_attention(a, b, values, offsets, columns, plan,
                                      empty_rows=empty, rows_per_cta=4, block_qk=16,
-                                     block_v=16, online_edges=32)
+                                     block_v=16, online_edges=32, parallel_edges=parallel)
 
     run()
     graph = torch.cuda.CUDAGraph()
@@ -254,8 +259,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE))
+    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
+    parser.add_argument("--attention-parallel-sweep", action="store_true")
     parser.add_argument("--attention-online-sweep", action="store_true")
     parser.add_argument("--attention-qk-sweep", action="store_true")
     parser.add_argument("--attention-pack-limit-sweep", action="store_true")
@@ -270,7 +276,8 @@ def main():
         parser.error("--value-width must be positive")
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
     split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
-    online_sweep = args.attention_online_sweep or args.profile in ATTENTION_ONLINE
+    parallel_sweep = args.attention_parallel_sweep or args.profile in ATTENTION_PARALLEL
+    online_sweep = parallel_sweep or args.attention_online_sweep or args.profile in ATTENTION_ONLINE
     qk_sweep = online_sweep or args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES
     pack_limits = args.attention_pack_limit_sweep or args.profile in ATTENTION_PACK_LIMITS
     pack_sweep = pack_limits or args.attention_pack_sweep or args.profile in ATTENTION_PACKS
@@ -278,7 +285,7 @@ def main():
     if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
     attention = args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
-    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE):
+    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -391,6 +398,14 @@ def main():
                 num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64,
                 block_qk=k, online_edges=edges,
             )
+        if parallel_sweep:
+            for name, edges in ATTENTION_PARALLEL.items():
+                if f"attention-online{edges}-qk32" in online_tiles:
+                    methods[name] = lambda edges=edges: sampled_csr_attention(
+                        a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                        num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64,
+                        block_qk=32, online_edges=edges, parallel_edges=True,
+                    )
         if qk_sweep and args.profile and args.profile not in methods:
             parser.error("The requested QK variant exceeds the fused attention tile limit")
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
