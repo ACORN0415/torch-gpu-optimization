@@ -57,9 +57,10 @@ class DirectExperts(torch.nn.Module):
                or not t.is_contiguous() for t in (up, down)):
             return e(hidden_states, top_k_index, top_k_weights)
         ids = top_k_index.reshape(-1).contiguous()
+        fuse_gate = self.fuse_gate and e.config.hidden_act == "silu"
         with torch.cuda.device(hidden_states.device):
-            first = _project(hidden_states.contiguous(), up, ids, True, gate=self.fuse_gate)
-            activated = first if self.fuse_gate else e._apply_gate(first).contiguous()
+            first = _project(hidden_states.contiguous(), up, ids, True, gate=fuse_gate)
+            activated = first if fuse_gate else e._apply_gate(first).contiguous()
             projected = _project(activated, down, ids, False)
         weighted = projected * top_k_weights.reshape(-1, 1)
         return weighted.sum(dim=0, keepdim=True).to(hidden_states.dtype)
