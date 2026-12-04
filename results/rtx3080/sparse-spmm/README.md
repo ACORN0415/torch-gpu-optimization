@@ -42,3 +42,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Grouped empty rows in hybrid SpMM](hybrid-empty-fill/)
 
 [Output channel tiling](output-channels/)
+
+[Aligned dense input row strides](input-pitch/)
