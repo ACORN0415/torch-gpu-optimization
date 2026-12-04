@@ -22,3 +22,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Selective initialization of empty rows](selective-fill/)
 
 [Single-launch calculation and empty-row fill](fused-empty/)
+
+[Controlled empty-row fraction sweep](empty-sweep/)
