@@ -104,6 +104,34 @@ def check_simt_edges():
     print("SIMT extremes passed for FP16, BF16 and FP32 at widths 1, 73 and 1024", flush=True)
 
 
+def check_csr_edges():
+    degrees = torch.tensor((0, 1, 16, 17, 32, 35, 0), dtype=torch.int32)
+    offsets_cpu = torch.cat((degrees.new_zeros(1), degrees.cumsum(0, dtype=torch.int32)))
+    offsets = offsets_cpu.cuda()
+    rows = torch.arange(len(degrees), dtype=torch.int32).repeat_interleave(degrees).cuda()
+    cols = torch.cat([torch.arange(count, dtype=torch.int32) for count in degrees.tolist()]).cuda()
+    plans = (None, make_segment_plan(offsets_cpu, 16).cuda(),
+             make_segment_plan(offsets_cpu, 16, long_rows_only=True).cuda())
+    for dtype in (torch.float16, torch.bfloat16, torch.float32):
+        a = torch.randn((len(degrees), 73), device="cuda", dtype=dtype)
+        b = torch.randn((35, 73), device="cuda", dtype=dtype)
+        for plan in plans:
+            for warps in (1, 2, 4):
+                actual = sampled_dot_csr(a, b, offsets, cols, plan=plan, num_warps=warps)
+                assert actual.dtype == torch.float32
+                torch.testing.assert_close(actual, reference(a, b, rows, cols), atol=2e-5, rtol=2e-5)
+            torch.cuda.synchronize()
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                actual = sampled_dot_csr(a, b, offsets, cols, plan=plan, num_warps=2)
+            a.mul_(0.5)
+            actual.fill_(float("nan"))
+            graph.replay()
+            torch.testing.assert_close(actual, reference(a, b, rows, cols), atol=2e-5, rtol=2e-5)
+        assert sampled_dot_csr(a[:0], b, offsets[:1], cols[:0]).shape == (0,)
+        print(dtype, "CSR empty rows, segments, odd width and replay passed", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
