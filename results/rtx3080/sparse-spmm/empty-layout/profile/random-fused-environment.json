@@ -1,0 +1,14 @@
+{
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "device": "NVIDIA GeForce RTX 3080",
+  "phase": 0,
+  "commit": "8623a576287e1012d578118e862d013b8196d944",
+  "empty_sweep": true,
+  "empty_layout": "random",
+  "profile": "fused",
+  "rows": 65536,
+  "columns": 32768,
+  "width": 128,
+  "empty_rows": 49152
+}
