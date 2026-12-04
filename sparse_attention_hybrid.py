@@ -19,17 +19,18 @@ class AttentionWindowPlan(NamedTuple):
     offsets: torch.Tensor
     remaining: torch.Tensor
     buckets: RowBuckets
+    empty_rows: torch.Tensor
 
     def to(self, device):
         return AttentionWindowPlan(
             self.shape, self.covered_edges, self.starts.to(device), self.columns.to(device),
             self.masks.to(device), self.offsets.to(device), self.remaining.to(device),
-            self.buckets.to(device),
+            self.buckets.to(device), self.empty_rows.to(device),
         )
 
     @property
     def nbytes(self):
-        tensors = (self.starts, self.columns, self.masks, self.offsets, self.remaining, self.buckets.row_ids)
+        tensors = (self.starts, self.columns, self.masks, self.offsets, self.remaining, self.buckets.row_ids, self.empty_rows)
         return sum(t.numel() * t.element_size() for t in tensors)
 
 
@@ -49,6 +50,7 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128):
     if np.any((rows[1:] == rows[:-1]) & (indices[1:] <= indices[:-1])):
         raise ValueError("Expected sorted distinct columns in each row")
     keep = np.ones(len(indices), dtype=bool)
+    empty_rows = degree == 0
     starts, keys, masks = [], [], []
     for start in range(0, m - 15, 16):
         begin, end = bounds[start], bounds[start + 16]
@@ -65,6 +67,7 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128):
         keys.append(col)
         masks.append(bits.view(np.int32))
         degree[start:start + 16] = 0
+        empty_rows[start:start + 16] = False
         keep[begin:end] = False
     remaining_offsets = torch.from_numpy(np.concatenate(([0], np.cumsum(degree))).astype(np.int32))
     return AttentionWindowPlan(
@@ -72,6 +75,7 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128):
         torch.from_numpy(np.asarray(keys, dtype=np.int32).reshape(-1, 32)),
         torch.from_numpy(np.asarray(masks, dtype=np.int32).reshape(-1, 16)),
         remaining_offsets, torch.from_numpy(indices[keep]), make_row_buckets(remaining_offsets),
+        torch.from_numpy(np.flatnonzero(empty_rows).astype(np.int32)),
     )
 
 
@@ -105,21 +109,26 @@ def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: 
     tl.store(out + row[:, None] * W + channel[None, :], result, channel[None, :] < W)
 
 
-def sampled_csr_attention_hybrid(q, k, v, plan):
+def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True):
     """Run an unmodified plan from make_attention_window_plan with finite BF16 features."""
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
             or v.shape[0] != k.shape[0] or not 1 <= v.shape[1] <= 128
             or not q.is_cuda
             or any(t.dtype != torch.bfloat16 or t.device != q.device or not t.is_contiguous() for t in (q, k, v))
-            or any(t.device != q.device for t in (plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining))):
+            or any(t.device != q.device for t in (plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining, plan.empty_rows))):
         raise ValueError("Expected contiguous CUDA BF16 features and a matching window plan")
-    if plan.remaining.numel():
+    covered_rows = plan.starts.numel() * 16
+    if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
+        # Rows reserved for the Tensor Core kernel are intentionally left unwritten.
+        empty_rows = plan.empty_rows if fuse_remainder_fill else None
+        reserved = covered_rows if fuse_remainder_fill else 0
         result = sampled_csr_attention(
             q, k, v, plan.offsets, plan.remaining, plan.buckets,
             num_warps=2, rows_per_cta=4, pack_degree=32, block_v=64,
+            empty_rows=empty_rows, _reserved_rows=reserved,
         )
-    elif plan.starts.numel() * 16 == q.shape[0]:
+    elif covered_rows == q.shape[0]:
         result = torch.empty((q.shape[0], v.shape[1]), device=q.device, dtype=torch.float32)
     else:
         result = torch.zeros((q.shape[0], v.shape[1]), device=q.device, dtype=torch.float32)

@@ -24,7 +24,8 @@ MERGE_METHODS = {f"merge-w{warps}": warps for warps in (1, 2, 4)}
 WORKSPACE_METHODS = ("interleaved-workspace", "aligned-workspace")
 OUTPUT_METHODS = ("direct-bf16-output", "cast-bf16-output")
 WINDOW_METHOD = "hybrid-window-attention"
-ATTENTION_METHODS = (WINDOW_METHOD, "window-simt-control", "dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
+WINDOW_ZERO_CONTROL = "hybrid-window-full-zero"
+ATTENTION_METHODS = (WINDOW_METHOD, WINDOW_ZERO_CONTROL, "window-simt-control", "dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
 
@@ -366,7 +367,8 @@ def main():
     packs = {**ATTENTION_PACKS, **ATTENTION_PACK_LIMITS} if pack_limits else ATTENTION_PACKS
     if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
-    windows = args.attention_windows or args.profile == WINDOW_METHOD or args.window_fixture is not None
+    windows = (args.attention_windows or args.profile in (WINDOW_METHOD, WINDOW_ZERO_CONTROL, "window-simt-control")
+               or args.window_fixture is not None)
     if args.window_fixture and args.matrix:
         parser.error("Choose a matrix or a window fixture")
     attention = windows or args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
@@ -488,6 +490,9 @@ def main():
             if values.dtype != torch.bfloat16:
                 parser.error("Window attention requires --value-dtype bf16")
             methods[WINDOW_METHOD] = lambda: sampled_csr_attention_hybrid(a, b, values, window_plan)
+            methods[WINDOW_ZERO_CONTROL] = lambda: sampled_csr_attention_hybrid(
+                a, b, values, window_plan, fuse_remainder_fill=False,
+            )
             methods["window-simt-control"] = lambda: sampled_csr_attention(
                 a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
                 num_warps=2, rows_per_cta=4, pack_degree=32, block_v=64,
@@ -686,7 +691,7 @@ def main():
             else:
                 assert output.dtype == torch.float32
                 torch.testing.assert_close(output, expected,
-                                           atol=4e-5 if name == WINDOW_METHOD else 4e-6 if attention else 2e-6,
+                                           atol=4e-5 if name in (WINDOW_METHOD, WINDOW_ZERO_CONTROL) else 4e-6 if attention else 2e-6,
                                            rtol=2e-5)
             max_abs = (output - expected).abs().max().item() if output.numel() else 0
             del output

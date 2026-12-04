@@ -452,7 +452,8 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
 
 def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None,
                           rows_per_cta=1, pack_degree=16, block_qk=None, online_edges=None, parallel_edges=False,
-                          split_above=None, edge_slots=None, output_dtype=torch.float32, aligned_workspace=False, merge_warps=4):
+                          split_above=None, edge_slots=None, output_dtype=torch.float32, aligned_workspace=False, merge_warps=4,
+                          _reserved_rows=0):
     """Return softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous and use the
@@ -490,8 +491,11 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
             or not values.is_contiguous()):
         raise ValueError("Expected contiguous FP32 or BF16 values on the feature device")
     active_count = plan.row_ids.numel()
+    if (type(_reserved_rows) is not int or not 0 <= _reserved_rows <= a.shape[0] - active_count
+            or (_reserved_rows and empty_rows is None)):
+        raise ValueError("Reserved attention rows require an explicit empty row plan")
     if empty_rows is not None and (
-        empty_rows.shape != (a.shape[0] - active_count,)
+        empty_rows.shape != (a.shape[0] - active_count - _reserved_rows,)
         or empty_rows.device != a.device or empty_rows.dtype != torch.int32
         or not empty_rows.is_contiguous()
     ):
