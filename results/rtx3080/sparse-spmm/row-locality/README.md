@@ -20,3 +20,5 @@ for phase in 1 2 3; do
   python sparse_spmm_locality_bench.py --phase "$phase" --out "results/local/spmm-locality/run-$phase"
 done
 ```
+
+[Follow-up with public sparse matrices](public-matrices/)
