@@ -1,0 +1,5 @@
+method,max_abs,peak_tensor_bytes
+dispatch-spmm,5.960464477539062e-07,17369088
+dispatch-active-spmm,5.960464477539062e-07,17369088
+fused-attention-fill,4.76837158203125e-07,16777216
+fused-attention,4.76837158203125e-07,16777216

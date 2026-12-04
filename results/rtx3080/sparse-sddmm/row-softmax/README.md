@@ -34,3 +34,5 @@ python sparse_row_softmax_bench.py --matrix cage12.tar.gz --phase 1 --out result
 [Single-launch degree dispatch](single-launch/)
 
 [Fused CSR attention value aggregation](value-fusion/)
+
+[Attention with fused empty-row writes](attention-empty-fill/)

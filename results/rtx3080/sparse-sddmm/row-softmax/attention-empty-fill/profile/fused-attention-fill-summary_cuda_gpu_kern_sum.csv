@@ -1,0 +1,2 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+100.0,3638816,32,113713.0,113703.0,113319,114183,187.6,_dispatch_bands

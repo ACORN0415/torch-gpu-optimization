@@ -1,0 +1,42 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 130228,
+  "columns": 130228,
+  "nnz": 2032536,
+  "max_degree": 33,
+  "value_width": 64,
+  "phase": 2,
+  "matrix": "cage12.tar.gz",
+  "profile": null,
+  "bands": [
+    [
+      8,
+      0,
+      8768
+    ],
+    [
+      16,
+      8768,
+      68916
+    ],
+    [
+      32,
+      77684,
+      52496
+    ],
+    [
+      64,
+      130180,
+      48
+    ]
+  ],
+  "active_rows": 130228,
+  "row_plan_bytes": 520912,
+  "empty_plan_bytes": 0,
+  "bucket_prepare_us": 2375.832002144307,
+  "commit": "f6facdeb93c1ec4722716242f3360ce1564ddaaa"
+}
