@@ -44,3 +44,5 @@ done
 [Edge minimum sweep on public CSR masks](density-threshold/)
 
 [Selective reverse indexing during CPU plan preparation](preparation/)
+
+[Int16 window key IDs and measured plan reuse](compact-key-ids/)
