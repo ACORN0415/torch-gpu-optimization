@@ -260,3 +260,16 @@ RTX 3080에서 세 번 실행한 중앙값입니다. 조각을 작게 하면 임
 ```
 
 [RTX 3080 3회 측정 결과](results/rtx3080/moe-chunked-combine.csv) · [RTX 4090 시간·임시 메모리 비교](results/rtx4090/chunked-combine/README.md)
+
+#### INT8 타일 자동 선택 옵션
+
+`auto_int8_tiles=True`는 RTX 3080·4090에서 FP16 활성값과 INT8 가중치를 쓰는 직접 SwiGLU 경로의 특정 크기(32전문가, H=512, F=1,024, top-2 또는 top-4)에 적용됩니다. 32~256토큰은 16행 타일, 257~1,024토큰은 32행 타일을 사용합니다. 범위를 벗어나거나, 타일을 직접 지정했거나, 원자적 병합 또는 열 분할 병합을 쓸 때는 자동 선택을 적용하지 않습니다.
+
+RTX 3080에서 자동 선택이 적용된 별도 검증 10개 조건 모두 CUDA Graph 시간이 기본 타일보다 짧았습니다. 128토큰 균등 사례에서 CUDA Graph는 **186.83 → 104.01 µs**였지만, 일반 실행은 **303.28 → 311.33 µs**로 늘었습니다. 1,536토큰에서는 기존 기본값을 사용했습니다. 일반 실행 결과가 입력에 따라 달라 자동 선택은 옵션으로 제공합니다. RTX 4090의 중간 토큰 크기는 별도 측정이 필요합니다.
+
+```bash
+.venv/bin/python -u moe_cross_gpu_bench.py --suite transition --out results/local/tile-transition
+.venv/bin/python -u moe_cross_gpu_bench.py --suite held-out --out results/local/tile-held-out
+```
+
+[RTX 3080 전환 구간 측정](results/rtx3080/tile-policy/transition/) · [별도 입력 검증](results/rtx3080/tile-policy/held-out/)

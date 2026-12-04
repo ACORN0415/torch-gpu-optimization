@@ -183,7 +183,8 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     Pass per-output scales for INT8 gate/up and down weights with direct scheduling.
     For packed INT4 weights, set int4_group and pass group-wise FP32 scales.
     Set combine_chunk_cols to bound the ordered combine workspace by output columns.
-    Set auto_int8_tiles to select tested INT8 tiles where no tiles are supplied.
+    Set auto_int8_tiles to select tested W8A16 tiles for FP16 activations
+    where no tiles are supplied.
     """
     if (a.ndim != 2 or gate_up.ndim != 3 or down.ndim != 3
             or expert_ids.ndim != 2 or expert_ids.shape != probabilities.shape
@@ -215,7 +216,8 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     fused_combine = fused_combine and not torch.are_deterministic_algorithms_enabled()
     if fused_combine and scheduler != "direct":
         raise ValueError("Fused combine requires direct scheduling")
-    if (auto_int8_tiles and a.shape[0] and weight_scales is not None and not int4_group
+    if (auto_int8_tiles and a.shape[0] and a.dtype == torch.float16
+            and weight_scales is not None and not int4_group
             and config is None and down_config is None and fused_swiglu
             and not fused_combine and combine_chunk_cols is None):
         config = select_int8_tile(torch.cuda.get_device_name(a.device), a.shape[0],

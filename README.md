@@ -261,3 +261,16 @@ These are medians of three RTX 3080 runs. Smaller stripes trade GPU memory for e
 ```
 
 [Three-run RTX 3080 results](results/rtx3080/moe-chunked-combine.csv) · [RTX 4090 timings and workspace comparison](results/rtx4090/chunked-combine/README.md)
+
+#### Opt-in INT8 tile policy
+
+`auto_int8_tiles=True` selects a 16-row tile at 32–256 tokens and a 32-row tile at 257–1,024 tokens for the supported RTX 3080/4090 FP16-activation, INT8-weight direct SwiGLU shape (32 experts, H=512, F=1,024, top-2 or top-4). Outside the measured range and shape, the default applies. Explicit tiles, atomic combine, and chunked combine bypass the policy.
+
+On RTX 3080, the selected path reduced median CUDA Graph time in all ten eligible held-out cases, compared with the default tile. The 128-token balanced case went from **186.83 to 104.01 µs** in CUDA Graph replay while wall time increased from **303.28 to 311.33 µs**. At 1,536 tokens it fell back to the default. The selection is opt-in because wall-time improvements were mixed. Intermediate sizes on RTX 4090 await measurement.
+
+```bash
+.venv/bin/python -u moe_cross_gpu_bench.py --suite transition --out results/local/tile-transition
+.venv/bin/python -u moe_cross_gpu_bench.py --suite held-out --out results/local/tile-held-out
+```
+
+[RTX 3080 transition data](results/rtx3080/tile-policy/transition/) · [Held-out validation](results/rtx3080/tile-policy/held-out/)
