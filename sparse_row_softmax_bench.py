@@ -19,6 +19,7 @@ from sparse_sddmm_reorder_bench import reference, synthetic
 from sparse_spmm_locality_bench import load_matrix
 
 METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
+OUTPUT_METHODS = ("direct-bf16-output", "cast-bf16-output")
 ATTENTION_METHODS = ("dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
@@ -272,7 +273,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT))
+    parser.add_argument("--profile", choices=(*OUTPUT_METHODS, *METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
     parser.add_argument("--attention-compact-sweep", action="store_true")
     parser.add_argument("--attention-parallel-sweep", action="store_true")
@@ -283,6 +284,7 @@ def main():
     parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
     parser.add_argument("--attention", action="store_true")
+    parser.add_argument("--compare-output", choices=tuple(ATTENTION_QK_TILES))
     parser.add_argument("--value-dtype", choices=("fp32", "bf16", "widened-bf16"), default="fp32")
     parser.add_argument("--value-width", type=int, default=64)
     parser.add_argument("--bucket-sweep", action="store_true")
@@ -294,14 +296,18 @@ def main():
     compact_sweep = args.attention_compact_sweep or args.profile in ATTENTION_COMPACT
     parallel_sweep = compact_sweep or args.attention_parallel_sweep or args.profile in ATTENTION_PARALLEL
     online_sweep = parallel_sweep or args.attention_online_sweep or args.profile in ATTENTION_ONLINE
-    qk_sweep = online_sweep or args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES
+    qk_sweep = online_sweep or args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES or bool(args.compare_output)
     pack_limits = args.attention_pack_limit_sweep or args.profile in ATTENTION_PACK_LIMITS
     pack_sweep = pack_limits or args.attention_pack_sweep or args.profile in ATTENTION_PACKS
     packs = {**ATTENTION_PACKS, **ATTENTION_PACK_LIMITS} if pack_limits else ATTENTION_PACKS
     if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
     attention = args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
-    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT):
+    if args.profile in OUTPUT_METHODS and not args.compare_output:
+        parser.error("An output profile requires --compare-output")
+    if args.compare_output and args.profile and args.profile not in OUTPUT_METHODS:
+        parser.error("--compare-output requires an output profile")
+    if attention and args.profile and args.profile not in (*OUTPUT_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -441,12 +447,29 @@ def main():
                 num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64, block_qk=32,
                 online_edges=slots.edge_tile, parallel_edges=True, split_above=slots.cutoff, edge_slots=slots,
             )
+        if args.compare_output:
+            if args.compare_output not in qk_tiles:
+                parser.error("The selected comparison exceeds the fused attention tile limit")
+            k, warps, tile, degree = qk_tiles[args.compare_output]
+
+            def attention_output(dtype):
+                return sampled_csr_attention(
+                    a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                    num_warps=warps, block_v=tile, rows_per_cta=4, pack_degree=degree,
+                    block_qk=k, output_dtype=dtype,
+                )
+
+            methods = {
+                "direct-bf16-output": lambda: attention_output(torch.bfloat16),
+                "cast-bf16-output": lambda: attention_output(torch.float32).bfloat16(),
+            }
         if qk_sweep and args.profile and args.profile not in methods:
             parser.error("The requested QK variant exceeds the fused attention tile limit")
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
                 value_width=args.value_width if attention else None,
                 value_dtype=args.value_dtype if attention else None,
+                output_comparison=args.compare_output,
                 value_bytes=values.numel() * values.element_size() if attention else 0,
                 phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
                 profile=args.profile, profile_clock=args.profile_clock if args.profile else None, attention_tiles={
@@ -484,13 +507,27 @@ def main():
             torch.segment_reduce(weights * block[cols].double(), "sum", lengths=degrees).float()
             for block in values.split(16, dim=1)
         ], dim=1)
+    if args.compare_output:
+        output_fp32 = attention_output(torch.float32)
+        torch.testing.assert_close(output_fp32, expected, atol=4e-6, rtol=2e-5)
+        direct = methods["direct-bf16-output"]()
+        cast = output_fp32.bfloat16()
+        bit_differences = (direct.view(torch.int16) != cast.view(torch.int16)).count_nonzero().item()
+        meta["output_bit_differences"] = bit_differences
+        del direct, cast, output_fp32
+        if bit_differences:
+            raise AssertionError(f"Direct BF16 storage differs from explicit casting in {bit_differences} elements")
+        (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
     with (args.out / "quality.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "max_abs", "peak_tensor_bytes"))
         for name, run in methods.items():
             output = run()
-            assert output.dtype == torch.float32
-            torch.testing.assert_close(output, expected, atol=4e-6 if attention else 2e-6, rtol=2e-5)
+            if args.compare_output:
+                assert output.dtype == torch.bfloat16
+            else:
+                assert output.dtype == torch.float32
+                torch.testing.assert_close(output, expected, atol=4e-6 if attention else 2e-6, rtol=2e-5)
             max_abs = (output - expected).abs().max().item() if output.numel() else 0
             del output
             torch.cuda.synchronize()
@@ -521,7 +558,10 @@ def main():
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "clock", "repeat", "us"))
         for clock in ("graph-gpu", "eager-wall"):
-            for repeat in range(len(names) if split_sweep or pack_sweep or qk_sweep else 12 if attention else 2 * len(names)):
+            batches = len(names) if split_sweep or pack_sweep or qk_sweep else 2 * len(names)
+            if args.compare_output or (attention and not (split_sweep or pack_sweep or qk_sweep)):
+                batches = 12
+            for repeat in range(batches):
                 pivot = (args.phase + repeat) % len(names)
                 for name in names[pivot:] + names[:pivot]:
                     run = graphs[name].replay if clock == "graph-gpu" else methods[name]

@@ -438,10 +438,10 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
 
 def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None,
                           rows_per_cta=1, pack_degree=16, block_qk=None, online_edges=None, parallel_edges=False,
-                          split_above=None, edge_slots=None):
-    """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
+                          split_above=None, edge_slots=None, output_dtype=torch.float32):
+    """Return softmax(QK) @ V for the fixed CSR mask in plan.
 
-    Empty rows produce zeros. Values must be contiguous FP32 and use the
+    Empty rows produce zeros. Values must be contiguous and use the
     same key ordering as b. Optional CUDA int32 empty_rows must enumerate
     each empty row exactly once for the same fixed mask. This fuses zero fill
     into the attention launch. block_v optionally limits the number of value
@@ -462,7 +462,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     restricts parallel splitting to degree bands above that cutoff.
     edge_slots optionally supplies exact slots prepared for the same mask,
     row plan, edge size and cutoff.
-    V may be FP32 or BF16. Weighted sums accumulate and return FP32.
+    V may be FP32 or BF16. Weighted sums accumulate in FP32 and store in
+    output_dtype, which can be FP32 or BF16.
     This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True)
@@ -504,10 +505,12 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         raise ValueError("Expected a parallel degree cutoff between 32 and 512")
     if online_edges is not None and split_degree is not None:
         raise ValueError("Choose either online edges or degree splitting")
+    if output_dtype not in (torch.float32, torch.bfloat16):
+        raise ValueError("Expected FP32 or BF16 attention output")
     width = values.shape[1]
     shape = (a.shape[0], width)
     if not width:
-        return torch.empty(shape, device=a.device, dtype=torch.float32)
+        return torch.empty(shape, device=a.device, dtype=output_dtype)
     feature_tile = triton.next_power_of_2(a.shape[1])
     if block_qk is not None:
         feature_tile = min(block_qk, feature_tile)
@@ -532,10 +535,10 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                      else degree_tile * max(feature_tile, value_tile))
     if tile_elements > 32768:
         probabilities = sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, single_launch=True)
-        return csr_spmm(offsets, cols, probabilities, values)
+        return csr_spmm(offsets, cols, probabilities, values, output_dtype=output_dtype)
     separate_fill = empty_rows is None and active_count != a.shape[0]
     allocate = torch.zeros if separate_fill else torch.empty
-    out = allocate(shape, device=a.device, dtype=torch.float32)
+    out = allocate(shape, device=a.device, dtype=output_dtype)
     empty_count = empty_rows.numel() if empty_rows is not None else 0
     zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
     pack_limit = min(pack_degree, 32768 // (rows_per_cta * max(feature_tile, value_tile)))

@@ -109,8 +109,11 @@ def make_segment_plan(offsets, size, *, long_rows_only=False):
 
 
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
-             block_k=8, num_warps=4, block_n=64, row_order=None, active_rows=None, empty_rows=None, fuse_empty=False):
-    """Multiply FP32 GPU CSR by contiguous FP32 or BF16 features, returning FP32.
+             block_k=8, num_warps=4, block_n=64, row_order=None, active_rows=None, empty_rows=None, fuse_empty=False,
+             output_dtype=torch.float32):
+    """Multiply FP32 GPU CSR by contiguous FP32 or BF16 features.
+
+    Accumulate in FP32 and store in output_dtype. Segmented SpMM requires FP32 output.
 
     Indices and offsets must satisfy CSR invariants. A segment plan must be
     built for the same offsets and segment_size and refreshed if they change.
@@ -139,6 +142,8 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
             or type(block_n) is not int or block_n not in (64, 128)
             or (segment_size and (block_k, num_warps, block_n) != (8, 4, 64))):
         raise ValueError("Unsupported SpMM tile or warp count")
+    if output_dtype not in (torch.float32, torch.bfloat16) or (segment_size and output_dtype != torch.float32):
+        raise ValueError("SpMM expects FP32 or BF16 output, with FP32 required for segments")
     rows, width = offsets.numel() - 1, dense.shape[1]
     if row_order is not None and (
         segment_size or row_order.shape != (rows,) or row_order.dtype != torch.int32
@@ -164,8 +169,8 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
     if active_rows is not None:
         row_order = active_rows
     full_fill = segment_size or (active_rows is not None and empty_rows is None)
-    out = (dense.new_zeros((rows, width), dtype=torch.float32) if full_fill
-           else dense.new_empty((rows, width), dtype=torch.float32))
+    out = (dense.new_zeros((rows, width), dtype=output_dtype) if full_fill
+           else dense.new_empty((rows, width), dtype=output_dtype))
     programs = segments.shape[0] if segment_size else row_order.numel() if row_order is not None else rows
     empty_count = empty_rows.numel() if empty_rows is not None else 0
     active_tiles = programs * triton.cdiv(width, block_n)
