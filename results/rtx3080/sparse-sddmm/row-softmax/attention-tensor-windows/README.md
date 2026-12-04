@@ -36,3 +36,5 @@ done
 [One-grid Tensor Core and SIMT dispatch](one-grid/)
 
 [Fixed-size Tensor Core coverage sweep](coverage/)
+
+[64- and 128-key tiles on public CSR masks](wide-key-tiles/)

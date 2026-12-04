@@ -1,0 +1,77 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 10974,
+  "columns": 10974,
+  "nnz": 428650,
+  "max_degree": 150,
+  "value_width": 64,
+  "value_dtype": "bf16",
+  "output_comparison": null,
+  "workspace_comparison": null,
+  "merge_comparison": null,
+  "value_bytes": 1404672,
+  "phase": 7,
+  "matrix": "bcsstk17.tar.gz",
+  "requested_clustered_windows": null,
+  "window_plan": {
+    "windows": 576,
+    "covered_edges": 351436,
+    "key_tile": 128,
+    "bytes": 804460,
+    "prepare_us": 41081.591974943876
+  },
+  "profile": "hybrid-window-one-w4",
+  "profile_clock": "graph-gpu",
+  "attention_tiles": {},
+  "compact_slots": {},
+  "attention_online_tiles": {},
+  "attention_qk_tiles": {},
+  "attention_packs": {},
+  "attention_splits": {},
+  "bands": [
+    [
+      4,
+      0,
+      525
+    ],
+    [
+      8,
+      525,
+      167
+    ],
+    [
+      16,
+      692,
+      507
+    ],
+    [
+      32,
+      1199,
+      1903
+    ],
+    [
+      64,
+      3102,
+      7830
+    ],
+    [
+      128,
+      10932,
+      36
+    ],
+    [
+      256,
+      10968,
+      6
+    ]
+  ],
+  "active_rows": 10974,
+  "row_plan_bytes": 43896,
+  "empty_plan_bytes": 0,
+  "bucket_prepare_us": 1543.834019685164,
+  "commit": "85e2b14f99e5beb9c9891c01993c9ff43c90d634"
+}
