@@ -72,7 +72,13 @@ def main():
                         help="Vary the number of empty rows in a fixed-size synthetic matrix")
     parser.add_argument("--empty-percent", type=int, choices=(0, 25, 50, 75, 90), default=75,
                         help="Empty-row percentage for a synthetic profile")
+    parser.add_argument("--empty-layout", choices=("random", "tail", "compare"), default="random",
+                        help="Distribute empty rows randomly, place them at the tail, or compare both")
     args = parser.parse_args()
+    if args.empty_layout != "random" and not args.empty_sweep:
+        parser.error("--empty-layout requires --empty-sweep")
+    if args.profile and args.empty_layout == "compare":
+        parser.error("Select one empty-row layout for profiling")
     if args.matrix and args.empty_sweep:
         parser.error("Choose a public matrix or the synthetic sweep")
     if args.empty_sweep:
@@ -98,6 +104,8 @@ def main():
         metadata.update(nnz=len(cols_cpu), empty_rows=int((degrees == 0).sum()),
                         max_degree=int(degrees.max()))
     metadata["empty_sweep"] = args.empty_sweep
+    if args.empty_sweep:
+        metadata["empty_layout"] = args.empty_layout
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
     cases = ((32768, 32768, 128, True),) if args.profile else (
@@ -108,7 +116,11 @@ def main():
     if args.empty_sweep:
         widths = (128,) if args.profile else (64, 128)
         fractions = (args.empty_percent,) if args.profile else (0, 25, 50, 75, 90)
-        cases = [(65536, 32768, width, percent) for width in widths for percent in fractions]
+        layouts = ("random", "tail") if args.empty_layout == "compare" else (args.empty_layout,)
+        if args.empty_layout == "compare":
+            fractions = (25, 50, 75)
+        cases = [(65536, 32768, width, (percent, layout))
+                 for width in widths for percent in fractions for layout in layouts]
     with (args.out / "latency.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("rows", "columns", "width", "pattern", "method", "clock", "repeat", "us",
@@ -118,19 +130,21 @@ def main():
                 offsets, cols, values = offsets_cpu.cuda(), cols_cpu.cuda(), values_cpu.cuda()
                 pattern = args.matrix.name
             elif args.empty_sweep:
-                percent = clustered
-                rng = torch.Generator().manual_seed(120 + args.phase)
+                percent, layout = clustered
                 empty_count = rows * percent // 100
-                inactive = torch.randperm(rows, generator=rng)[:empty_count]
                 degrees = torch.full((rows,), 16, dtype=torch.int32)
-                degrees[inactive] = 0
+                if layout == "random":
+                    rng = torch.Generator().manual_seed(120 + args.phase)
+                    degrees[torch.randperm(rows, generator=rng)[:empty_count]] = 0
+                else:
+                    degrees[rows - empty_count:] = 0
                 offsets_cpu = torch.cat((degrees.new_zeros(1), degrees.cumsum(0, dtype=torch.int32)))
                 indices = make_input(rows, columns, False, 120 + args.phase)
                 cols_cpu = indices[degrees > 0].flatten()
                 value_rng = torch.Generator().manual_seed(215 + args.phase)
                 values = (torch.rand(indices.shape, generator=value_rng)[degrees > 0].flatten() - 0.5).cuda()
                 offsets, cols = offsets_cpu.cuda(), cols_cpu.cuda()
-                pattern = f"empty-{percent}"
+                pattern = f"empty-{percent}" if layout == "random" else f"tail-{percent}"
             else:
                 indices = make_input(rows, columns, clustered, 120 + args.phase)
                 offsets = torch.arange(rows + 1, device="cuda", dtype=torch.int32) * 16
