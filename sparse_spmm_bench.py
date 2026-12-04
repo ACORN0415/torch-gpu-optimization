@@ -1,0 +1,85 @@
+"""Evaluate static CSR row splitting against PyTorch CUDA sparse.mm."""
+
+import argparse
+import csv
+import json
+from pathlib import Path
+import subprocess
+from time import perf_counter
+
+import torch
+import triton
+
+from grouped_gemm_schedule_bench import capture, sample
+from sparse_spmm import csr_spmm, make_segment_plan
+
+
+def matrix(rows, columns, pattern, seed):
+    rng = torch.Generator().manual_seed(seed)
+    degrees = ([16] * rows if pattern == "uniform" else
+               [0 if i % 31 == 1 else 512 if i % 32 == 0 else 8 for i in range(rows)])
+    degrees = [min(columns, d) for d in degrees]
+    offsets = torch.tensor([0, *degrees], dtype=torch.int32).cumsum(0, dtype=torch.int32)
+    indices = torch.cat([torch.randperm(columns, generator=rng)[:d].sort().values for d in degrees]).int()
+    values = torch.rand(len(indices), generator=rng) - 0.5
+    return offsets, indices.cuda(), values.cuda()
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--dimension", type=int, default=4096)
+    parser.add_argument("--phase", type=int, default=0)
+    args = parser.parse_args()
+    if args.dimension < 1:
+        parser.error("--dimension must be positive")
+    args.out.mkdir(parents=True, exist_ok=True)
+    size = args.dimension
+    torch.set_num_threads(2)
+    torch.manual_seed(424 + args.phase)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    metadata = dict(device=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
+                    dimension=size, phase=args.phase,
+                    source_commit=subprocess.check_output(["git", "rev-parse", "HEAD"],
+                        cwd=Path(__file__).resolve().parent, text=True).strip())
+    (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    with (args.out / "latency.csv").open("w", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(("pattern", "width", "nnz", "method", "clock", "repeat", "us", "metadata_bytes", "prepare_us"))
+        for pattern in ("uniform", "skewed"):
+            cpu_offsets, indices, values = matrix(size, size, pattern, 102 + args.phase)
+            offsets = cpu_offsets.cuda()
+            csr = torch.sparse_csr_tensor(offsets, indices, values, size=(size, size))
+            begin = perf_counter()
+            segments = make_segment_plan(cpu_offsets, 64).cuda()
+            torch.cuda.synchronize()
+            plan_us = (perf_counter() - begin) * 1e6
+            for width in (64, 128):
+                dense = torch.randn((size, width), device="cuda")
+                methods = {
+                    "torch-csr": lambda: torch.sparse.mm(csr, dense),
+                    "triton-row": lambda: csr_spmm(offsets, indices, values, dense),
+                    "triton-segment": lambda: csr_spmm(offsets, indices, values, dense,
+                                                      segments=segments, segment_size=64),
+                }
+                ref = methods["torch-csr"]()
+                for callback in methods.values():
+                    torch.testing.assert_close(callback(), ref, rtol=0.0002, atol=0.0002)
+                graphs = {name: capture(callback) for name, callback in methods.items()}
+                names = tuple(methods)
+                for clock in ("graph-gpu", "eager-wall"):
+                    for repeat in range(5):
+                        i = (repeat + args.phase) % len(names)
+                        for name in names[i:] + names[:i]:
+                            call = graphs[name].replay if clock == "graph-gpu" else methods[name]
+                            us = sample(call, clock, 12, start, end)
+                            plan = (segments.numel() * segments.element_size(), plan_us) if name == "triton-segment" else (0, 0)
+                            writer.writerow((pattern, width, values.numel(), name, clock, repeat + 1, round(us, 4), *plan))
+                f.flush()
+                print(pattern, width, "passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

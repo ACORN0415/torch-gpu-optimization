@@ -1,0 +1,67 @@
+"""Triton CSR SpMM experiments with optional row segmentation."""
+
+import torch
+import triton
+import triton.language as tl
+
+
+@triton.jit
+def _csr_spmm(row_ptr, cols, values, dense, out, segments, width, N: tl.constexpr,
+              block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr):
+    pid = tl.program_id(0)
+    if segment_size:
+        row = tl.load(segments + pid * 2)
+        start = tl.load(segments + pid * 2 + 1)
+        stop = tl.minimum(tl.load(row_ptr + row + 1), start + segment_size)
+    else:
+        row = pid
+        start = tl.load(row_ptr + row)
+        stop = tl.load(row_ptr + row + 1)
+    channels = tl.program_id(1) * block_n + tl.arange(0, block_n)
+    offset = tl.arange(0, block_k)
+    accumulator = tl.zeros((block_k, block_n), tl.float32)
+    for i in range(start, stop, block_k):
+        entry = i + offset
+        column = tl.load(cols + entry, entry < stop, 0).to(tl.int64)
+        value = tl.load(values + entry, entry < stop, 0).to(tl.float32)
+        x = tl.load(dense + column[:, None] * width + channels[None, :],
+                    (entry[:, None] < stop) & (channels[None, :] < N), 0).to(tl.float32)
+        accumulator += value[:, None] * x
+    result = tl.sum(accumulator, axis=0)
+    address = out + row.to(tl.int64) * N + channels
+    if segment_size:
+        tl.atomic_add(address, result, channels < N, sem="relaxed")
+    else:
+        tl.store(address, result, channels < N)
+
+
+def make_segment_plan(offsets, size):
+    """Build static (row, first-entry) metadata from CPU CSR offsets."""
+    if size < 1 or offsets.device.type != "cpu" or offsets.ndim != 1:
+        raise ValueError("Expected one-dimensional CPU offsets and a positive segment size")
+    bounds = offsets.tolist()
+    return torch.tensor([(row, start) for row, (left, right) in enumerate(zip(bounds, bounds[1:]))
+                         for start in range(left, right, size)], dtype=torch.int32).reshape(-1, 2)
+
+
+def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0):
+    """Multiply valid GPU CSR by a contiguous FP32 dense matrix, forward only."""
+    if (offsets.ndim != 1 or columns.ndim != 1 or columns.shape != values.shape or dense.ndim != 2
+            or not dense.is_cuda or offsets.numel() == 0 or (segments is None) != (segment_size == 0)
+            or offsets.dtype != torch.int32 or columns.dtype != torch.int32
+            or values.dtype != torch.float32 or dense.dtype != torch.float32
+            or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values, dense))
+            or (segments is not None and (segments.ndim != 2 or segments.shape[1] != 2
+                                        or segments.dtype != torch.int32 or segments.device != dense.device
+                                        or not segments.is_contiguous() or segment_size < 1))):
+        raise ValueError("Incompatible CUDA CSR SpMM tensors or segment plan")
+    rows, width = offsets.numel() - 1, dense.shape[1]
+    out = dense.new_zeros((rows, width)) if segment_size else dense.new_empty((rows, width))
+    programs = segments.shape[0] if segment_size else rows
+    if programs and width:
+        with torch.cuda.device(dense.device):
+            _csr_spmm[(programs, triton.cdiv(width, 64))](
+                offsets, columns, values, dense, out, segments, dense.stride(0), width, 64, 8,
+                segment_size, num_warps=4,
+            )
+    return out
