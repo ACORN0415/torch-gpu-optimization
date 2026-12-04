@@ -6,15 +6,16 @@ import triton.language as tl
 
 
 @triton.jit
-def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr):
+def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr, destinations=None):
     edge = tl.program_id(0).to(tl.int64) * E + tl.arange(0, E)
     feature = tl.arange(0, F)
     row = tl.load(rows + edge, edge < nnz, 0).to(tl.int64)
     col = tl.load(cols + edge, edge < nnz, 0).to(tl.int64)
     valid = (edge[:, None] < nnz) & (feature[None, :] < K)
-    x = tl.load(a + row[:, None] * K + feature[None, :], valid, 0)
-    y = tl.load(b + col[:, None] * K + feature[None, :], valid, 0)
-    tl.store(out + edge, tl.sum(x * y, axis=1), edge < nnz)
+    x = tl.load(a + row[:, None] * K + feature[None, :], valid, 0).to(tl.float32)
+    y = tl.load(b + col[:, None] * K + feature[None, :], valid, 0).to(tl.float32)
+    dst = edge if destinations is None else tl.load(destinations + edge, edge < nnz, 0).to(tl.int64)
+    tl.store(out + dst, tl.sum(x * y, axis=1), edge < nnz)
 
 
 @triton.jit
