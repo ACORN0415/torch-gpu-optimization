@@ -15,3 +15,5 @@ Use the pinned Granite inputs and dependency setup in the [main README](../../..
 [Environment and input hashes](environment.json) · [Latency](latency.csv) · [Greedy continuations](greedy.json) · [Teacher-forced quality](quality.json)
 
 A dispatch audit reran the same 12 prompts with `--ordered-gemv --repeats 1`. For each prompt, an untimed cached step recorded 24 grouped routes for the baseline, 48 reduction GEMV projections for reduction mode, and 48 ordered GEMV projections for ordered mode. Both GEMV modes recorded zero grouped routes. The historical 1,536-position logit comparison includes 12 shared grouped-prefill positions and 1,524 cached decode positions. [Dispatch counts](dispatch-audit/dispatch.json) · [Audit environment](dispatch-audit/environment.json)
+
+[Long cached decode](long-decode/README.md) across three independent processes measured 9.9–11.5% lower latency at the 64- and 128-step checkpoints. Ordered GEMV won 34 of 36 paired trials at each checkpoint.
