@@ -39,9 +39,12 @@ class AttentionWindowPlan(NamedTuple):
                 total = offset + tensor.numel() * tensor.element_size()
             staged = torch.empty(total, dtype=torch.uint8)
             host_bytes = staged.numpy()
+            end = 0
             for offset, tensor in zip(starts, tensors, strict=True):
                 raw = tensor.numpy().reshape(-1).view(np.uint8)
-                host_bytes[offset:offset + raw.size] = raw
+                host_bytes[end:offset] = 0
+                end = offset + raw.size
+                host_bytes[offset:end] = raw
             uploaded = staged.to(device)
             moved = []
             for offset, tensor in zip(starts, tensors, strict=True):
