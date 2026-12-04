@@ -3,6 +3,7 @@
 import argparse
 import ast
 import csv
+from functools import partial
 import json
 from pathlib import Path
 import runpy
@@ -66,7 +67,7 @@ def load_down_kernel(source):
         return runpy.run_path(str(file))["fused_moe_kernel"]
 
 
-def down_methods(kernel, tokens, top_k, skewed):
+def down_methods(kernel, tokens, top_k, skewed, widths):
     experts, k, hidden, block_m = 32, 256, 1024, 64
     count = tokens * top_k
     ids = torch.arange(count, dtype=torch.int32).view(tokens, top_k) % experts
@@ -110,11 +111,14 @@ def down_methods(kernel, tokens, top_k, skewed):
                             combine_assignments=route.assignments, combine_weights=p)
         return accum.half()
 
-    return {"vllm-weighted-down": vllm, "project-ordered": ordered, "project-atomic": atomic,
-            "project-chunk-128": lambda: _chunked_down(packed, down, route, p, 128, None, None, 0)}
+    methods = {"vllm-weighted-down": vllm, "project-ordered": ordered, "project-atomic": atomic}
+    methods.update({f"project-chunk-{width}": partial(
+        _chunked_down, packed, down, route, p, width, None, None, 0
+    ) for width in widths})
+    return methods
 
 
-def benchmark_down(source, out):
+def benchmark_down(source, out, widths):
     kernel = load_down_kernel(source)
     with (out / "down-combine.csv").open("w", newline="") as sink:
         writer = csv.writer(sink, lineterminator="\n")
@@ -122,7 +126,7 @@ def benchmark_down(source, out):
                          "max_abs_error_vs_project_ordered"))
         for tokens, top_k in ((64, 2), (256, 4), (1024, 8)):
             for skewed in (False, True):
-                methods = down_methods(kernel, tokens, top_k, skewed)
+                methods = down_methods(kernel, tokens, top_k, skewed, widths)
                 expected = methods["project-ordered"]()
                 errors = {}
                 for name, fn in methods.items():
@@ -143,15 +147,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--vllm-source", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--chunk-widths", type=int, nargs="+", default=(128,))
+    parser.add_argument("--down-only", action="store_true")
     args = parser.parse_args()
+    if any(not 0 < width <= 1024 for width in args.chunk_widths):
+        parser.error("--chunk-widths must be between 1 and 1024")
     load_sum(args.vllm_source)
     args.out.mkdir(parents=True, exist_ok=True)
     commit = subprocess.check_output(["git", "-C", str(args.vllm_source), "rev-parse", "HEAD"], text=True).strip()
     (args.out / "environment.json").write_text(json.dumps({
         "vllm_source_commit": commit, "torch": str(torch.__version__),
         "device": torch.cuda.get_device_name(), "torch_cuda": torch.version.cuda,
+        "chunk_widths": args.chunk_widths, "down_only": args.down_only,
+        "source_commit": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent, text=True).strip(),
     }, indent=2) + "\n")
     torch.manual_seed(424)
+    if args.down_only:
+        benchmark_down(args.vllm_source, args.out, args.chunk_widths)
+        return
     with (args.out / "combine.csv").open("w", newline="") as sink:
         writer = csv.writer(sink, lineterminator="\n")
         writer.writerow(("tokens", "top_k", "hidden", "scope", "method", "wall_us", "graph_us", "peak_extra_bytes"))
@@ -189,7 +203,7 @@ def main():
                                          round(wall, 3), round(graphs[method], 3), peak))
                     sink.flush()
                     print(tokens, top_k, scope, graphs, flush=True)
-    benchmark_down(args.vllm_source, args.out)
+    benchmark_down(args.vllm_source, args.out, args.chunk_widths)
 
 
 if __name__ == "__main__":
