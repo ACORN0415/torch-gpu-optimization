@@ -1,15 +1,19 @@
 """FP32 CSR sampling without materializing gathered feature matrices."""
 
+from typing import NamedTuple
+
 import torch
 import triton
 import triton.language as tl
 
 
 @triton.jit
-def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr, destinations=None):
+def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr, destinations=None, row_bases=None):
     edge = tl.program_id(0).to(tl.int64) * E + tl.arange(0, E)
     feature = tl.arange(0, F)
     row = tl.load(rows + edge, edge < nnz, 0).to(tl.int64)
+    if row_bases is not None:
+        row += tl.load(row_bases + tl.program_id(0)).to(tl.int64)
     col = tl.load(cols + edge, edge < nnz, 0).to(tl.int64)
     valid = (edge[:, None] < nnz) & (feature[None, :] < K)
     x = tl.load(a + row[:, None] * K + feature[None, :], valid, 0).to(tl.float32)
@@ -43,7 +47,7 @@ def _sampled_dot_csr(a, b, offsets, cols, out, plan, K: tl.constexpr, E: tl.cons
             tl.store(out + edge, tl.sum(x[None, :] * y, axis=1), edge < stop)
 
 
-def _validate(a, b, index, cols, *, low_precision=False):
+def _validate(a, b, index, cols, *, low_precision=False, index_dtype=torch.int32):
     if (a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[1]
             or not 1 <= a.shape[1] <= 1024):
         raise ValueError("Expected two matrices with a common feature width in [1, 1024]")
@@ -53,7 +57,7 @@ def _validate(a, b, index, cols, *, low_precision=False):
     if a.dtype not in allowed or b.dtype != a.dtype:
         raise ValueError("Expected matching supported feature dtype")
     for tensor, dtype in ((a, a.dtype), (b, a.dtype),
-                          (index, torch.int32), (cols, torch.int32)):
+                          (index, index_dtype), (cols, torch.int32)):
         if tensor.dtype != dtype or not tensor.is_cuda or tensor.device != a.device or not tensor.is_contiguous():
             raise ValueError("Expected contiguous features and int32 IDs on the same CUDA device")
 
@@ -75,6 +79,69 @@ def sampled_dot(a, b, rows, cols, *, edges_per_program=8, num_warps=4):
             )
     return out
 
+
+
+class CompactRows(NamedTuple):
+    row_count: int
+    edges_per_program: int
+    rows: torch.Tensor
+    bases: torch.Tensor | None
+
+    def to(self, device):
+        bases = self.bases.to(device) if self.bases is not None else None
+        return CompactRows(self.row_count, self.edges_per_program, self.rows.to(device), bases)
+
+    @property
+    def nbytes(self):
+        size = self.rows.numel() * self.rows.element_size()
+        return size if self.bases is None else size + self.bases.numel() * self.bases.element_size()
+
+
+def make_compact_rows(offsets, *, edges_per_program=32):
+    """Encode sorted CSR row IDs as one base per edge tile plus deltas."""
+    if (offsets.ndim != 1 or not offsets.numel() or offsets.device.type != "cpu"
+            or offsets.dtype != torch.int32 or type(edges_per_program) is not int
+            or edges_per_program not in (4, 8, 16, 32)
+            or offsets.numel() - 1 > torch.iinfo(torch.int32).max):
+        raise ValueError("Expected CPU int32 CSR offsets and a supported edge tile")
+    counts = offsets.diff()
+    if offsets[0].item() != 0 or (offsets[1:] < offsets[:-1]).any().item():
+        raise ValueError("Expected nondecreasing CSR offsets starting at zero")
+    row_count = offsets.numel() - 1
+    rows = torch.arange(row_count, dtype=torch.int32).repeat_interleave(counts, output_size=offsets[-1].item())
+    if not rows.numel():
+        return CompactRows(row_count, edges_per_program, rows, None)
+    bases = rows[::edges_per_program].contiguous().clone()
+    edge_tiles = torch.arange(rows.numel(), dtype=torch.int64).div(edges_per_program, rounding_mode="floor")
+    delta = rows - bases[edge_tiles]
+    maximum = delta.max().item()
+    if maximum <= 255:
+        return CompactRows(row_count, edges_per_program, delta.to(torch.uint8), bases)
+    if maximum <= 65535:
+        return CompactRows(row_count, edges_per_program, delta.to(torch.uint16), bases)
+    return CompactRows(row_count, edges_per_program, rows, None)
+
+
+def sampled_dot_compact(a, b, plan, cols, *, num_warps=2):
+    """Return FP32 samples using a trusted, unchanged plan for the given CSR order."""
+    _validate(a, b, plan.rows, cols, low_precision=True, index_dtype=plan.rows.dtype)
+    edges = plan.edges_per_program
+    programs = triton.cdiv(cols.numel(), edges) if type(edges) is int and edges in (4, 8, 16, 32) else 0
+    bases = plan.bases
+    if (plan.row_count != a.shape[0] or plan.rows.shape != cols.shape
+            or type(edges) is not int or edges not in (4, 8, 16, 32)
+            or type(num_warps) is not int or num_warps not in (1, 2, 4)
+            or (bases is None and plan.rows.dtype != torch.int32)
+            or (bases is not None and (plan.rows.dtype not in (torch.uint8, torch.uint16)
+                                      or bases.shape != (programs,) or bases.dtype != torch.int32
+                                      or bases.device != a.device or not bases.is_contiguous()))):
+        raise ValueError("Expected a compatible GPU compact row plan")
+    output = torch.empty(cols.shape, dtype=torch.float32, device=a.device)
+    if programs:
+        with torch.cuda.device(a.device):
+            _sampled_dot[(programs,)](a, b, plan.rows, cols, output, cols.numel(), a.shape[1], edges,
+                                      triton.next_power_of_2(a.shape[1]), row_bases=bases, num_warps=num_warps)
+    return output
 
 
 def sampled_dot_csr(a, b, offsets, cols, *, plan=None, num_warps=4):

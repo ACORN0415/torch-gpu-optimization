@@ -15,7 +15,7 @@ from scipy import sparse
 from scipy.sparse.csgraph import reverse_cuthill_mckee
 
 from grouped_gemm_schedule_bench import capture, sample
-from sparse_sddmm import sampled_dot, sampled_dot_csr
+from sparse_sddmm import make_compact_rows, sampled_dot, sampled_dot_compact, sampled_dot_csr
 from sparse_sddmm_hybrid import make_hybrid_plan, sampled_dot_hybrid
 from sparse_spmm import make_segment_plan
 from sparse_spmm_locality_bench import load_matrix
@@ -28,6 +28,7 @@ TAIL_METHODS = {f"{name}-csr": DENSITIES[name] for name in TAIL_PAIRS}
 SIMT_TILES = {f"edge{e}-w{w}": (e, w)
               for e in (4, 8, 16, 32) for w in (1, 2, 4) if (e, w) != (8, 4)}
 
+COMPACT_TILES = {"compact8-w4": (8, 4), "compact32-w2": (32, 2)}
 CSR_TILES = {f"csr-{kind}-w{w}": (kind, w) for kind in ("row", "plan") for w in (1, 2, 4)}
 
 
@@ -138,18 +139,23 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--matrix", type=Path)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES, *TAIL_METHODS, *SIMT_TILES, *CSR_TILES))
+    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES, *TAIL_METHODS, *SIMT_TILES, *CSR_TILES, *COMPACT_TILES))
     parser.add_argument("--density-sweep", action="store_true")
     parser.add_argument("--tail-sweep", action="store_true")
     parser.add_argument("--simt-sweep", action="store_true")
     parser.add_argument("--csr-sweep", action="store_true")
+    parser.add_argument("--compact-sweep", action="store_true")
     args = parser.parse_args()
+    compact_sweep = args.compact_sweep or args.profile in COMPACT_TILES
+    if compact_sweep and (args.simt_sweep or args.csr_sweep or args.density_sweep or args.tail_sweep
+                          or args.profile not in (None, "edge", "edge32-w2", *COMPACT_TILES)):
+        parser.error("The compact sweep supports only compact and direct edge controls")
     csr_sweep = args.csr_sweep or args.profile in CSR_TILES
     if csr_sweep and (args.simt_sweep or args.density_sweep or args.tail_sweep
                       or args.profile not in (None, "edge", "edge32-w2", *CSR_TILES)):
         parser.error("The CSR sweep supports only CSR and direct edge controls")
     simt_sweep = args.simt_sweep or args.profile in SIMT_TILES
-    if simt_sweep and not csr_sweep and (args.density_sweep or args.tail_sweep
+    if simt_sweep and not (csr_sweep or compact_sweep) and (args.density_sweep or args.tail_sweep
                        or args.profile not in (None, "edge", *SIMT_TILES)):
         parser.error("The SIMT sweep requires a direct edge profile and cannot be combined with hybrid sweeps")
     sweep = args.density_sweep or args.profile in DENSITIES
@@ -169,12 +175,12 @@ def main():
         fingerprint = digest.hexdigest()
     else:
         m = n = 4096
-        matrix = synthetic(m, 500 + args.phase, varying_density=sweep or tail_sweep or simt_sweep or csr_sweep)
+        matrix = synthetic(m, 500 + args.phase, varying_density=sweep or tail_sweep or simt_sweep or csr_sweep or compact_sweep)
         offsets, cols = torch.from_numpy(matrix.indptr).int(), torch.from_numpy(matrix.indices).int()
         fingerprint = None
     env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                phase=args.phase, profile=args.profile, rows=m, columns=n, nnz=len(cols),
-               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep, tail_sweep=tail_sweep, simt_sweep=simt_sweep, csr_sweep=csr_sweep,
+               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep, tail_sweep=tail_sweep, simt_sweep=simt_sweep, csr_sweep=csr_sweep, compact_sweep=compact_sweep,
                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
@@ -185,7 +191,7 @@ def main():
     if tail_sweep:
         configs.update({name: DENSITIES[name] for name in TAIL_PAIRS})
         configs.update(TAIL_METHODS)
-    if simt_sweep or csr_sweep:
+    if simt_sweep or csr_sweep or compact_sweep:
         configs = {}
     if args.profile:
         configs = {name: config for name, config in configs.items() if name == args.profile}
@@ -198,8 +204,8 @@ def main():
     a, b = (torch.randn((count, 128), dtype=torch.bfloat16, device="cuda") for count in (m, n))
     expected = reference(a, b, rows, cols_gpu)
     methods = {"edge": lambda: sampled_dot(a, b, rows, cols_gpu)}
-    if simt_sweep or csr_sweep:
-        edge_tiles = {"edge32-w2": (32, 2)} if csr_sweep else SIMT_TILES
+    if simt_sweep or csr_sweep or compact_sweep:
+        edge_tiles = {"edge32-w2": (32, 2)} if csr_sweep or compact_sweep else SIMT_TILES
         for label, (edges, warps) in edge_tiles.items():
             if not args.profile or args.profile == label:
                 methods[label] = lambda e=edges, w=warps: sampled_dot(a, b, rows, cols_gpu,
@@ -234,6 +240,16 @@ def main():
             methods[label] = lambda p=metadata, w=warps: sampled_dot_csr(
                 a, b, offsets_gpu, cols_gpu, plan=p, num_warps=w)
             csr_metadata[label] = (metadata.numel() * metadata.element_size(), segment_us) if metadata is not None else (0, 0)
+    if compact_sweep:
+        for name, (edges, warps) in COMPACT_TILES.items():
+            if args.profile and name != args.profile:
+                continue
+            torch.cuda.synchronize()
+            start = perf_counter()
+            packed = make_compact_rows(offsets, edges_per_program=edges).to("cuda")
+            torch.cuda.synchronize()
+            csr_metadata[name] = (packed.nbytes, (perf_counter() - start) * 1e6)
+            methods[name] = lambda p=packed, w=warps: sampled_dot_compact(a, b, p, cols_gpu, num_warps=w)
     with (args.out / "plan.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "tiles", "tail_nnz", "plan_bytes", "prepare_us", "max_abs"))
