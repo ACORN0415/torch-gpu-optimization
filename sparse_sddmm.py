@@ -8,13 +8,17 @@ import triton.language as tl
 
 
 @triton.jit
-def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr, destinations=None, row_bases=None):
+def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr, destinations=None, row_bases=None, column_high_bits=None):
     edge = tl.program_id(0).to(tl.int64) * E + tl.arange(0, E)
     feature = tl.arange(0, F)
     row = tl.load(rows + edge, edge < nnz, 0).to(tl.int64)
     if row_bases is not None:
         row += tl.load(row_bases + tl.program_id(0)).to(tl.int64)
     col = tl.load(cols + edge, edge < nnz, 0).to(tl.int64)
+    if column_high_bits is not None:
+        word = tl.load(column_high_bits + tl.program_id(0) // (32 // E)).to(tl.uint32, bitcast=True)
+        high = ((word >> (edge % 32).to(tl.uint32)) & 1).to(tl.int64)
+        col += high << 16
     valid = (edge[:, None] < nnz) & (feature[None, :] < K)
     x = tl.load(a + row[:, None] * K + feature[None, :], valid, 0).to(tl.float32)
     y = tl.load(b + col[:, None] * K + feature[None, :], valid, 0).to(tl.float32)
@@ -131,31 +135,62 @@ def make_compact_rows(offsets, *, edges_per_program=32):
 
 
 
-def compact_columns(cols, column_count):
-    """Return contiguous CPU column IDs in the smallest supported dtype.
-
-    The int32 fallback may share storage with the supplied immutable IDs.
-    """
+def _column_maximum(cols, column_count):
     if (cols.device.type != "cpu" or cols.ndim != 1 or cols.dtype != torch.int32
             or type(column_count) is not int or column_count < 0):
         raise ValueError("Expected CPU int32 column IDs and a nonnegative column count")
     if not cols.numel():
-        return cols.contiguous()
+        return -1
     bounds = torch.aminmax(cols)
     minimum, maximum = bounds.min.item(), bounds.max.item()
     if minimum < 0 or maximum >= column_count:
         raise ValueError("SDDMM column ID is outside the feature matrix")
-    if maximum <= 255:
+    return maximum
+
+
+def _compact_columns_for_max(cols, maximum):
+    if 0 <= maximum <= 255:
         return cols.to(torch.uint8).contiguous()
-    if maximum <= 65535:
+    if 0 <= maximum <= 65535:
         return cols.to(torch.uint16).contiguous()
     return cols.contiguous()
 
 
-def sampled_dot_compact(a, b, plan, cols, *, num_warps=2):
+def compact_columns(cols, column_count):
+    """Return contiguous CPU column IDs in the smallest direct integer dtype.
+
+    The int32 fallback may share storage with the supplied immutable IDs.
+    """
+    return _compact_columns_for_max(cols, _column_maximum(cols, column_count))
+
+
+def pack_columns_17(cols, column_count):
+    """Return low column IDs and, when needed, a high-bit mask per 32 edges.
+
+    Up to 16 bits use direct uint8 or uint16 encoding. More than 17 bits
+    use the contiguous int32 fallback. Transfer both returned tensors when
+    the high-bit buffer is present.
+    """
+    maximum = _column_maximum(cols, column_count)
+    if not 65536 <= maximum <= 131071:
+        return _compact_columns_for_max(cols, maximum), None
+    upper = cols.bitwise_right_shift(16)
+    complete, remainder = divmod(cols.numel(), 32)
+    shifts = torch.arange(32, dtype=torch.int32)
+    full = upper[:complete * 32].view(complete, 32)
+    full.bitwise_left_shift_(shifts)
+    masks = full.sum(dim=1, dtype=torch.int32)
+    if remainder:
+        last = upper[complete * 32:].bitwise_left_shift_(shifts[:remainder])
+        masks = torch.cat((masks, last.sum(dtype=torch.int32).view(1)))
+    return cols.to(torch.uint16).contiguous(), masks
+
+
+def sampled_dot_compact(a, b, plan, cols, *, num_warps=2, column_high_bits=None):
     """Return FP32 samples using a trusted, unchanged plan for the given CSR order.
 
-    Column IDs may be int32, uint8 or uint16. They must index b.
+    Column IDs may be int32, uint8 or uint16. Supply column_high_bits only
+    for the uint16 low words from pack_columns_17. Decoded IDs must index b.
     """
     if cols.dtype not in (torch.int32, torch.uint8, torch.uint16):
         raise ValueError("Expected int32, uint8 or uint16 column IDs")
@@ -171,11 +206,18 @@ def sampled_dot_compact(a, b, plan, cols, *, num_warps=2):
                                       or bases.shape != (programs,) or bases.dtype != torch.int32
                                       or bases.device != a.device or not bases.is_contiguous()))):
         raise ValueError("Expected a compatible GPU compact row plan")
+    if column_high_bits is not None and (
+        cols.dtype != torch.uint16 or column_high_bits.dtype != torch.int32
+        or column_high_bits.device != a.device or not column_high_bits.is_contiguous()
+        or column_high_bits.shape != (triton.cdiv(cols.numel(), 32),)
+    ):
+        raise ValueError("Expected one contiguous CUDA int32 high-bit mask per 32 uint16 columns")
     output = torch.empty(cols.shape, dtype=torch.float32, device=a.device)
     if programs:
         with torch.cuda.device(a.device):
             _sampled_dot[(programs,)](a, b, plan.rows, cols, output, cols.numel(), a.shape[1], edges,
-                                      triton.next_power_of_2(a.shape[1]), row_bases=bases, num_warps=num_warps)
+                                      triton.next_power_of_2(a.shape[1]), row_bases=bases,
+                                      column_high_bits=column_high_bits, num_warps=num_warps)
     return output
 
 

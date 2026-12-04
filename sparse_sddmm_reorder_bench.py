@@ -15,7 +15,7 @@ from scipy import sparse
 from scipy.sparse.csgraph import reverse_cuthill_mckee
 
 from grouped_gemm_schedule_bench import capture, sample
-from sparse_sddmm import compact_columns, make_compact_rows, sampled_dot, sampled_dot_compact, sampled_dot_csr
+from sparse_sddmm import compact_columns, make_compact_rows, pack_columns_17, sampled_dot, sampled_dot_compact, sampled_dot_csr
 from sparse_sddmm_hybrid import make_hybrid_plan, sampled_dot_hybrid
 from sparse_spmm import make_segment_plan
 from sparse_spmm_locality_bench import load_matrix
@@ -29,6 +29,7 @@ SIMT_TILES = {f"edge{e}-w{w}": (e, w)
               for e in (4, 8, 16, 32) for w in (1, 2, 4) if (e, w) != (8, 4)}
 
 COMPACT_COLUMNS = "compact32-columns"
+BITPLAN_COLUMNS = "compact32-bitplane"
 COMPACT_TILES = {"compact8-w4": (8, 4), "compact32-w2": (32, 2)}
 CSR_TILES = {f"csr-{kind}-w{w}": (kind, w) for kind in ("row", "plan") for w in (1, 2, 4)}
 
@@ -199,20 +200,22 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--matrix", type=Path)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES, *TAIL_METHODS, *SIMT_TILES, *CSR_TILES, *COMPACT_TILES, COMPACT_COLUMNS))
+    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES, *TAIL_METHODS, *SIMT_TILES, *CSR_TILES, *COMPACT_TILES, COMPACT_COLUMNS, BITPLAN_COLUMNS))
     parser.add_argument("--density-sweep", action="store_true")
     parser.add_argument("--tail-sweep", action="store_true")
     parser.add_argument("--simt-sweep", action="store_true")
     parser.add_argument("--csr-sweep", action="store_true")
     parser.add_argument("--compact-sweep", action="store_true")
     parser.add_argument("--column-sweep", action="store_true")
+    parser.add_argument("--column-bit-sweep", action="store_true")
     args = parser.parse_args()
-    column_sweep = args.column_sweep or args.profile == COMPACT_COLUMNS
-    if column_sweep and args.profile not in (None, "edge", "edge32-w2", "compact32-w2", COMPACT_COLUMNS):
+    bit_sweep = args.column_bit_sweep or args.profile == BITPLAN_COLUMNS
+    column_sweep = args.column_sweep or bit_sweep or args.profile == COMPACT_COLUMNS
+    if column_sweep and args.profile not in (None, "edge", "edge32-w2", "compact32-w2", COMPACT_COLUMNS, BITPLAN_COLUMNS):
         parser.error("The column sweep supports 32-edge compact and direct edge controls")
     compact_sweep = args.compact_sweep or column_sweep or args.profile in COMPACT_TILES
     if compact_sweep and (args.simt_sweep or args.csr_sweep or args.density_sweep or args.tail_sweep
-                          or args.profile not in (None, "edge", "edge32-w2", *COMPACT_TILES, COMPACT_COLUMNS)):
+                          or args.profile not in (None, "edge", "edge32-w2", *COMPACT_TILES, COMPACT_COLUMNS, BITPLAN_COLUMNS)):
         parser.error("The compact sweep supports only compact and direct edge controls")
     csr_sweep = args.csr_sweep or args.profile in CSR_TILES
     if csr_sweep and (args.simt_sweep or args.density_sweep or args.tail_sweep
@@ -244,7 +247,7 @@ def main():
         fingerprint = None
     env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                phase=args.phase, profile=args.profile, rows=m, columns=n, nnz=len(cols),
-               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep, tail_sweep=tail_sweep, simt_sweep=simt_sweep, csr_sweep=csr_sweep, compact_sweep=compact_sweep, column_sweep=column_sweep,
+               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep, tail_sweep=tail_sweep, simt_sweep=simt_sweep, csr_sweep=csr_sweep, compact_sweep=compact_sweep, column_sweep=column_sweep, bit_sweep=bit_sweep,
                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
@@ -309,7 +312,7 @@ def main():
         for name, (edges, warps) in COMPACT_TILES.items():
             if column_sweep and edges != 32:
                 continue
-            if args.profile and args.profile not in (name, COMPACT_COLUMNS):
+            if args.profile and args.profile not in (name, COMPACT_COLUMNS, BITPLAN_COLUMNS):
                 continue
             torch.cuda.synchronize()
             start = perf_counter()
@@ -317,17 +320,30 @@ def main():
             torch.cuda.synchronize()
             csr_metadata[name] = (packed.nbytes, (perf_counter() - start) * 1e6)
             methods[name] = lambda p=packed, w=warps: sampled_dot_compact(a, b, p, cols_gpu, num_warps=w)
-            if column_sweep and args.profile in (None, COMPACT_COLUMNS):
+            column_variants = {COMPACT_COLUMNS: False} if column_sweep else {}
+            if bit_sweep:
+                column_variants[BITPLAN_COLUMNS] = True
+            for label, use_bitplane in column_variants.items():
+                if args.profile not in (None, label):
+                    continue
                 start = perf_counter()
-                compact = compact_columns(cols, n)
+                if use_bitplane:
+                    compact, high = pack_columns_17(cols, n)
+                else:
+                    compact, high = compact_columns(cols, n), None
                 packed_cols = cols_gpu if compact.dtype == cols.dtype else compact.cuda()
+                packed_high = high.cuda() if high is not None else None
                 torch.cuda.synchronize()
                 columns_prepare = (perf_counter() - start) * 1e6
-                csr_metadata[COMPACT_COLUMNS] = (packed.nbytes, csr_metadata[name][1] + columns_prepare)
-                column_metadata[COMPACT_COLUMNS] = (packed_cols.numel() * packed_cols.element_size(),
-                                                     str(packed_cols.dtype).removeprefix("torch."), columns_prepare)
-                methods[COMPACT_COLUMNS] = lambda p=packed, w=warps, c=packed_cols: sampled_dot_compact(
-                    a, b, p, c, num_warps=w)
+                col_bytes = packed_cols.numel() * packed_cols.element_size()
+                encoding = str(packed_cols.dtype).removeprefix("torch.")
+                if packed_high is not None:
+                    col_bytes += packed_high.numel() * packed_high.element_size()
+                    encoding = "uint16+bitmask"
+                csr_metadata[label] = (packed.nbytes, csr_metadata[name][1] + columns_prepare)
+                column_metadata[label] = (col_bytes, encoding, columns_prepare)
+                methods[label] = lambda p=packed, w=warps, c=packed_cols, high=packed_high: sampled_dot_compact(
+                    a, b, p, c, num_warps=w, column_high_bits=high)
     with (args.out / "plan.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "tiles", "tail_nnz", "plan_bytes", "prepare_us", "max_abs", "column_bytes", "column_dtype", "column_prepare_us"))
