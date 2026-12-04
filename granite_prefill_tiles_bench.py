@@ -23,16 +23,20 @@ from moe_quantization import quantize_expert_weights
 LENGTHS = (128, 512, 2048)
 OFFSETS = (0, 4096, 8192, 12288)
 TILE_INDICES = (3, 4, 8, 9, 10)
-TILE_OPTIONS = {"default": None, "auto": None,
-                **{f"tile-{index}": config(TILES[index]) for index in TILE_INDICES}}
+TILE_OPTIONS = {"default": (None, None), "auto": (None, None),
+                **{f"tile-{index}": (config(TILES[index]), None) for index in TILE_INDICES},
+                "tile-8-down": (config(TILES[0]), config(TILES[8])),
+                "tile-9-down": (config(TILES[0]), config(TILES[9])),
+                "tile-9-up": (config(TILES[9]), config(TILES[0]))}
 
 
 class PrefillExperts(ProjectExperts):
     def forward(self, hidden_states, expert_ids, probabilities):
+        config_up, config_down = TILE_OPTIONS[self.mode]
         return moe_forward(hidden_states, self.up, self.down, expert_ids, probabilities,
                            fused_swiglu=True, route_kernel_sort=True,
                            weight_scales=(self.up_scale, self.down_scale),
-                           auto_int8_tiles=self.mode == "auto", config=TILE_OPTIONS[self.mode])
+                           auto_int8_tiles=self.mode == "auto", config=config_up, down_config=config_down)
 
 
 def compare(methods, repeats, clock, phase):
@@ -66,7 +70,7 @@ def graph_clock(methods):
     return {name: partial(clock, name) for name in graphs}
 
 
-def synthetic(out, repeats, phase):
+def synthetic(out, args):
     for experts, hidden, intermediate, top_k in ((32, 512, 1024, 4), (32, 1024, 512, 8)):
         torch.manual_seed(751)
         up, up_scale = quantize_expert_weights(
@@ -75,20 +79,21 @@ def synthetic(out, repeats, phase):
         down, down_scale = quantize_expert_weights(
             (torch.randn(experts, hidden, intermediate, device="cuda", dtype=torch.float16)
              * intermediate**-0.5).transpose(-1, -2))
-        for tokens in LENGTHS:
+        for tokens in args.lengths:
             for skew in (False, True):
-                a, ids, p = inputs(tokens, top_k, skew, 751 + phase, experts, hidden)
+                a, ids, p = inputs(tokens, top_k, skew, 751 + args.phase, experts, hidden)
                 methods = {
                     name: partial(moe_forward, a, up, down, ids, p, fused_swiglu=True,
                                   route_kernel_sort=True, weight_scales=(up_scale, down_scale),
-                                  auto_int8_tiles=name == "auto", config=tile)
-                    for name, tile in TILE_OPTIONS.items()
+                                  auto_int8_tiles=name == "auto", config=TILE_OPTIONS[name][0],
+                                  down_config=TILE_OPTIONS[name][1])
+                    for name in ("default", "auto", *args.tiles)
                 }
                 expected = methods["default"]()
                 for method in methods.values():
                     torch.testing.assert_close(method(), expected, rtol=0.025, atol=0.006)
                 torch.cuda.synchronize()
-                samples = compare(graph_clock(methods), repeats, lambda fn: fn(), phase)
+                samples = compare(graph_clock(methods), args.repeats, lambda fn: fn(), args.phase)
                 for name, values in samples.items():
                     for run, time in enumerate(values, 1):
                         out.writerow((hidden, intermediate, top_k, tokens, "skewed" if skew else "balanced",
@@ -112,10 +117,12 @@ def real(args, latency, quality):
     texts = pq.read_table(args.corpus, columns=["text"])["text"].to_pylist()
     ids = tokenizer("\n".join(text for text in texts if text), add_special_tokens=False,
                     verbose=False)["input_ids"]
+    if len(ids) < max(args.offsets) + max(args.lengths):
+        raise ValueError("The corpus has too few tokens for these prompts")
     corpus = torch.tensor(ids, device="cuda")
     metadata = benchmark_provenance(args.model, args.corpus)
     metadata.update(device=torch.cuda.get_device_name(), torch=str(torch.__version__), tiles=TILE_OPTIONS,
-                    repeats=args.repeats, phase=args.phase, lengths=LENGTHS, offsets=OFFSETS,
+                    repeats=args.repeats, phase=args.phase, lengths=args.lengths, offsets=args.offsets,
                     selected_tiles=args.tiles,
                     corpus_token_hash=hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest())
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
@@ -127,8 +134,8 @@ def real(args, latency, quality):
         torch.cuda.synchronize()
         return (perf_counter() - start) * 1000
 
-    for tokens in LENGTHS:
-        for offset in OFFSETS:
+    for tokens in args.lengths:
+        for offset in args.offsets:
             prompt = corpus[offset:offset + tokens].unsqueeze(0)
 
             def prefill(tile):
@@ -159,10 +166,15 @@ def main():
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--tiles", nargs="+", choices=tuple(TILE_OPTIONS)[2:], default=list(TILE_OPTIONS)[2:])
+    parser.add_argument("--tiles", nargs="+", choices=tuple(TILE_OPTIONS)[2:],
+                        default=[f"tile-{index}" for index in TILE_INDICES])
+    parser.add_argument("--lengths", type=int, nargs="+", default=LENGTHS)
+    parser.add_argument("--offsets", type=int, nargs="+", default=OFFSETS)
     args = parser.parse_args()
     if args.repeats < 1 or (args.stage == "real" and (args.model is None or args.corpus is None)):
         parser.error("positive repeats and both model and corpus for the real stage are required")
+    if min(args.lengths) < 1 or min(args.offsets) < 0:
+        parser.error("lengths must be positive and offsets nonnegative")
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -171,7 +183,7 @@ def main():
         with (args.out / "synthetic.csv").open("w", newline="") as sink:
             writer = csv.writer(sink, lineterminator="\n")
             writer.writerow(("hidden", "intermediate", "top_k", "tokens", "routing", "tile", "repeat", "gpu_ms"))
-            synthetic(writer, args.repeats, args.phase)
+            synthetic(writer, args)
     else:
         with ((args.out / "latency.csv").open("w", newline="") as timings,
               (args.out / "quality.csv").open("w", newline="") as accuracy):
