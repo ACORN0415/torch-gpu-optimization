@@ -295,3 +295,5 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 모드는 서로 다른 프로세스에서 실행합니다. 기본값으로 WikiText 8,192토큰의 perplexity를 측정합니다. 속도 측정은 128·512토큰 프리필과 128토큰 프롬프트에서 12토큰을 생성하는 전체 시간입니다. 메모리 수치는 프로세스의 PyTorch CUDA 할당량이며, 생성 비교는 프롬프트 한 건을 대상으로 합니다.
 
 [RTX 3080 실제 모델 결과](results/rtx3080/granite-moe/README.md)에 여섯 경로를 모두 기록했습니다. 열 분할 FP16은 고정 순서 경로와 8,192개 토큰 선택이 모두 일치했고, 실행 시간 대신 임시 메모리를 줄였습니다. W8A16은 모델 상주 메모리를 1,146 MiB 줄였습니다. 네이티브 W8A8은 이번 실행에서 W8A16보다 느리고 perplexity가 높아 선택 옵션으로 둡니다.
+
+[RTX 4090 실모델 결과](results/rtx4090/granite-moe/README.md)는 같은 체크포인트와 8,192토큰 평가를 재현했습니다. 4090에서 W8A8은 W8A16보다 512토큰 프리필이 빨랐지만, 생성은 느렸고 perplexity는 높았습니다.
