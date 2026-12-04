@@ -19,7 +19,7 @@ The 64- and 256-token cases improved in both timing modes. At 1,024 tokens the w
 
 ## Tile validation
 
-The 36-pair search used 64 tokens, 32 experts, and balanced and skewed top-2 routing. It selected **16×128×64** for gate/up (4 warps, 2 stages) and **16×128×32** for down (4 warps, 3 stages). The archived RTX 3080 configuration uses 16×128×64 for both. Here both configurations improved graph latency over the project default in all eight validation cases. The RTX 3080 configuration was faster than the Ada-selected pair in six of eight graph comparisons, including five of six held-out comparisons. Wall timings stayed within about 3% of the default. The archived configuration remains a strong candidate for this workload on Ada.
+The 36-pair search used 64 tokens, 32 experts, and balanced and skewed top-2 routing. It selected **16×128×64** for gate/up (4 warps, 2 stages) and **16×128×32** for down (4 warps, 3 stages). The archived RTX 3080 configuration uses 16×128×64 for both. Here both configurations improved graph latency over the project default in all eight validation cases. The RTX 3080 configuration was faster than the Ada-selected pair in six of eight graph comparisons, including five of six held-out comparisons. Wall timings stayed within 5% of the default. The archived configuration remains a strong candidate for this workload on Ada.
 
 The table shows CUDA Graph GPU time in µs. Each cell is the median of three fresh seeds. The held-out token counts are 32, 96, and 256.
 
