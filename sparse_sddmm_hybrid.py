@@ -46,6 +46,11 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128):
             previous = col
             block = row // 16, col // 16
             groups.setdefault(block, []).append((row, col, dest))
+    if not any(len(edges) >= minimum for edges in groups.values()):
+        empty = torch.empty(0, dtype=torch.int32)
+        rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff())
+        return TilePlan((m, n), len(indices), empty.view(0, 2), empty.view(0, 256),
+                        rows, cols.contiguous(), empty)
     blocks, maps, rows, columns, dests = [], [], [], [], []
     for block, edges in groups.items():
         if len(edges) >= minimum:
@@ -106,6 +111,6 @@ def sampled_dot_hybrid(a, b, plan):
         if nnz_tail:
             _sampled_dot[(triton.cdiv(nnz_tail, 8),)](
                 a, b, plan.tail_rows, plan.tail_cols, out, nnz_tail, k, 8, triton.next_power_of_2(k),
-                plan.destinations,
+                plan.destinations if plan.destinations.numel() else None,
             )
     return out

@@ -58,6 +58,9 @@ def check_edges():
     ref = (left[rows].double() * right[shifted.cuda()].double()).sum(1).float()
     torch.testing.assert_close(sampled_dot_hybrid(left, right, plan), ref, atol=2e-5, rtol=2e-5)
     torch.testing.assert_close(sampled_dot(left, right, rows.int(), shifted.cuda()), ref, atol=2e-5, rtol=2e-5)
+    irregular = make_hybrid_plan(offsets, shifted, (35, 41), minimum=256).to("cuda")
+    assert irregular.blocks.numel() == irregular.destinations.numel() == 0
+    torch.testing.assert_close(sampled_dot_hybrid(left, right, irregular), ref, atol=2e-5, rtol=2e-5)
 
 
 @torch.inference_mode()
