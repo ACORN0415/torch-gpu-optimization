@@ -99,10 +99,11 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--int4-group", type=int, choices=(32, 64, 128), default=64)
     parser.add_argument("--eval-chunks", type=int, default=8)
+    parser.add_argument("--eval-offset", type=int, default=0, help="Token offset for the quality sample.")
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
-    if args.eval_chunks < 1 or args.repeats < 1:
-        parser.error("positive evaluation chunks and repeats required")
+    if args.eval_chunks < 1 or args.repeats < 1 or args.eval_offset < 0:
+        parser.error("positive evaluation chunks and repeats and a nonnegative evaluation offset are required")
     torch.set_num_threads(2)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
@@ -125,9 +126,10 @@ def main():
     whole = "\n".join(t for t in texts if t)
     host_ids = tokenizer(whole, add_special_tokens=False, verbose=False)["input_ids"]
     length = 128
-    if len(host_ids) < max(args.eval_chunks * length + 1, 768):
+    stop = args.eval_offset + args.eval_chunks * length + 1
+    if len(host_ids) < max(stop, 768):
         raise ValueError("The corpus has too few input tokens")
-    ids = torch.tensor(host_ids[:max(args.eval_chunks * length + 1, 768)], device="cuda")
+    ids = torch.tensor(host_ids[:max(stop, 768)], device="cuda")
     digest = hashlib.sha256(json.dumps(host_ids, separators=(",", ":")).encode()).hexdigest()
     result = {
         "mode": args.mode,
@@ -135,12 +137,13 @@ def main():
         "torch": str(torch.__version__),
         "device": torch.cuda.get_device_name(),
         "corpus_token_hash": digest,
+        "eval_token_offset": args.eval_offset,
         "expert_backend": getattr(model.config, "_experts_implementation", None),
         "model_resident_bytes": torch.cuda.memory_allocated(),
     }
     if args.mode in INT4_MODES:
         result["int4_group"] = args.int4_group
-    result["quality"] = evaluate(model, ids, args.eval_chunks, length)
+    result["quality"] = evaluate(model, ids[args.eval_offset:stop], args.eval_chunks, length)
     print("WikiText sample NLL:", result["quality"]["nll"], flush=True)
 
     result["prefill"] = {}

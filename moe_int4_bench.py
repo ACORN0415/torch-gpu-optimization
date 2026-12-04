@@ -20,22 +20,35 @@ def unpack_reference(packed, scales, k, group_size, dtype):
     return (codes.float() * scales.repeat_interleave(group_size, dim=1)[:, :k]).to(dtype)
 
 
+def pack_reference(weight, group):
+    if group:
+        packed, scales = pack_int4_expert_weights(weight, group)
+        restored = unpack_reference(packed, scales, weight.shape[1], group, weight.dtype)
+    else:
+        packed, scales = quantize_expert_weights(weight)
+        restored = (packed.float() * scales[:, None, :]).to(weight.dtype)
+    return packed, scales, restored
+
+
 def check():
-    for dtype, group in ((torch.float16, 32), (torch.float16, 64), (torch.bfloat16, 128)):
+    for dtype, up_group, down_group in (
+        (torch.float16, 32, 32), (torch.float16, 64, 64), (torch.bfloat16, 128, 128),
+        (torch.float16, 32, 0), (torch.bfloat16, 0, 64), (torch.bfloat16, 32, 64),
+    ):
         a = torch.randn(13, 135, dtype=dtype, device="cuda") * 0.2
         w1 = torch.randn(5, 135, 142, dtype=dtype, device="cuda") * 0.2
         w2 = torch.randn(5, 71, 135, dtype=dtype, device="cuda") * 0.2
         w1[0, :, 0] = 0
-        q1, s1 = pack_int4_expert_weights(w1, group)
-        q2, s2 = pack_int4_expert_weights(w2, group)
-        d1 = unpack_reference(q1, s1, 135, group, dtype)
-        d2 = unpack_reference(q2, s2, 71, group, dtype)
+        q1, s1, d1 = pack_reference(w1, up_group)
+        q2, s2, d2 = pack_reference(w2, down_group)
         assert not torch.count_nonzero(d1[0, :, 0]).item()
         ids = torch.randint(5, (13, 3), device="cuda", dtype=torch.int32)
         p = torch.rand(13, 3, device="cuda").softmax(1)
-        for atomic in (False, True):
-            options = dict(fused_swiglu=True, route_kernel_sort=True, fused_combine=atomic)
-            quant = dict(**options, weight_scales=(s1, s2), int4_group=group)
+        for combine in ({}, {"fused_combine": True}, {"combine_chunk_cols": 64}):
+            options = dict(fused_swiglu=True, route_kernel_sort=True, **combine)
+            # Preserve coverage of the existing shared-group default.
+            override = {} if up_group == down_group else {"down_int4_group": down_group}
+            quant = dict(**options, weight_scales=(s1, s2), int4_group=up_group, **override)
             moe_forward(a, q1, q2, ids, p, **quant)
             torch.cuda.synchronize()
             graph = torch.cuda.CUDAGraph()
@@ -45,9 +58,12 @@ def check():
                 ids.add_(1).remainder_(5)
                 p.copy_(p.roll(1, 1))
                 graph.replay()
+                # The dense control rounds dequantized INT8 codes before dot;
+                # the fused path applies their scales after FP32 accumulation.
+                atol = 0.002 if up_group and down_group else 0.004
                 torch.testing.assert_close(actual, moe_forward(a, d1, d2, ids, p, **options),
-                                           rtol=0.015, atol=0.002)
-    print("Packed INT4 reference, odd K, zero channels and changed-route graph replay passed.", flush=True)
+                                           rtol=0.015, atol=atol)
+    print("Packed and mixed INT4/INT8, odd K, zero channels, combine variants and changed-route replay passed.", flush=True)
 
 
 @torch.no_grad()
