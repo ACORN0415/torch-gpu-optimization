@@ -22,3 +22,5 @@ Against W8A16, W8A8 reduced 512-token prefill from **13.81 to 12.09 ms** on the 
 [Summary CSV](summary.csv) · [Raw mode JSON](.) · [W8A8 kernel correctness log](w8a8-test.log) · [GPU telemetry](gpu-telemetry.csv) · [Reproduce](../../../README.md#real-granite-moe-checkpoint-validation)
 
 [Follow-up first-token and cached-decode analysis](../granite-decode/README.md) compares W8A16, W8A8, and prefill-only W8A8 across multiple prompts.
+
+[RTX 4090 mixed-mask follow-up](mixed-masks/README.md) compares INT8 with the even and ranked half-layer INT4 masks.

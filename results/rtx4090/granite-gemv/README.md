@@ -48,3 +48,5 @@ done
 ```
 
 The regression comparison checks repeatable decode improvement and the logit-error and argmax metrics against that GPU's own W8A16 baseline. The 4090 measurements do not establish 3080 performance or numerical parity.
+
+[RTX 4090 ordered GEMV long-decode follow-up](long-decode/README.md) validates the current runtime across 64 and 128 cached steps.
