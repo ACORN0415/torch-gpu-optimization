@@ -240,7 +240,7 @@ RTX 3080에서 세 번 실행한 중앙값입니다. INT4는 가중치 저장량
 
 기본 실행은 vLLM 설치 없이 프로젝트 커널끼리 비교합니다. 두 장비에서 동일한 vLLM 환경을 쓸 수 있으면 `--with-vllm`으로 기본 W8A16 경로를 추가합니다. 일반 실행 시간과 CUDA Graph 시간은 각각 비교합니다.
 
-첫 [RTX 3080 기준 결과](results/rtx3080/cross-gpu/)는 커밋 `5829980`에서 프로젝트 커널로 측정했습니다. CUDA Graph에서 32·64·256토큰은 16행 타일이, 1,024토큰은 32행 타일이 가장 빨랐습니다. 이 기준 결과에는 RTX 4090과 vLLM 측정값이 포함되지 않습니다.
+[RTX 3080 기준 결과](results/rtx3080/cross-gpu/)와 [RTX 4090 비교 결과](results/rtx4090/cross-gpu/README.md)는 같은 커밋 `5829980`과 동일한 데이터 해시로 측정했습니다. 두 GPU 모두 CUDA Graph에서 32·64·256토큰은 16행 타일이, 1,024토큰은 32행 타일이 가장 빨랐습니다.
 
 #### 작업 공간을 제한한 고정 순서 출력 병합
 
@@ -259,4 +259,4 @@ RTX 3080에서 세 번 실행한 중앙값입니다. 조각을 작게 하면 임
 (cd results/local && ../../.venv/bin/python ../../moe_chunked_combine_bench.py)
 ```
 
-[고정 순서 출력 병합 3회 측정 결과](results/rtx3080/moe-chunked-combine.csv)
+[RTX 3080 3회 측정 결과](results/rtx3080/moe-chunked-combine.csv) · [RTX 4090 시간·임시 메모리 비교](results/rtx4090/chunked-combine/README.md)

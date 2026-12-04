@@ -1,0 +1,34 @@
+.venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+FP16/BF16 and INT8/INT4 checks, odd column tails, graph replay and determinism passed.
+2.14.1+cu126 NVIDIA GeForce RTX 4090
+8 64 512 256 2 balanced ordered 99.41 198144 25.12
+8 64 512 256 2 balanced atomic 102.03 198656 29.0
+8 64 512 256 2 balanced chunk-128 230.22 165376 43.42
+8 64 512 256 2 balanced chunk-256 149.17 198144 31.05
+8 64 512 256 2 balanced chunk-512 96.65 198144 25.18
+8 64 512 256 2 skewed ordered 96.16 198144 27.94
+8 64 512 256 2 skewed atomic 100.73 198656 29.4
+8 64 512 256 2 skewed chunk-128 227.9 165376 45.11
+8 64 512 256 2 skewed chunk-256 147.11 198144 32.04
+8 64 512 256 2 skewed chunk-512 98.64 198144 25.22
+32 256 1024 256 4 balanced ordered 116.88 2630144 68.83
+32 256 1024 256 4 balanced atomic 113.44 1589760 72.63
+32 256 1024 256 4 balanced chunk-128 399.18 1319424 93.17
+32 256 1024 256 4 balanced chunk-256 245.56 1581568 80.73
+32 256 1024 256 4 balanced chunk-512 167.81 2105856 77.27
+32 256 1024 256 4 skewed ordered 115.25 2630144 64.07
+32 256 1024 256 4 skewed atomic 112.66 1589760 82.15
+32 256 1024 256 4 skewed chunk-128 397.24 1319424 106.95
+32 256 1024 256 4 skewed chunk-256 245.21 1581568 78.94
+32 256 1024 256 4 skewed chunk-512 162.37 2105856 71.12
+32 1024 1024 256 8 balanced ordered 145.57 21037568 149.08
+32 1024 1024 256 8 balanced atomic 166.85 8520192 160.27
+32 1024 1024 256 8 balanced chunk-128 413.21 8454656 192.07
+32 1024 1024 256 8 balanced chunk-256 256.83 10551808 156.83
+32 1024 1024 256 8 balanced chunk-512 177.46 14746112 148.73
+32 1024 1024 256 8 skewed ordered 135.78 21037568 156.33
+32 1024 1024 256 8 skewed atomic 152.74 8520192 156.15
+32 1024 1024 256 8 skewed chunk-128 415.91 8454656 179.53
+32 1024 1024 256 8 skewed chunk-256 259.31 10551808 170.64
+32 1024 1024 256 8 skewed chunk-512 176.38 14746112 142.54
