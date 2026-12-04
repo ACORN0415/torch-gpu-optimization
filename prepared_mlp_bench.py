@@ -96,19 +96,19 @@ def main():
                 operands = make_inputs(shape, dtype)
                 a, up, down, u, v = operands
                 up_t, down_t = up.T, down.T
-                first, activation = a.new_empty((m, h)), a.new_empty((m, h))
+                first = a.new_empty((m, h))
                 torch_out = a.new_empty((m, n))
-                triton_first, triton_activation = torch.empty_like(first), torch.empty_like(activation)
+                triton_first = torch.empty_like(first)
                 up_run = prepare_linear(a, up, bias=u, out=triton_first)
-                down_run = prepare_linear(triton_activation, down, bias=v, out=a.new_empty((m, n)))
+                down_run = prepare_linear(triton_first, down, bias=v, out=a.new_empty((m, n)))
 
                 def torch_reuse():
                     torch.addmm(u, a, up_t, out=first)
-                    torch.ops.aten.gelu.out(first, approximate="tanh", out=activation)
-                    return torch.addmm(v, activation, down_t, out=torch_out)
+                    torch.ops.aten.gelu.out(first, approximate="tanh", out=first)
+                    return torch.addmm(v, first, down_t, out=torch_out)
 
                 def triton_separate():
-                    torch.ops.aten.gelu.out(up_run(), approximate="tanh", out=triton_activation)
+                    torch.ops.aten.gelu.out(up_run(), approximate="tanh", out=triton_first)
                     return down_run()
 
                 methods = {
@@ -142,7 +142,7 @@ def main():
                 graphs = {name: capture(run) for name, run in methods.items()}
                 names = tuple(methods)
                 hidden = m * h * a.element_size()
-                buffers = {"torch-out": 2 * hidden, "triton-separate": 2 * hidden, "triton-mlp": hidden}
+                buffers = {"torch-out": hidden, "triton-separate": hidden, "triton-mlp": hidden}
                 for clock in ("graph-gpu", "eager-wall"):
                     for repeat in range(2 * len(names)):
                         shift = (args.phase + repeat) % len(names)

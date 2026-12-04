@@ -18,8 +18,9 @@ def prepare_mlp(a, up_weight, down_weight, *, up_bias=None, down_bias=None,
         for tensor in (a, up_weight, up_bias)
     ):
         raise ValueError("Output must not alias any MLP input")
-    if a.ndim != 2 or up_weight.ndim != 2:
-        raise ValueError("Expected two-dimensional MLP input and weights")
+    if (a.ndim != 2 or up_weight.ndim != 2 or down_weight.ndim != 2
+            or a.shape[1] != up_weight.shape[1] or up_weight.shape[0] != down_weight.shape[1]):
+        raise ValueError("Expected compatible two-dimensional MLP input and weights")
     hidden = a.new_empty((a.shape[0], up_weight.shape[0]))
     up = prepare_linear(a, up_weight, bias=up_bias, gelu=gelu, out=hidden)
     down = prepare_linear(hidden, down_weight, bias=down_bias, out=out)
