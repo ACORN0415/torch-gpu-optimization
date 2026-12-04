@@ -1,0 +1,46 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 4096,
+  "columns": 4096,
+  "nnz": 65536,
+  "max_degree": 16,
+  "value_width": 64,
+  "value_dtype": "bf16",
+  "output_comparison": null,
+  "workspace_comparison": null,
+  "merge_comparison": null,
+  "value_bytes": 524288,
+  "phase": 1,
+  "matrix": "mixed-density",
+  "requested_clustered_windows": 128,
+  "window_plan": {
+    "windows": 128,
+    "covered_edges": 32768,
+    "bytes": 180740,
+    "prepare_us": 6631.665019085631
+  },
+  "profile": null,
+  "profile_clock": null,
+  "attention_tiles": {},
+  "compact_slots": {},
+  "attention_online_tiles": {},
+  "attention_qk_tiles": {},
+  "attention_packs": {},
+  "attention_splits": {},
+  "bands": [
+    [
+      16,
+      0,
+      4096
+    ]
+  ],
+  "active_rows": 4096,
+  "row_plan_bytes": 16384,
+  "empty_plan_bytes": 0,
+  "bucket_prepare_us": 720.3859859146178,
+  "commit": "e28c5e6f48d37878bbab4fd08beeb4bc942be113"
+}
