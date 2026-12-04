@@ -1,0 +1,3 @@
+method,tiles,tail_nnz,plan_bytes,prepare_us,max_abs,column_bytes,column_dtype,column_prepare_us
+edge,0,147892,591568,0,3.814697265625e-06,591568,int32,0
+compact32-w2,0,147892,166380,2087.83,3.814697265625e-06,591568,int32,0

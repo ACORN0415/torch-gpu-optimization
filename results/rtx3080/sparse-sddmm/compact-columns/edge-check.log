@@ -1,0 +1,5 @@
+maximum column 255 torch.uint8 bitwise replay passed
+maximum column 256 torch.uint16 bitwise replay passed
+maximum column 32768 torch.uint16 bitwise replay passed
+maximum column 65535 torch.uint16 bitwise replay passed
+maximum column 65536 torch.int32 bitwise replay passed
