@@ -1,0 +1,37 @@
+{
+  "commit": "58299801efbabf132af7591abb35a7dda8bba2f5",
+  "git_dirty": false,
+  "device": "NVIDIA GeForce RTX 3080",
+  "compute_capability": [
+    8,
+    6
+  ],
+  "total_memory_bytes": 10736893952,
+  "driver": "610.88",
+  "python": "3.10.12",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "cuda": "12.6",
+  "vllm": null,
+  "seed": 7321,
+  "fixture_hash": "e0907c5360656f836af34b4ae3101f5f2dfe3fd5a5c09edd7f3cbe049ff2b75b",
+  "tiles": {
+    "default": null,
+    "sm86-small": {
+      "BLOCK_M": 16,
+      "BLOCK_N": 128,
+      "BLOCK_K": 64,
+      "num_warps": 4,
+      "num_stages": 2,
+      "GROUP_M": 1
+    },
+    "medium": {
+      "BLOCK_M": 32,
+      "BLOCK_N": 128,
+      "BLOCK_K": 64,
+      "num_warps": 4,
+      "num_stages": 2,
+      "GROUP_M": 1
+    }
+  }
+}

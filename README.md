@@ -240,3 +240,5 @@ Run the same commit and Python environment on both machines. This harness uses C
 ```
 
 The standard run compares the project kernels without vLLM. Use `--with-vllm` in a compatible vLLM environment on both devices to include its default W8A16 path. Compare wall and CUDA Graph timings independently.
+
+The initial [RTX 3080 baseline](results/rtx3080/cross-gpu/) was measured with project kernels at source commit `5829980`. In CUDA Graph replay, the 16-row tile led at 32, 64, and 256 tokens, while the 32-row tile led at 1,024 tokens. This baseline has no RTX 4090 or vLLM measurements.
