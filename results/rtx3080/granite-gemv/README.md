@@ -13,3 +13,5 @@ All 12 greedy continuations matched for all 12 generated tokens per prompt. Sepa
 [Timing samples](latency.csv) · [Greedy output](greedy.json) · [Logit comparisons](quality.json) · [Environment](environment.json)
 
 A follow-up on the same 12 prompts extended greedy generation to 64 tokens using `--gemv --greedy --greedy-tokens 64`. All 768 generated tokens matched. [Greedy continuations](greedy64/greedy.json) · [Run settings](greedy64/environment.json)
+
+A 128-token teacher-forced continuation on each of the 12 prompts matched 1,531 of 1,536 next-token choices. Mean token NLL was 2.08822 for grouped W8A16 and 2.08846 for GEMV. Maximum relative L2 logit error was 1.758%, and maximum absolute logit error was 2.214. Run with `--gemv --quality-tokens 128`. [Logit comparisons](quality128/quality.json) · [Run settings](quality128/environment.json)

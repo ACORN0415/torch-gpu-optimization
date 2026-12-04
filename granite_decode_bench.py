@@ -68,7 +68,7 @@ def evaluate(model, experts, mode, prompt, targets):
     cache = out.past_key_values
     logits = [out.logits]
     set_phase(experts, mode, prefill=False)
-    for index in range(NEW_TOKENS - 1):
+    for index in range(targets.shape[1] - 1):
         out = decode(model, targets[:, index:index + 1], cache)
         logits.append(out.logits)
     logits = torch.cat(logits, dim=1).float()
@@ -141,7 +141,11 @@ def main():
     parser.add_argument("--greedy", action="store_true", help="Also record free-running greedy continuations.")
     parser.add_argument("--greedy-tokens", type=int, default=NEW_TOKENS,
                         help="Number of free-running tokens per prompt with --greedy.")
+    parser.add_argument("--quality-tokens", type=int, default=NEW_TOKENS,
+                        help="Number of teacher-forced tokens per prompt for logit comparisons.")
     args = parser.parse_args()
+    if args.quality_tokens < 1:
+        parser.error("--quality-tokens must be positive")
     if args.greedy_tokens < 1:
         parser.error("--greedy-tokens must be positive")
     if args.repeats < 1:
@@ -162,7 +166,7 @@ def main():
     model.cuda()
     texts = pq.read_table(args.corpus, columns=["text"])["text"].to_pylist()
     ids = tokenizer("\n".join(t for t in texts if t), add_special_tokens=False, verbose=False)["input_ids"]
-    if len(ids) < max(OFFSETS) + max(LENGTHS) + NEW_TOKENS:
+    if len(ids) < max(OFFSETS) + max(LENGTHS) + max(NEW_TOKENS, args.quality_tokens):
         raise ValueError("The corpus has too few input tokens")
     corpus = torch.tensor(ids, device="cuda")
     args.out.mkdir(parents=True, exist_ok=True)
@@ -170,6 +174,8 @@ def main():
                     model_revision=MODEL_REV, corpus_revision=CORPUS_REV,
                     corpus_token_hash=hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest(),
                     offsets=OFFSETS, lengths=LENGTHS, new_tokens=NEW_TOKENS, repeats=args.repeats)
+    if args.quality_tokens != NEW_TOKENS:
+        metadata["quality_tokens"] = args.quality_tokens
     if args.greedy:
         metadata["greedy_tokens"] = args.greedy_tokens
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
@@ -183,7 +189,9 @@ def main():
         for length in LENGTHS:
             for offset in OFFSETS:
                 prompt = corpus[offset:offset + length].unsqueeze(0)
-                targets = corpus[offset + length:offset + length + NEW_TOKENS].unsqueeze(0)
+                start = offset + length
+                targets = corpus[start:start + NEW_TOKENS].unsqueeze(0)
+                quality_targets = corpus[start:start + args.quality_tokens].unsqueeze(0)
                 if length == 512:
                     profiles.append((prompt, targets))
                 timings = {mode: [] for mode in modes}
@@ -192,7 +200,7 @@ def main():
                     if args.greedy:
                         greedy.append(dict(mode=mode, prompt_offset=offset, prompt_tokens=length,
                                            tokens=greedy_tokens(model, experts, mode, prompt, args.greedy_tokens)))
-                    nll, logits = evaluate(model, experts, mode, prompt, targets)
+                    nll, logits = evaluate(model, experts, mode, prompt, quality_targets)
                     if mode == "int8":
                         reference = logits
                     diff = logits - reference
