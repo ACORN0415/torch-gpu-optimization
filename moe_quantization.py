@@ -51,19 +51,49 @@ def quantize_expert_weights(weights):
     return codes.transpose(-1, -2), scales
 
 
+def _select_int4_mse_scales(grouped, scales):
+    """Search normalized reconstruction error in small batches of experts."""
+    selected = torch.empty_like(scales)
+    min_scale = torch.finfo(torch.float32).tiny
+    for start in range(0, grouped.shape[0], 4):
+        base = scales[start:start + 4]
+        normalized = grouped[start:start + 4] / base[..., None]
+        codes = normalized.round().clamp(-7, 7)
+        best_error = (normalized - codes).square().sum(dim=-1)
+        best_scale = base
+        for factor in (0.75, 0.80, 0.85, 0.90, 0.94, 0.97, 1.03, 1.06, 1.10):
+            candidate = (base * factor).clamp_min(min_scale)
+            ratio = (candidate / base)[..., None]
+            codes = (normalized / ratio).round().clamp(-7, 7)
+            error = (normalized - codes * ratio).square().sum(dim=-1)
+            improved = error < best_error
+            best_error = torch.where(improved, error, best_error)
+            best_scale = torch.where(improved, candidate, best_scale)
+        selected[start:start + 4] = best_scale
+    return selected
+
+
 @torch.no_grad()
-def pack_int4_expert_weights(weights, group_size=64):
-    """Pack signed symmetric INT4 codes along K, low nibble first, with bias 8."""
+def pack_int4_expert_weights(weights, group_size=64, *, scale_method="absmax"):
+    """Pack signed symmetric INT4 codes along K, low nibble first, with bias 8.
+
+    Set scale_method="mse" to minimize weight reconstruction error over a
+    small scale search. The packing layout and scale shape stay the same.
+    """
     if (weights.ndim != 3 or not weights.is_cuda or not weights.numel()
             or weights.dtype not in (torch.float16, torch.bfloat16, torch.float32)
             or group_size not in (32, 64, 128)):
         raise ValueError("Expected nonempty floating CUDA weights and group size 32, 64 or 128")
+    if scale_method not in ("absmax", "mse"):
+        raise ValueError("INT4 scale method must be absmax or mse")
     experts, k, n = weights.shape
     groups = (k + group_size - 1) // group_size
     by_output = weights.transpose(-1, -2).float()
     grouped = F.pad(by_output, (0, groups * group_size - k)).reshape(experts, n, groups, group_size)
     maximum = grouped.abs().amax(dim=-1)
     scales = torch.where(maximum > 0, (maximum / 7).clamp_min(torch.finfo(torch.float32).tiny), 1.0)
+    if scale_method == "mse":
+        scales = _select_int4_mse_scales(grouped, scales)
     codes = (grouped / scales[..., None]).round().clamp(-7, 7).add_(8).to(torch.uint8)
     codes = codes.flatten(2)
     packed = codes[..., ::2] | (codes[..., 1::2] << 4)

@@ -25,13 +25,16 @@ QUANTIZED_MODES = (*INT4_MODES, "int8", "w8a8", "gemv", "gemv-ordered")
 INT4_UP_PREFILL = dict(BLOCK_M=32, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2, GROUP_M=1)
 
 
-def pack_projection(weights, int4_group):
+def pack_projection(weights, int4_group, *, int4_scale_method="absmax"):
     weights = weights.cuda()
-    return pack_int4_expert_weights(weights, int4_group) if int4_group else quantize_expert_weights(weights)
+    if int4_group:
+        return pack_int4_expert_weights(weights, int4_group, scale_method=int4_scale_method)
+    return quantize_expert_weights(weights)
 
 
 class ProjectExperts(nn.Module):
-    def __init__(self, original, mode, *, int4_group=64, tune_int4_prefill=False):
+    def __init__(self, original, mode, *, int4_group=64, tune_int4_prefill=False,
+                 int4_scale_method="absmax"):
         super().__init__()
         up = original.gate_up_proj.detach().transpose(-1, -2)
         down = original.down_proj.detach().transpose(-1, -2)
@@ -43,8 +46,8 @@ class ProjectExperts(nn.Module):
             and up.shape == (32, 1024, 1024) and down.shape == (32, 512, 1024)
         )
         if mode in QUANTIZED_MODES:
-            up, up_scale = pack_projection(up, self.up_group)
-            down, down_scale = pack_projection(down, self.down_group)
+            up, up_scale = pack_projection(up, self.up_group, int4_scale_method=int4_scale_method)
+            down, down_scale = pack_projection(down, self.down_group, int4_scale_method=int4_scale_method)
             self.register_buffer("up_scale", up_scale, persistent=False)
             self.register_buffer("down_scale", down_scale, persistent=False)
         self.register_buffer("up", up, persistent=False)
@@ -107,6 +110,7 @@ def main():
     parser.add_argument("--mode", choices=("upstream", "ordered", "chunked", "atomic", "int8", "w8a8", *INT4_MODES), required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--int4-group", type=int, choices=(32, 64, 128), default=64)
+    parser.add_argument("--int4-scale-method", choices=("absmax", "mse"), default="absmax")
     parser.add_argument("--tune-int4-prefill", action="store_true",
                         help="Use the experimental 512-token gate/up tile on the tested Granite shape.")
     parser.add_argument("--int4-layers", type=int, nargs="+",
@@ -122,6 +126,8 @@ def main():
         parser.error("--long-greedy must be positive")
     if args.tune_int4_prefill and (args.mode != "int4-up" or args.int4_group != 64):
         parser.error("--tune-int4-prefill requires --mode int4-up --int4-group 64")
+    if args.int4_scale_method != "absmax" and args.mode not in INT4_MODES:
+        parser.error("--int4-scale-method mse requires an INT4 mode")
     if args.int4_layers is not None and args.mode not in INT4_MODES:
         parser.error("--int4-layers requires an INT4 mode")
     torch.set_num_threads(2)
@@ -144,7 +150,7 @@ def main():
             moe = layer.block_sparse_moe
             mode = "int8" if args.mode in INT4_MODES and index not in int4_layers else args.mode
             moe.experts = ProjectExperts(moe.experts, mode, int4_group=args.int4_group,
-                                         tune_int4_prefill=args.tune_int4_prefill)
+                                         tune_int4_prefill=args.tune_int4_prefill, int4_scale_method=args.int4_scale_method)
     model.cuda()
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
@@ -175,6 +181,7 @@ def main():
     }
     if args.mode in INT4_MODES:
         result["int4_group"] = args.int4_group
+        result["int4_scale_method"] = args.int4_scale_method
         result["int4_layers"] = sorted(int4_layers)
         result["tune_int4_prefill"] = args.tune_int4_prefill
     result["quality"] = evaluate(model, ids[args.eval_offset:stop], args.eval_chunks, length)
