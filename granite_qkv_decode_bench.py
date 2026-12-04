@@ -87,17 +87,21 @@ def check_cache(model, tokens, length, layout, steps, *, decode=decode_logits):
     return output
 
 
-def paired_experts(model, ids, out, decode, select, *, gate=False, down=False, expert_sum=False):
-    if expert_sum:
-        modes = ("direct-fused-down", "direct-fused-sum")
-    elif down:
-        modes = ("direct-fused-gate", "direct-fused-down")
-    elif gate:
-        modes = ("direct", "direct-fused-gate")
-    else:
-        modes = ("batched_mm", "grouped_mm", "direct")
+def paired_expert_modes(args):
+    if not args.paired_experts:
+        return ()
+    if args.paired_sum:
+        return "direct-fused-down", "direct-fused-sum"
+    if args.paired_down:
+        return "direct-fused-gate", "direct-fused-down"
+    if args.paired_gate:
+        return "direct", "direct-fused-gate"
+    return "batched_mm", "grouped_mm", "direct"
+
+
+def paired_experts(model, ids, out, decode, select, modes):
     orders = tuple(permutations(modes))
-    if gate or down or expert_sum:
+    if len(modes) == 2:
         orders *= 3
     with (out / "latency.csv").open("w", newline="") as timing, (out / "comparison.csv").open("w", newline="") as quality:
         timings, checks = csv.writer(timing, lineterminator="\n"), csv.writer(quality, lineterminator="\n")
@@ -157,7 +161,7 @@ def main():
     parser.add_argument("--interlayer", choices=("off", "control", "fused"), default="off")
     args = parser.parse_args()
     if (args.paired_gate or args.paired_down or args.paired_sum) and not args.paired_experts:
-        parser.error("Paired gate or down timing requires --paired-experts")
+        parser.error("Paired fusion timing requires --paired-experts")
     if sum((args.paired_gate, args.paired_down, args.paired_sum)) > 1:
         parser.error("Select only one paired fusion comparison")
     if (args.paired_sum or args.fuse_expert_sum) and (
@@ -233,6 +237,7 @@ def main():
     torch.cuda.empty_cache()
     args.out.mkdir(parents=True, exist_ok=True)
     reference_layout = "dynamic" if "dynamic" in args.layouts or "prefix" not in args.layouts else "prefix"
+    expert_modes = paired_expert_modes(args)
     env = benchmark_provenance(args.model, args.corpus)
     env.update(mode=args.mode, phase=args.phase, calibration_offsets=CALIBRATION, evaluation_offsets=HELD_OUT,
                token_sha256=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
@@ -242,7 +247,7 @@ def main():
                fuse_residual_norm=args.fuse_residual_norm, interlayer=args.interlayer, direct_experts=args.direct_experts,
                prefill_expert_backend=model.config._experts_implementation,
                decode_expert_backend=args.expert_backend or model.config._experts_implementation,
-               paired_experts=args.paired_experts, paired_gate=args.paired_gate, paired_down=args.paired_down, paired_sum=args.paired_sum,
+               paired_experts=args.paired_experts, paired_gate=args.paired_gate, paired_down=args.paired_down, paired_sum=args.paired_sum, expert_modes=expert_modes,
                fuse_expert_sum=args.fuse_expert_sum,
                fuse_expert_gate=args.fuse_expert_gate, fuse_expert_down_weight=args.fuse_expert_down_weight, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
@@ -259,7 +264,7 @@ def main():
                 expert.fuse_gate = mode in ("direct-fused-gate", "direct-fused-down", "direct-fused-sum")
                 expert.fuse_down_weight = mode in ("direct-fused-down", "direct-fused-sum")
 
-        paired_experts(model, ids, args.out, decode, select, gate=args.paired_gate, down=args.paired_down, expert_sum=args.paired_sum)
+        paired_experts(model, ids, args.out, decode, select, expert_modes)
         return
     if args.profile:
         x = ids[HELD_OUT[0]:HELD_OUT[0] + 512 + STEPS].unsqueeze(0)
