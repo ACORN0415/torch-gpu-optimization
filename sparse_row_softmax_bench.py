@@ -12,11 +12,14 @@ import triton
 
 from grouped_gemm_schedule_bench import capture, sample
 from sparse_row_softmax import csr_row_softmax, make_row_buckets, sampled_csr_softmax, sampled_csr_softmax_bucketed
+from sparse_row_softmax import sampled_csr_attention
+from sparse_spmm import csr_spmm
 from sparse_sddmm import sampled_dot, sampled_dot_csr
 from sparse_sddmm_reorder_bench import reference, synthetic
 from sparse_spmm_locality_bench import load_matrix
 
 METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
+ATTENTION_METHODS = ("dispatch-spmm", "fused-attention")
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
 
@@ -109,16 +112,53 @@ def check_dispatch_limits():
     print("Single occupied band and 1024-edge mixed bands passed", flush=True)
 
 
+def check_attention():
+    for lengths, width in (((0, 1, 5, 0), 19), ((0, 0), 19), ((513,), 65)):
+        offsets_cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
+        plan = make_row_buckets(offsets_cpu).to("cuda")
+        offsets = offsets_cpu.cuda()
+        cols = torch.arange(sum(lengths), device="cuda", dtype=torch.int32) % 7
+        a = torch.randn((len(lengths), 17), device="cuda", dtype=torch.float16)
+        b = torch.randn((7, 17), device="cuda", dtype=torch.float16)
+        values = torch.randn((7, width), device="cuda")
+
+        def run():
+            return sampled_csr_attention(a, b, values, offsets, cols, plan)
+
+        assert sampled_csr_attention(a, b, values[:, :0].contiguous(), offsets, cols, plan).shape == (len(lengths), 0)
+        run()
+        stream_graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(stream_graph):
+            out = run()
+        b.mul_(0.5)
+        values.add_(0.25)
+        out.fill_(float("nan"))
+        stream_graph.replay()
+        rows = torch.arange(len(lengths), device="cuda").repeat_interleave(offsets.diff())
+        weights = expected_probabilities(a, b, rows, cols, offsets.diff())
+        expected = torch.segment_reduce(weights.double()[:, None] * values[cols].double(),
+                                        "sum", lengths=offsets.diff()).float()
+        torch.testing.assert_close(out, expected, atol=4e-6, rtol=2e-5)
+    print("Attention replay, empty rows, odd widths and wide fallback passed", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS))
+    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS))
+    parser.add_argument("--attention", action="store_true")
+    parser.add_argument("--value-width", type=int, default=64)
     parser.add_argument("--bucket-sweep", action="store_true")
     args = parser.parse_args()
-    bucket_sweep = args.bucket_sweep or args.profile in BUCKET_METHODS
+    if args.value_width < 1:
+        parser.error("--value-width must be positive")
+    attention = args.attention or args.profile in ATTENTION_METHODS
+    if args.attention and args.profile and args.profile not in ATTENTION_METHODS:
+        parser.error("--attention requires an attention profile")
+    bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
     torch.manual_seed(1162 + args.phase)
@@ -133,6 +173,8 @@ def main():
     maximum = degrees.max().item() if degrees.numel() else 0
     if maximum > 512:
         parser.error("This K=64 fusion benchmark supports row degrees up to 512")
+    if attention and triton.next_power_of_2(max(1, maximum)) * triton.next_power_of_2(args.value_width) > 32768:
+        parser.error("The value width and maximum degree exceed the fused attention tile limit")
     buckets = None
     bucket_prepare_us = 0
     if bucket_sweep:
@@ -157,9 +199,16 @@ def main():
             "bucketed": lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, buckets),
             "dispatch": lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, buckets, single_launch=True),
         })
+    if attention:
+        values = torch.randn((n, args.value_width), device="cuda")
+        probabilities = methods["dispatch"]
+        methods = {
+            "dispatch-spmm": lambda: csr_spmm(offsets, cols, probabilities(), values),
+            "fused-attention": lambda: sampled_csr_attention(a, b, values, offsets, cols, buckets),
+        }
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
-                phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
+                value_width=args.value_width if attention else None, phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
                 profile=args.profile,
                 bands=buckets.bands if bucket_sweep else (),
                 active_rows=buckets.row_ids.numel() if bucket_sweep else None,
@@ -168,12 +217,18 @@ def main():
                 commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
     expected = expected_probabilities(a, b, rows, cols, degrees)
+    if attention:
+        weights = expected.double()[:, None]
+        expected = torch.cat([
+            torch.segment_reduce(weights * block[cols].double(), "sum", lengths=degrees).float()
+            for block in values.split(16, dim=1)
+        ], dim=1)
     with (args.out / "quality.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "max_abs", "peak_tensor_bytes"))
         for name, run in methods.items():
             output = run()
-            torch.testing.assert_close(output, expected, atol=2e-6, rtol=2e-5)
+            torch.testing.assert_close(output, expected, atol=4e-6 if attention else 2e-6, rtol=2e-5)
             max_abs = (output - expected).abs().max().item() if output.numel() else 0
             del output
             torch.cuda.synchronize()
@@ -200,7 +255,7 @@ def main():
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "clock", "repeat", "us"))
         for clock in ("graph-gpu", "eager-wall"):
-            for repeat in range(2 * len(names)):
+            for repeat in range(12 if attention else 2 * len(names)):
                 pivot = (args.phase + repeat) % len(names)
                 for name in names[pivot:] + names[:pivot]:
                     run = graphs[name].replay if clock == "graph-gpu" else methods[name]

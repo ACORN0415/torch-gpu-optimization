@@ -13,7 +13,8 @@ from sparse_sddmm import _validate, sampled_dot_csr
 
 @triton.jit
 def _write_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr,
-               K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr):
+               K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr,
+               v=None, N: tl.constexpr = 0, V: tl.constexpr = 0):
     edge = first + tl.arange(0, E)
     valid = edge < stop
     if FUSED:
@@ -27,7 +28,15 @@ def _write_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr,
         score = tl.load(logits + edge, valid, 0)
     score = tl.where(valid, score * SCALE, -float("inf"))
     weights = tl.exp(score - tl.max(score, axis=0))
-    tl.store(out + edge, weights / tl.sum(weights, axis=0), valid)
+    probabilities = weights / tl.sum(weights, axis=0)
+    if v is None:
+        tl.store(out + edge, probabilities, valid)
+    else:
+        lane = tl.arange(0, V)
+        values = tl.load(v + col[:, None] * N + lane[None, :],
+                         valid[:, None] & (lane[None, :] < N), 0)
+        result = tl.sum(probabilities[:, None] * values, axis=0)
+        tl.store(out + row * N + lane, result, lane < N)
 
 
 @triton.jit
@@ -44,7 +53,8 @@ def _row_probabilities(a, b, logits, offsets, cols, out, E: tl.constexpr, K: tl.
 
 @triton.jit
 def _dispatch_bands(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr,
-                    K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr):
+                    K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr,
+                    v=None, N: tl.constexpr = 0, V: tl.constexpr = 0):
     pid = tl.program_id(0)
     row = tl.load(row_ids + pid).to(tl.int64)
     first = tl.load(offsets + row).to(tl.int64)
@@ -53,7 +63,7 @@ def _dispatch_bands(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr
     for band in tl.static_range(len(TILES)):
         end = ends[band]
         if (pid >= begin) & (pid < end):
-            _write_row(a, b, None, cols, out, row, first, stop, TILES[band], K, F, SCALE, True)
+            _write_row(a, b, None, cols, out, row, first, stop, TILES[band], K, F, SCALE, True, v, N, V)
         begin = end
 
 
@@ -148,6 +158,13 @@ def make_row_buckets(offsets):
     return RowBuckets(degrees.numel(), nnz, max_degree, ids, tuple(bands))
 
 
+def _validate_row_buckets(a, offsets, cols, plan):
+    if (plan.row_count != a.shape[0] or offsets.numel() != plan.row_count + 1 or cols.numel() != plan.nnz
+            or plan.row_ids.ndim != 1 or plan.row_ids.device != a.device
+            or plan.row_ids.dtype != torch.int32 or not plan.row_ids.is_contiguous()):
+        raise ValueError("Expected a matching CUDA row bucket plan")
+
+
 def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, single_launch=False):
     """Use active rows from an unchanged plan built for the supplied offsets.
 
@@ -158,10 +175,7 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
     if one_tile and single_launch:
         raise ValueError("Choose one_tile or single_launch")
     _validate(a, b, offsets, cols, low_precision=True)
-    if (plan.row_count != a.shape[0] or offsets.numel() != plan.row_count + 1 or cols.numel() != plan.nnz
-            or plan.row_ids.ndim != 1 or plan.row_ids.device != a.device
-            or plan.row_ids.dtype != torch.int32 or not plan.row_ids.is_contiguous()):
-        raise ValueError("Expected a matching CUDA row bucket plan")
+    _validate_row_buckets(a, offsets, cols, plan)
     tile = _row_tile(plan.max_degree, plan.nnz)
     features = triton.next_power_of_2(a.shape[1])
     if tile * features > 32768:
@@ -186,3 +200,39 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
                     scale, True, row_ids=plan.row_ids, row_begin=begin, num_warps=4,
                 )
     return result
+
+
+def sampled_csr_attention(a, b, values, offsets, cols, plan):
+    """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
+
+    Empty rows produce zeros. Values must be contiguous FP32 and use the
+    same key ordering as b. This is a forward-only operator.
+    """
+    _validate(a, b, offsets, cols, low_precision=True)
+    _validate_row_buckets(a, offsets, cols, plan)
+    if (values.ndim != 2 or values.shape[0] != b.shape[0]
+            or values.dtype != torch.float32 or values.device != a.device
+            or not values.is_contiguous()):
+        raise ValueError("Expected contiguous FP32 values on the feature device")
+    width = values.shape[1]
+    shape = (a.shape[0], width)
+    if not width:
+        return torch.empty(shape, device=a.device, dtype=torch.float32)
+    feature_tile = triton.next_power_of_2(a.shape[1])
+    value_tile = triton.next_power_of_2(width)
+    if _row_tile(plan.max_degree, plan.nnz) * max(feature_tile, value_tile) > 32768:
+        from sparse_spmm import csr_spmm
+
+        probabilities = sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, single_launch=True)
+        return csr_spmm(offsets, cols, probabilities, values)
+    allocate = torch.empty if plan.row_ids.numel() == a.shape[0] else torch.zeros
+    out = allocate(shape, device=a.device, dtype=torch.float32)
+    if plan.nnz:
+        tiles = tuple(size for size, _, _ in plan.bands)
+        ends = tuple(begin + count for _, begin, count in plan.bands)
+        with torch.cuda.device(a.device):
+            _dispatch_bands[(plan.row_ids.numel(),)](
+                a, b, offsets, cols, out, plan.row_ids, ends, tiles, a.shape[1],
+                feature_tile, a.shape[1]**-0.5, values, width, value_tile, num_warps=4,
+            )
+    return out
