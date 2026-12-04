@@ -121,7 +121,7 @@ def _combine_kernel(source, inverse, probabilities, output, total,
     acc = tl.full((block,), 0, tl.float32)
     for i in tl.static_range(top_k):
         assignment = token * top_k + i
-        row = tl.load(inverse + assignment, index < total, 0)
+        row = assignment if inverse is None else tl.load(inverse + assignment, index < total, 0)
         value = tl.load(source + row.to(tl.int64) * source_stride + column, index < total, 0)
         weight = tl.load(probabilities + assignment, index < total, 0)
         acc += value.to(tl.float32) * weight.to(tl.float32)
@@ -138,6 +138,7 @@ def swiglu(source):
 
 
 def combine(source, inverse, probabilities, out=None):
+    """Sum expert rows in assignment order; omit inverse for already ordered rows."""
     tokens, top_k = probabilities.shape
     hidden = source.shape[1]
     if out is None:

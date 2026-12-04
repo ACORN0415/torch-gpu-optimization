@@ -1,0 +1,42 @@
+.venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+2.14.1+cu126 NVIDIA GeForce RTX 4090 (8, 9)
+ok probe-shape
+ok zero-first-mid-last
+ok all-in-one
+ok all-empty
+ok partial-cover
+ok tile-boundaries
+ok single-rows
+ok E8-M25-balanced
+ok E8-M25-skewed
+ok E8-M25-empty-half
+ok E8-M1000-balanced
+ok E8-M1000-skewed
+ok E8-M1000-empty-half
+ok E8-M4097-balanced
+ok E8-M4097-skewed
+ok E8-M4097-empty-half
+ok E16-M49-balanced
+ok E16-M49-skewed
+ok E16-M49-empty-half
+ok E16-M1000-balanced
+ok E16-M1000-skewed
+ok E16-M1000-empty-half
+ok E16-M4097-balanced
+ok E16-M4097-skewed
+ok E16-M4097-empty-half
+ok E64-M193-balanced
+ok E64-M193-skewed
+ok E64-M193-empty-half
+ok E64-M1000-balanced
+ok E64-M1000-skewed
+ok E64-M1000-empty-half
+ok E64-M4097-balanced
+ok E64-M4097-skewed
+ok E64-M4097-empty-half
+ok small-tiles
+ok bf16
+ok graph replay direct
+ok graph replay mapped-gpu
+all passed

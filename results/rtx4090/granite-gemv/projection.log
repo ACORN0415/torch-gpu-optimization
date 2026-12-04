@@ -1,0 +1,12 @@
+.venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+gate-up gemv 10.611
+gate-up int8-stream 9.962
+gate-up int8-to-fp32-stream 10.086
+gate-up w8a16 35.955
+gate-up fp16-preconverted 32.333
+down gemv 5.943
+down int8-stream 5.666
+down int8-to-fp32-stream 5.756
+down w8a16 12.378
+down fp16-preconverted 13.308
