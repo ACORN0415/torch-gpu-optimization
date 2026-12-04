@@ -1,0 +1,72 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "commit": "3b5833df252bbfa161d829f26f794eee7982a26d",
+  "shape": [
+    68746,
+    68746
+  ],
+  "width": 64,
+  "nnz": 51971,
+  "phase": 7,
+  "tc_windows": 0,
+  "residual_rows": 68746,
+  "tc_edges": 0,
+  "max_error": {
+    "hybrid": 3.814697265625e-06,
+    "cluster": 6.67572021484375e-06,
+    "cluster-low": 6.67572021484375e-06,
+    "cluster-compact": 5.7220458984375e-06,
+    "cluster-prepared": 6.67572021484375e-06,
+    "cluster-prepared-w2": 6.67572021484375e-06,
+    "cluster-compact-w2": 5.7220458984375e-06,
+    "csr-half": 3.814697265625e-06,
+    "csr4": 3.814697265625e-06,
+    "csr2": 3.814697265625e-06,
+    "torch-csr": 0.0,
+    "split-2-1": 5.7220458984375e-06,
+    "split-2-2": 5.7220458984375e-06,
+    "split-4-1": 5.7220458984375e-06,
+    "split-4-2": 5.7220458984375e-06,
+    "fill-csr-half": 3.814697265625e-06,
+    "fill-csr-fp32": 3.814697265625e-06,
+    "fill-2": 5.7220458984375e-06,
+    "fill-4": 5.7220458984375e-06,
+    "fill-split-4-1": 5.7220458984375e-06
+  },
+  "plan_bytes": 274984,
+  "prepare_us": 30941.044009523466,
+  "cluster_plans": {
+    "cluster": {
+      "windows": 3,
+      "edges": 1219,
+      "bytes": 288052,
+      "prepare_us": 45625.22700871341
+    },
+    "cluster-low": {
+      "windows": 10,
+      "edges": 2405,
+      "bytes": 318628,
+      "prepare_us": 43277.996010147035
+    },
+    "cluster-compact": {
+      "windows": 10,
+      "edges": 2405,
+      "bytes": 287908,
+      "prepare_us": 42436.41401990317
+    }
+  },
+  "prepared_weights": {
+    "plan_bytes": 298148,
+    "weight_bytes": 20480,
+    "warm_prepare_us": 72.06666469573975
+  },
+  "empty_fill_plan": {
+    "empty_rows": 58869,
+    "active_residual_rows": 9738,
+    "bytes": 287908,
+    "prepare_us": 2257.51000107266
+  },
+  "profile": "fill-csr-fp32",
+  "graph_profile": true
+}

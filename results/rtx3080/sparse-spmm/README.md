@@ -38,3 +38,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Prepared fixed CSR weights and warp comparison](prepared-weights/)
 
 [Independent Tensor Core and residual warp counts](branch-warps/)
+
+[Grouped empty rows in hybrid SpMM](hybrid-empty-fill/)

@@ -1,0 +1,4 @@
+torch.float16 mixed tiled/active/empty width 67 replay passed
+torch.bfloat16 mixed tiled/active/empty width 67 replay passed
+torch.float16 all empty width 67 replay passed
+torch.bfloat16 all empty width 67 replay passed
