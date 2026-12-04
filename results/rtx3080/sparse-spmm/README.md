@@ -14,3 +14,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [RSH-SpMM](https://arxiv.org/abs/2603.08734) motivates splitting by row length. This experiment uses Triton FP32 SIMT kernels and synthetic matrices.
 
 [Row tile depth and warp count sweep](row-tiles/)
+
+[CSR row schedules for clustered and independent indices](row-locality/)
