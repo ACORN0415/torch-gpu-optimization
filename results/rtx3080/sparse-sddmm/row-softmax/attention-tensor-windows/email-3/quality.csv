@@ -1,0 +1,7 @@
+method,max_abs,peak_tensor_bytes
+dispatch-spmm,4.76837158203125e-07,359936
+dispatch-active-spmm,4.76837158203125e-07,359936
+fused-attention-fill,4.76837158203125e-07,257536
+fused-attention,4.76837158203125e-07,257536
+hybrid-window-attention,4.76837158203125e-07,257536
+window-simt-control,4.76837158203125e-07,257536
