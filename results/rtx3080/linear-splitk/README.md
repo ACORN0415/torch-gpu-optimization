@@ -30,3 +30,5 @@ done
 ```
 
 [Nsight Systems summaries](profile/) cover 32 FP16 calls per method for M=16, N=2048, K=4096. PyTorch and the unsplit Triton control each launched one CUDA kernel per call with medians of 43.91 µs and 43.33 µs. The four-way split launched one partial kernel (28.40 µs median) and one reduction kernel (2.18 µs median) per call. The trace reports kernel durations and launch counts independently of Graph replay timing.
+
+[Single-launch output and K tile sweep](single-tiles/)
