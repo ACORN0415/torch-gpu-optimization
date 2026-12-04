@@ -36,7 +36,7 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_o
             or cols.ndim != 1 or offsets.device.type != "cpu" or cols.device.type != "cpu"
             or offsets.dtype != torch.int32 or cols.dtype != torch.int32):
         raise ValueError("Expected CPU CSR int32 indices, dimensions and a tile threshold")
-    bounds, indices = offsets.numpy(), cols.numpy()
+    bounds, indices = offsets.resolve_neg().numpy(), cols.resolve_neg().numpy()
     if bounds[0] != 0 or bounds[-1] != len(indices) or np.any(bounds[1:] < bounds[:-1]):
         raise ValueError("Invalid CSR offsets")
     rows = np.repeat(np.arange(m, dtype=np.int32), np.diff(bounds))
@@ -49,7 +49,7 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_o
             return None
         if order.shape != (count,) or order.device.type != "cpu" or order.dtype != torch.int32:
             raise ValueError("Expected CPU int32 feature row permutations")
-        permutation = order.numpy()
+        permutation = order.resolve_neg().numpy()
         positions = np.arange(count, dtype=np.int32)
         if not np.array_equal(np.sort(permutation), positions):
             raise ValueError("Invalid feature row permutation")
