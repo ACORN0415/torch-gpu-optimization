@@ -117,13 +117,14 @@ def check_dispatch_limits():
 
 
 def check_attention():
-    for lengths, width in (((0, 1, 5, 0), 19), ((0,) * 37, 137), ((513,), 65)):
+    for lengths, width, features in (((0, 1, 5, 0), 19, 17), ((0,) * 37, 137, 17),
+                                      ((513,), 65, 17), ((513,), 65, 33)):
         offsets_cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
         plan = make_row_buckets(offsets_cpu).to("cuda")
         offsets = offsets_cpu.cuda()
         cols = torch.arange(sum(lengths), device="cuda", dtype=torch.int32) % 7
-        a = torch.randn((len(lengths), 17), device="cuda", dtype=torch.float16)
-        b = torch.randn((7, 17), device="cuda", dtype=torch.float16)
+        a = torch.randn((len(lengths), features), device="cuda", dtype=torch.float16)
+        b = torch.randn((7, features), device="cuda", dtype=torch.float16)
         values = torch.randn((7, width), device="cuda")
 
         empty_rows = torch.nonzero(offsets_cpu.diff() == 0).flatten().int().cuda()
@@ -146,7 +147,7 @@ def check_attention():
         expected = torch.segment_reduce(weights.double()[:, None] * values[cols].double(),
                                         "sum", lengths=offsets.diff()).float()
         torch.testing.assert_close(out, expected, atol=4e-6, rtol=2e-5)
-    print("Attention replay, empty rows, odd widths and wide fallback passed", flush=True)
+    print("Attention replay, empty rows, odd widths, wide tiled fusion and fallback passed", flush=True)
 
 
 @torch.inference_mode()
