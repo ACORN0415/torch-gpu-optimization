@@ -15,6 +15,7 @@ from prepared_mlp import prepare_mlp
 
 SHAPES = ((1, 2048, 4096, 2048), (16, 2048, 4096, 2048),
           (16, 4096, 2048, 4096), (3, 127, 65, 79))
+TILES = {f"up{u}-down{d}": (u, d) for u in (16, 32, 64) for d in (16, 32, 64) if (u, d) != (32, 32)}
 METHODS = ("torch-eager", "torch-compiled", "torch-out", "triton-separate", "triton-mlp", "triton-separate-residual")
 
 
@@ -89,9 +90,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=METHODS)
+    parser.add_argument("--profile", choices=(*METHODS, *TILES))
+    parser.add_argument("--tile-sweep", action="store_true")
     parser.add_argument("--residual", action="store_true")
     args = parser.parse_args()
+    tune_tiles = args.tile_sweep or args.profile in TILES
     use_residual = args.residual or args.profile == "triton-separate-residual"
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(853 + args.phase)
@@ -101,7 +104,7 @@ def main():
                 if args.profile in (None, "torch-compiled") else None)
     environment = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__),
                        triton=triton.__version__, phase=args.phase, profile=args.profile,
-                       reduced_precision_reduction=False, residual=use_residual,
+                       reduced_precision_reduction=False, residual=use_residual, tile_sweep=tune_tiles,
                        commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
@@ -147,6 +150,10 @@ def main():
                 if use_residual:
                     prepared = prepare_mlp(a, up, down, up_bias=u, down_bias=v, out=a.new_empty((m, n)))
                     methods["triton-separate-residual"] = lambda: prepared().add_(residual)
+                if tune_tiles:
+                    for name, (up_tile, down_tile) in TILES.items():
+                        methods[name] = prepare_mlp(a, up, down, up_bias=u, down_bias=v, residual=residual,
+                                                    up_tile_n=up_tile, down_tile_n=down_tile)
                 if compiled is not None:
                     methods["torch-compiled"] = lambda: compiled(*operands)
                 expected = reference(*operands)
@@ -173,6 +180,8 @@ def main():
                 hidden = m * h * a.element_size()
                 buffers = {"torch-out": hidden, "triton-separate": hidden, "triton-mlp": hidden,
                            "triton-separate-residual": hidden}
+                if tune_tiles:
+                    buffers.update(dict.fromkeys(TILES, hidden))
                 for clock in ("graph-gpu", "eager-wall"):
                     for repeat in range(2 * len(names)):
                         shift = (args.phase + repeat) % len(names)

@@ -4,7 +4,7 @@ from linear_splitk import _storage_alias, prepare_linear
 
 
 def prepare_mlp(a, up_weight, down_weight, *, up_bias=None, down_bias=None,
-                gelu="tanh", residual=None, out=None):
+                gelu="tanh", residual=None, up_tile_n=32, down_tile_n=32, out=None):
     """Prepare down(GELU(up(a))), with optional residual, binding fixed tensors and one hidden buffer.
 
     The result is overwritten on each call. Update input values in place.
@@ -22,8 +22,8 @@ def prepare_mlp(a, up_weight, down_weight, *, up_bias=None, down_bias=None,
             or a.shape[1] != up_weight.shape[1] or up_weight.shape[0] != down_weight.shape[1]):
         raise ValueError("Expected compatible two-dimensional MLP input and weights")
     hidden = a.new_empty((a.shape[0], up_weight.shape[0]))
-    up = prepare_linear(a, up_weight, bias=up_bias, gelu=gelu, out=hidden)
-    down = prepare_linear(hidden, down_weight, bias=down_bias, residual=residual, out=out)
+    up = prepare_linear(a, up_weight, bias=up_bias, gelu=gelu, tile_n=up_tile_n, out=hidden)
+    down = prepare_linear(hidden, down_weight, bias=down_bias, residual=residual, tile_n=down_tile_n, out=out)
 
     def run():
         up()
