@@ -1,0 +1,4 @@
+.venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+2.14.1+cu126 12.6 3.8.0 _CudaDeviceProperties(name='NVIDIA GeForce RTX 4090', major=8, minor=9, total_memory=24102MB, multi_processor_count=128, pci_bus_id=1, pci_device_id=0, pci_domain_id=0, L2_cache_size=72MB)
+tensor([1.], device='cuda:0')

@@ -1,11 +1,11 @@
 """Tune MoE projection tiles on one shape and validate on unseen token counts."""
 
+import argparse
 import csv
 from functools import partial
 
 import torch
 from triton.runtime.errors import OutOfResources
-from vllm.model_executor.layers.fused_moe.fused_moe import fused_experts
 
 from grouped_gemm_bench import measure
 from moe_forward import moe_forward
@@ -61,6 +61,12 @@ def trial_methods(args, expected, pairs):
 
 @torch.no_grad()
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project-only", action="store_true", help="Run without the vLLM baseline.")
+    options = parser.parse_args()
+    if not options.project_only:
+        from vllm.model_executor.layers.fused_moe.fused_moe import fused_experts
+
     torch.manual_seed(61)
     torch.backends.cuda.matmul.allow_tf32 = False
     experts, h, f = 32, 768, 1536
@@ -96,11 +102,12 @@ def main():
                     a, _, _, ids, p = args
                     expected = separate(*args)
                     methods = {
-                        "vllm-default": lambda: fused_experts(a, w1, w2, p, ids),
                         "project-default": lambda: moe_forward(*args, fused_swiglu=True),
                         "project-tuned": lambda: moe_forward(*args, fused_swiglu=True,
                                                             config=config(chosen_up), down_config=config(chosen_down)),
                     }
+                    if not options.project_only:
+                        methods = {"vllm-default": lambda: fused_experts(a, w1, w2, p, ids), **methods}
                     for method in methods.values():
                         for _ in range(3):
                             torch.testing.assert_close(method(), expected, rtol=0.02, atol=0.007)

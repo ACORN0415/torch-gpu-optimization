@@ -5,8 +5,6 @@ from statistics import median
 
 import torch
 import triton
-import vllm
-from vllm.model_executor.layers.fused_moe.fused_moe import fused_experts
 
 from grouped_gemm_bench import measure
 from moe_forward import moe_forward
@@ -45,6 +43,9 @@ def graph_times(methods, expected):
 
 @torch.no_grad()
 def main():
+    import vllm
+    from vllm.model_executor.layers.fused_moe.fused_moe import fused_experts
+
     torch.manual_seed(41)
     torch.backends.cuda.matmul.allow_tf32 = False
     print(vllm.__version__, torch.__version__, triton.__version__, torch.cuda.get_device_name(), flush=True)

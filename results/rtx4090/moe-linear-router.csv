@@ -1,0 +1,17 @@
+experts,tokens,hidden,top_k,scope,method,wall_us,peak_allocated_bytes,graph_gpu_us
+8,8,128,2,project-and-route,separate,25.34,1536,2.71
+8,8,128,2,project-and-route,fused,22.62,1024,1.78
+8,8,128,2,expert-forward,separate,122.81,14848,15.84
+8,8,128,2,expert-forward,fused,118.78,14848,14.85
+32,32,256,2,project-and-route,separate,36.0,3072,3.33
+32,32,256,2,project-and-route,fused,25.6,1024,2.39
+32,32,256,2,expert-forward,separate,120.79,100864,24.48
+32,32,256,2,expert-forward,fused,116.74,100864,23.66
+64,128,512,4,project-and-route,separate,25.03,20480,4.25
+64,128,512,4,project-and-route,fused,22.26,4096,4.3
+64,128,512,4,expert-forward,separate,335.39,1581568,355.82
+64,128,512,4,expert-forward,fused,332.75,1581568,354.55
+128,256,512,4,project-and-route,separate,30.55,73728,4.82
+128,256,512,4,project-and-route,fused,33.17,8192,6.21
+128,256,512,4,expert-forward,separate,683.51,3162624,721.95
+128,256,512,4,expert-forward,fused,673.34,3162624,718.52

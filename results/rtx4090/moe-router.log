@@ -1,0 +1,20 @@
+.venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+Stable ties, odd dimensions, FP16/BF16/FP32 and graph replay passed.
+2.14.1+cu126 NVIDIA GeForce RTX 4090
+8 8 2 router torch 12.83 2048 8.68
+8 8 2 router triton 18.22 1024 1.04
+8 8 2 expert-forward torch 112.57 27136 34.02
+8 8 2 expert-forward triton 114.9 27136 21.23
+32 32 2 router torch 12.91 2048 8.82
+32 32 2 router triton 17.83 1024 1.12
+32 32 2 expert-forward torch 110.68 100864 30.82
+32 32 2 expert-forward triton 109.98 100864 22.45
+64 128 4 router torch 13.56 10240 9.8
+64 128 4 router triton 18.47 4096 1.45
+64 128 4 expert-forward torch 110.44 795136 47.2
+64 128 4 expert-forward triton 110.48 795136 38.44
+128 256 4 router torch 14.4 20480 12.63
+128 256 4 router triton 18.88 8192 1.69
+128 256 4 expert-forward torch 164.66 1589760 165.71
+128 256 4 expert-forward triton 153.18 1589760 154.55

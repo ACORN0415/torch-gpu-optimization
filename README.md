@@ -33,7 +33,7 @@ Times are in microseconds per call. Each figure is the median of five synchroniz
 
 All four implementations agreed on the 18 benchmark cases. The fixed-range `histc` baseline was compared on valid labels because its upper endpoint is inclusive. In the CUDA Graph probe, `histc` and Triton replayed correctly after the input changed. `bincount` failed capture at a CPU–GPU copy.
 
-[Raw RTX 3080 timings](results/rtx3080/histogram.csv) and [offline compile results](compile-targets.csv) are included. Runtime measurements cover the RTX 3080 only. The five offline targets cover variants of Ampere, Ada, Hopper, and Blackwell.
+[Raw RTX 3080 timings](results/rtx3080/histogram.csv) and [offline compile results](compile-targets.csv) are included. Separate [RTX 4090 runtime results](results/rtx4090/README.md) cover the histogram, grouped GEMM, and MoE experiments. The five offline targets cover variants of Ampere, Ada, Hopper, and Blackwell.
 
 
 ## Grouped matrix multiplication

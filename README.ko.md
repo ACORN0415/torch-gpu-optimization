@@ -33,7 +33,7 @@ bash run.sh results/local
 
 18개 조건에서 네 구현의 결과가 일치했습니다. `histc`는 상한값을 포함하므로 비교에는 범위 안의 라벨만 사용했습니다. CUDA Graph에서 `histc`와 Triton은 입력을 바꾼 뒤에도 정확히 재실행됐습니다. `bincount`는 CPU와 GPU 사이의 복사에서 캡처에 실패했습니다.
 
-실행 성능은 RTX 3080에서 측정했습니다. Ampere, Ada, Hopper, Blackwell의 5개 타깃에 대해서는 오프라인 컴파일을 확인했습니다. [전체 실측 CSV](results/rtx3080/histogram.csv) · [컴파일 결과](compile-targets.csv)
+위 표는 RTX 3080의 측정 결과입니다. 히스토그램, grouped GEMM, MoE의 [RTX 4090 실측 결과](results/rtx4090/README.md)도 확인할 수 있습니다. Ampere, Ada, Hopper, Blackwell의 5개 타깃에 대해서는 오프라인 컴파일을 확인했습니다. [전체 실측 CSV](results/rtx3080/histogram.csv) · [컴파일 결과](compile-targets.csv)
 
 ## 그룹 행렬곱
 
