@@ -16,7 +16,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from granite_prepare import benchmark_provenance
 from moe_forward import moe_forward
-from moe_quantization import quantize_expert_weights
+from moe_quantization import pack_int4_expert_weights, quantize_expert_weights
 
 
 class ProjectExperts(nn.Module):
@@ -25,22 +25,24 @@ class ProjectExperts(nn.Module):
         up = original.gate_up_proj.detach().transpose(-1, -2)
         down = original.down_proj.detach().transpose(-1, -2)
         self.mode = mode
-        if mode in ("int8", "w8a8", "gemv", "gemv-ordered"):
-            up, up_scale = quantize_expert_weights(up.cuda())
-            down, down_scale = quantize_expert_weights(down.cuda())
+        if mode in ("int4", "int8", "w8a8", "gemv", "gemv-ordered"):
+            pack = pack_int4_expert_weights if mode == "int4" else quantize_expert_weights
+            up, up_scale = pack(up.cuda())
+            down, down_scale = pack(down.cuda())
             self.register_buffer("up_scale", up_scale, persistent=False)
             self.register_buffer("down_scale", down_scale, persistent=False)
         self.register_buffer("up", up, persistent=False)
         self.register_buffer("down", down, persistent=False)
 
     def forward(self, hidden_states, expert_ids, probabilities):
-        scales = (self.up_scale, self.down_scale) if self.mode in ("int8", "w8a8", "gemv", "gemv-ordered") else None
+        scales = (self.up_scale, self.down_scale) if self.mode in ("int4", "int8", "w8a8", "gemv", "gemv-ordered") else None
         return moe_forward(
             hidden_states, self.up, self.down, expert_ids, probabilities,
             fused_swiglu=True, route_kernel_sort=True, weight_scales=scales,
             fused_combine=self.mode == "atomic",
             combine_chunk_cols=256 if self.mode == "chunked" else None,
             activation_int8=self.mode == "w8a8",
+            int4_group=64 if self.mode == "int4" else 0,
             single_token_gemv="ordered" if self.mode == "gemv-ordered" else self.mode == "gemv",
         )
 
@@ -83,7 +85,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--corpus", type=Path, required=True)
-    parser.add_argument("--mode", choices=("upstream", "ordered", "chunked", "atomic", "int8", "w8a8"), required=True)
+    parser.add_argument("--mode", choices=("upstream", "ordered", "chunked", "atomic", "int8", "w8a8", "int4"), required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--eval-chunks", type=int, default=8)
     parser.add_argument("--repeats", type=int, default=3)
