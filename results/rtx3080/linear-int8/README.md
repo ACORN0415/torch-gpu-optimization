@@ -26,3 +26,5 @@ Run a fresh phase with `.venv/bin/python linear_int8_bench.py --phase 1 --out re
 [Follow-up measurement of SmoothQuant fusion and outlier shift](smoothquant/)
 
 [Group-scaled INT8 comparison for shifted and dispersed outliers](group-scaling/)
+
+[Replay on real Granite attention projections and held-out WikiText inputs](granite-projections/)
