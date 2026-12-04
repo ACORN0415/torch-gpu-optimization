@@ -76,6 +76,7 @@ def main():
     parser.add_argument("--layer", type=int, default=0)
     parser.add_argument("--tokens", nargs="+", type=int, default=(1, 16, 128, 512))
     parser.add_argument("--phase", type=int, default=0)
+    parser.add_argument("--compile-experts", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(645 + args.phase)
@@ -94,8 +95,8 @@ def main():
     }
     ao_configs = {
         "expert-bf16": None,
-        "torchao-int8": Int8WeightOnlyConfig(set_inductor_config=False),
-        "torchao-int4": Int4WeightOnlyConfig(group_size=64, set_inductor_config=False,
+        "torchao-int8": Int8WeightOnlyConfig(set_inductor_config=args.compile_experts),
+        "torchao-int4": Int4WeightOnlyConfig(group_size=64, set_inductor_config=args.compile_experts,
                                             int4_packing_format="tile_packed_to_4d"),
     }
     expert_weights = {name: (linears(up, config), linears(down, config))
@@ -104,11 +105,15 @@ def main():
                for name, (w1, w2, scales, _) in grouped.items()}
     weights.update({name: sum(storage_bytes(x) for x in (*w1, *w2))
                     for name, (w1, w2) in expert_weights.items()})
+    if args.compile_experts:
+        compiled = torch.compile(expert_linear, fullgraph=True, dynamic=True)
+        weights.update({f"{name}-compiled": weights[name] for name in expert_weights})
     metadata = benchmark_provenance(args.model, args.corpus)
     import torchao
     metadata.update(torchao=torchao.__version__, torch=str(torch.__version__),
                     device=torch.cuda.get_device_name(), layer=args.layer, phase=args.phase,
-                    top_k=8, weight_bytes=weights, activation_dtype="bfloat16", route="precomputed")
+                    top_k=8, weight_bytes=weights, activation_dtype="bfloat16", route="precomputed",
+                    compile_experts=args.compile_experts)
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
@@ -131,6 +136,12 @@ def main():
                     name: lambda w1=w1, w2=w2: routed_linear(a, w1, w2, route, p, counts, expert_linear)
                     for name, (w1, w2) in expert_weights.items()
                 })
+                if args.compile_experts:
+                    methods.update({
+                        f"{name}-compiled": lambda w1=w1, w2=w2: routed_linear(
+                            a, w1, w2, route, p, counts, compiled)
+                        for name, (w1, w2) in expert_weights.items()
+                    })
                 expected = methods["grouped-bf16"]().float()
                 stats = {}
                 graphs = {}
