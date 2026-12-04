@@ -69,7 +69,7 @@ def _quantize_rows(a, q, scales, K: tl.constexpr, BLOCK: tl.constexpr):
     col = tl.arange(0, BLOCK)
     x = tl.load(a + row * K + col, col < K, 0).to(tl.float32)
     peak = tl.max(tl.abs(x), 0)
-    scale = tl.where(peak == 0, 1.0, tl.maximum(tl.div_rn(peak, 127.0), 1.1754943508222875e-38))
+    scale = tl.where(peak == 0, 1.0, tl.maximum(peak * (1.0 / 127.0), 1.1754943508222875e-38))
     rounded = tl.extra.cuda.libdevice.rint(tl.div_rn(x, scale))
     qx = tl.minimum(tl.maximum(rounded, -127.0), 127.0).to(tl.int8)
     tl.store(q + row * K + col, qx, col < K)

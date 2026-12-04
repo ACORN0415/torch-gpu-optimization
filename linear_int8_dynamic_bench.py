@@ -21,7 +21,7 @@ TILES = ((16, 64, 64), (16, 64, 64), (64, 64, 64), (64, 128, 64))
 def torch_quantize(x):
     values = x.float()
     peak = values.abs().amax(dim=1)
-    scale = torch.where(peak == 0, 1.0, (peak / 127).clamp_min(torch.finfo(torch.float32).tiny))
+    scale = torch.where(peak == 0, 1.0, (peak * (1.0 / 127.0)).clamp_min(torch.finfo(torch.float32).tiny))
     return (values / scale[:, None]).round().clamp(-127, 127).to(torch.int8), scale
 
 
@@ -32,7 +32,7 @@ def check_quantizer():
     q, s = quantize_rows_int8(x)
     ref, scales = torch_quantize(x)
     torch.testing.assert_close(q, ref, atol=0, rtol=0)
-    torch.testing.assert_close(s, scales, atol=0, rtol=1e-7)
+    torch.testing.assert_close(s, scales, atol=0, rtol=0)
     torch.cuda.synchronize()
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
@@ -42,7 +42,7 @@ def check_quantizer():
     graph.replay()
     ref, scales = torch_quantize(x)
     torch.testing.assert_close(q, ref, atol=0, rtol=0)
-    torch.testing.assert_close(s, scales, atol=0, rtol=1e-7)
+    torch.testing.assert_close(s, scales, atol=0, rtol=0)
 
 
 @torch.inference_mode()
@@ -87,9 +87,11 @@ def main():
             for regime, inputs in (("gaussian", x), ("outlier", x.clone())):
                 if regime == "outlier":
                     inputs[:, 0] *= 32
+                for candidate, expected in zip(quantize_rows_int8(inputs), torch_quantize(inputs)):
+                    torch.testing.assert_close(candidate, expected, atol=0, rtol=0)
                 actual, same, original = fused_int8(inputs), eager_int8(inputs), bf16(inputs)
                 same_error = (actual.float() - same.float()).abs().max().item()
-                torch.testing.assert_close(actual, same, atol=0.008, rtol=0.008)
+                torch.testing.assert_close(actual, same, atol=0, rtol=0)
                 delta = actual.float() - original.float()
                 errors.writerow((m, n, k, regime, (delta.norm() / original.float().norm()).item(),
                                  delta.abs().max().item(), same_error))
