@@ -31,7 +31,7 @@ def check_edges():
     offsets = offsets_cpu.cuda()
     cols = torch.cat([torch.arange(n, device="cuda", dtype=torch.int32) for n in counts])
     values = torch.randn(cols.numel(), device="cuda")
-    dense = torch.randn((131, 73), device="cuda")
+    dense = torch.randn((131, 137), device="cuda")
     csr = torch.sparse_csr_tensor(offsets, cols, values, size=(len(counts), dense.shape[0]),
                                   check_invariants=True)
     for long_only in (False, True):
@@ -83,6 +83,11 @@ def check_edges():
     selective_empty = csr_spmm(empty, cols[:0], values[:0], dense, active_rows=active_rows[:0],
                                empty_rows=torch.arange(3, device="cuda", dtype=torch.int32))
     torch.testing.assert_close(selective_empty, out, atol=0, rtol=0)
+    all_active_offsets = offsets[1:-1]
+    all_active = torch.arange(all_active_offsets.numel() - 1, device="cuda", dtype=torch.int32)
+    all_active_result = csr_spmm(all_active_offsets, cols, values, dense, active_rows=all_active,
+                                 empty_rows=all_active[:0])
+    torch.testing.assert_close(all_active_result, expected[1:-1], atol=0, rtol=0)
     print("Empty rows, segment boundaries, odd width, replay and deterministic fallback passed.", flush=True)
 
 
