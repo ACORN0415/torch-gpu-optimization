@@ -1,0 +1,4 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+63.8,264902,32,8278.2,8193.0,8128,10081,335.3,_packed_attention
+24.4,101253,32,3164.2,3136.0,3105,3680,96.4,_attention_window
+11.8,48770,32,1524.1,1504.0,1472,2048,96.4,"void at::native::vectorized_elementwise_kernel<(int)4, at::native::FillFunctor<float>, std::array<char *, (unsigned long)1>, (bool)0>(int, T2, T3)"

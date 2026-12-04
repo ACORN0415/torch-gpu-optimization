@@ -30,3 +30,5 @@ for phase in 1 2 3; do
     --out "results/local/attention-tensor-windows-packed/email-$phase"
 done
 ```
+
+[Selective zero fill for the SIMT remainder](selective-fill/)

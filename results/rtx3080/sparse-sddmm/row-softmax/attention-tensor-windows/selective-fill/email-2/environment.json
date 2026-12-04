@@ -1,0 +1,80 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 1005,
+  "columns": 1005,
+  "nnz": 25571,
+  "max_degree": 334,
+  "value_width": 64,
+  "value_dtype": "bf16",
+  "output_comparison": null,
+  "workspace_comparison": null,
+  "merge_comparison": null,
+  "value_bytes": 128640,
+  "phase": 2,
+  "matrix": "email-Eu-core.txt.gz",
+  "window_plan": {
+    "windows": 0,
+    "covered_edges": 0,
+    "bytes": 110328,
+    "prepare_us": 2778.5519778262824
+  },
+  "profile": null,
+  "profile_clock": null,
+  "attention_tiles": {},
+  "compact_slots": {},
+  "attention_online_tiles": {},
+  "attention_qk_tiles": {},
+  "attention_packs": {},
+  "attention_splits": {},
+  "bands": [
+    [
+      4,
+      0,
+      190
+    ],
+    [
+      8,
+      190,
+      64
+    ],
+    [
+      16,
+      254,
+      131
+    ],
+    [
+      32,
+      385,
+      208
+    ],
+    [
+      64,
+      593,
+      174
+    ],
+    [
+      128,
+      767,
+      85
+    ],
+    [
+      256,
+      852,
+      15
+    ],
+    [
+      512,
+      867,
+      1
+    ]
+  ],
+  "active_rows": 868,
+  "row_plan_bytes": 3472,
+  "empty_plan_bytes": 548,
+  "bucket_prepare_us": 892.7489980123937,
+  "commit": "adbf5ef126e76a5a127f1a4999144209ecd0fe50"
+}
