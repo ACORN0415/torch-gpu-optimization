@@ -12,7 +12,7 @@ import triton
 
 from grouped_gemm_schedule_bench import capture, sample
 from sparse_row_softmax import csr_row_softmax, make_row_buckets, sampled_csr_softmax, sampled_csr_softmax_bucketed
-from sparse_row_softmax import sampled_csr_attention
+from sparse_row_softmax import make_attention_edge_slots, sampled_csr_attention
 from sparse_spmm import csr_spmm
 from sparse_sddmm import sampled_dot, sampled_dot_csr
 from sparse_sddmm_reorder_bench import reference, synthetic
@@ -65,6 +65,12 @@ ATTENTION_PARALLEL = {
     **{f"attention-parallel{edges}-qk32": (edges, edges) for edges in (32, 64, 128)},
     **{f"attention-parallel{edges}-above{cutoff}": (edges, cutoff)
        for edges in (32, 64) for cutoff in (64, 128, 256) if cutoff > edges},
+}
+
+
+ATTENTION_COMPACT = {
+    "attention-compact32-above128": (32, 128),
+    "attention-compact64-above256": (64, 256),
 }
 
 
@@ -218,10 +224,12 @@ def check_attention_packing():
     print("Packed attention replay, partial bands, mixed degree and empty rows passed", flush=True)
 
 
-def check_online_attention(*, parallel=False, cutoff=None):
+def check_online_attention(*, parallel=False, cutoff=None, compact=False):
     lengths = (0, 1, 17, 65, 513, 0)
     cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
-    plan = make_row_buckets(cpu).to("cuda")
+    cpu_plan = make_row_buckets(cpu)
+    plan = cpu_plan.to("cuda")
+    slots = make_attention_edge_slots(cpu, cpu_plan, 32, cutoff).to("cuda") if compact else None
     offsets = cpu.cuda()
     columns = torch.arange(sum(lengths), device="cuda", dtype=torch.int32)
     a = torch.randn((len(lengths), 65), device="cuda", dtype=torch.float16) * 3
@@ -232,7 +240,7 @@ def check_online_attention(*, parallel=False, cutoff=None):
     def run():
         return sampled_csr_attention(a, b, values, offsets, columns, plan,
                                      empty_rows=empty, rows_per_cta=4, block_qk=16,
-                                     block_v=16, online_edges=32, parallel_edges=parallel, split_above=cutoff)
+                                     block_v=16, online_edges=32, parallel_edges=parallel, split_above=cutoff, edge_slots=slots)
 
     run()
     graph = torch.cuda.CUDAGraph()
@@ -261,8 +269,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL))
+    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
+    parser.add_argument("--attention-compact-sweep", action="store_true")
     parser.add_argument("--attention-parallel-sweep", action="store_true")
     parser.add_argument("--attention-online-sweep", action="store_true")
     parser.add_argument("--attention-qk-sweep", action="store_true")
@@ -278,7 +287,8 @@ def main():
         parser.error("--value-width must be positive")
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
     split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
-    parallel_sweep = args.attention_parallel_sweep or args.profile in ATTENTION_PARALLEL
+    compact_sweep = args.attention_compact_sweep or args.profile in ATTENTION_COMPACT
+    parallel_sweep = compact_sweep or args.attention_parallel_sweep or args.profile in ATTENTION_PARALLEL
     online_sweep = parallel_sweep or args.attention_online_sweep or args.profile in ATTENTION_ONLINE
     qk_sweep = online_sweep or args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES
     pack_limits = args.attention_pack_limit_sweep or args.profile in ATTENTION_PACK_LIMITS
@@ -287,7 +297,7 @@ def main():
     if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
     attention = args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
-    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL):
+    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -313,16 +323,26 @@ def main():
     if attention and not full_width_fuses and (not qk_sweep or tile_sweep or split_sweep or pack_sweep):
         parser.error("For a wide mask use the QK sweep by itself")
     buckets = None
+    compact_plans = {}
+    compact_prepare_us = {}
     empty_rows = None
     bucket_prepare_us = 0
     if bucket_sweep:
         torch.cuda.synchronize()
         started = perf_counter()
-        buckets = make_row_buckets(offsets).to("cuda")
+        cpu_buckets = make_row_buckets(offsets)
+        buckets = cpu_buckets.to("cuda")
         if attention:
             empty_rows = torch.nonzero(degrees == 0).flatten().int().cuda()
         torch.cuda.synchronize()
         bucket_prepare_us = (perf_counter() - started) * 1e6
+    if compact_sweep:
+        for name, (edges, cutoff) in ATTENTION_COMPACT.items():
+            if triton.next_power_of_2(max(1, maximum)) > cutoff:
+                started = perf_counter()
+                compact_plans[name] = make_attention_edge_slots(offsets, cpu_buckets, edges, cutoff).to("cuda")
+                torch.cuda.synchronize()
+                compact_prepare_us[name] = (perf_counter() - started) * 1e6
     offsets, cols, degrees = offsets.cuda(), cols.cuda(), degrees.cuda()
     a, b = (torch.randn((count, 64), dtype=torch.bfloat16, device="cuda") for count in (m, n))
     scale = a.shape[1]**-0.5
@@ -408,6 +428,12 @@ def main():
                         num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64,
                         block_qk=32, online_edges=edges, parallel_edges=True, split_above=cutoff,
                     )
+        for name, slots in compact_plans.items():
+            methods[name] = lambda slots=slots: sampled_csr_attention(
+                a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64, block_qk=32,
+                online_edges=slots.edge_tile, parallel_edges=True, split_above=slots.cutoff, edge_slots=slots,
+            )
         if qk_sweep and args.profile and args.profile not in methods:
             parser.error("The requested QK variant exceeds the fused attention tile limit")
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
@@ -417,6 +443,11 @@ def main():
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
                     for name, (warps, tile) in ATTENTION_TILES.items()
                 } if tile_sweep else {},
+                compact_slots={
+                    name: {"slots": plan.slot_rows.numel(), "plan_bytes": 4 * (
+                        plan.slot_rows.numel() + plan.row_slots.numel()), "prepare_us": compact_prepare_us[name]}
+                    for name, plan in compact_plans.items()
+                },
                 attention_online_tiles=online_tiles if attention else {},
                 attention_qk_tiles=qk_tiles if attention else {},
                 attention_packs=packs if pack_sweep else {},
