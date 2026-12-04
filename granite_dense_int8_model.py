@@ -77,6 +77,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--mode", required=True, choices=("bf16", "rowwise", "smooth"))
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--timing-only", action="store_true")
     args = parser.parse_args()
     torch.set_num_threads(2)
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
@@ -104,7 +105,8 @@ def main():
     environment.update(mode=args.mode, torch=str(torch.__version__),
                        token_sha256=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
                        calibration_offsets=CALIBRATION, held_out_offsets=HELD_OUT,
-                       num_projections=len(targets), dtype="bfloat16", attention="sdpa")
+                       num_projections=len(targets), dtype="bfloat16", attention="sdpa",
+                       timing_only=args.timing_only)
     (args.out / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
 
     def forward(x):
@@ -125,16 +127,21 @@ def main():
     results = dict(quality={}, latency={}, generated={})
     for offset in HELD_OUT:
         corpus = ids[offset:offset + 4 * WINDOW + 1]
-        results["quality"][offset] = evaluate(model, corpus, 4, WINDOW)
+        if not args.timing_only:
+            results["quality"][offset] = evaluate(model, corpus, 4, WINDOW)
         results["latency"][offset] = {}
         for length in (16, 128, WINDOW):
             x = corpus[:length].unsqueeze(0)
-            _, stats = measure(lambda: forward(x), 9)
+            output, stats = measure(lambda: forward(x), 9)
+            del output
             results["latency"][offset][length] = stats
-        generation = model.generate(corpus[:128].unsqueeze(0), do_sample=False,
-                                    max_new_tokens=32, min_new_tokens=32, use_cache=True)
-        results["generated"][offset] = generation[0, 128:].tolist()
-        print(args.mode, offset, results["quality"][offset]["perplexity"], flush=True)
+        if not args.timing_only:
+            generation = model.generate(corpus[:128].unsqueeze(0), do_sample=False,
+                                        max_new_tokens=32, min_new_tokens=32, use_cache=True)
+            results["generated"][offset] = generation[0, 128:].tolist()
+            print(args.mode, offset, results["quality"][offset]["perplexity"], flush=True)
+        else:
+            print(args.mode, offset, "timed", flush=True)
     (args.out / "metrics.json").write_text(json.dumps(results, indent=2) + "\n")
 
 
