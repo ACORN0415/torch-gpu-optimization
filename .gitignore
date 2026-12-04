@@ -8,3 +8,4 @@ __pycache__/
 /results/*
 !/results/rtx3080/
 !/results/rtx4090/
+!/results/rtx4090-int8/

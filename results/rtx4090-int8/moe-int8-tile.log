@@ -1,0 +1,118 @@
+.venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+2.14.1+cu126 NVIDIA GeForce RTX 4090
+Tuning: 64 tokens, 32 experts, top-2; balanced and skewed
+balanced: measured 12/12 tile pairs
+skewed: measured 12/12 tile pairs
+Top first-projection tiles: [(16, 128, 64, 4, 2, 1), (16, 256, 64, 4, 2, 1)]
+balanced: measured 24/24 tile pairs
+skewed: measured 24/24 tile pairs
+up (64, 128, 32, 4, 3, 8) (64, 128, 32, 4, 3, 8) 69.82 68.26
+up (16, 64, 32, 2, 3, 1) (64, 128, 32, 4, 3, 8) 57.25 59.33
+up (16, 128, 32, 2, 3, 1) (64, 128, 32, 4, 3, 8) 58.36 56.48
+up (16, 128, 32, 4, 3, 1) (64, 128, 32, 4, 3, 8) 52.49 59.27
+up (16, 128, 64, 4, 2, 1) (64, 128, 32, 4, 3, 8) 54.48 53.17
+up (16, 256, 32, 4, 3, 1) (64, 128, 32, 4, 3, 8) 62.02 57.82
+up (16, 256, 64, 4, 2, 1) (64, 128, 32, 4, 3, 8) 52.4 58.62
+up (32, 64, 32, 2, 3, 1) (64, 128, 32, 4, 3, 8) 61.11 62.98
+up (32, 128, 32, 4, 3, 1) (64, 128, 32, 4, 3, 8) 63.01 66.16
+up (32, 128, 64, 4, 2, 1) (64, 128, 32, 4, 3, 8) 57.93 62.79
+up (32, 256, 32, 4, 3, 1) (64, 128, 32, 4, 3, 8) 72.55 73.71
+up (32, 128, 32, 4, 3, 8) (64, 128, 32, 4, 3, 8) 66.96 56.63
+joint (16, 128, 64, 4, 2, 1) (64, 128, 32, 4, 3, 8) 48.05 47.43
+joint (16, 128, 64, 4, 2, 1) (16, 64, 32, 2, 3, 1) 36.67 34.72
+joint (16, 128, 64, 4, 2, 1) (16, 128, 32, 2, 3, 1) 38.12 35.73
+joint (16, 128, 64, 4, 2, 1) (16, 128, 32, 4, 3, 1) 31.73 33.42
+joint (16, 128, 64, 4, 2, 1) (16, 128, 64, 4, 2, 1) 33.14 33.9
+joint (16, 128, 64, 4, 2, 1) (16, 256, 32, 4, 3, 1) 36.98 33.72
+joint (16, 128, 64, 4, 2, 1) (16, 256, 64, 4, 2, 1) 39.51 35.57
+joint (16, 128, 64, 4, 2, 1) (32, 64, 32, 2, 3, 1) 43.16 38.27
+joint (16, 128, 64, 4, 2, 1) (32, 128, 32, 4, 3, 1) 37.05 38.62
+joint (16, 128, 64, 4, 2, 1) (32, 128, 64, 4, 2, 1) 36.36 36.84
+joint (16, 128, 64, 4, 2, 1) (32, 256, 32, 4, 3, 1) 40.0 43.25
+joint (16, 128, 64, 4, 2, 1) (32, 128, 32, 4, 3, 8) 43.39 43.72
+joint (16, 256, 64, 4, 2, 1) (64, 128, 32, 4, 3, 8) 58.73 59.67
+joint (16, 256, 64, 4, 2, 1) (16, 64, 32, 2, 3, 1) 39.15 37.82
+joint (16, 256, 64, 4, 2, 1) (16, 128, 32, 2, 3, 1) 36.29 37.15
+joint (16, 256, 64, 4, 2, 1) (16, 128, 32, 4, 3, 1) 35.87 37.57
+joint (16, 256, 64, 4, 2, 1) (16, 128, 64, 4, 2, 1) 34.71 38.75
+joint (16, 256, 64, 4, 2, 1) (16, 256, 32, 4, 3, 1) 37.85 40.05
+joint (16, 256, 64, 4, 2, 1) (16, 256, 64, 4, 2, 1) 43.19 45.94
+joint (16, 256, 64, 4, 2, 1) (32, 64, 32, 2, 3, 1) 40.31 47.17
+joint (16, 256, 64, 4, 2, 1) (32, 128, 32, 4, 3, 1) 45.3 47.61
+joint (16, 256, 64, 4, 2, 1) (32, 128, 64, 4, 2, 1) 46.72 41.47
+joint (16, 256, 64, 4, 2, 1) (32, 256, 32, 4, 3, 1) 48.85 46.73
+joint (16, 256, 64, 4, 2, 1) (32, 128, 32, 4, 3, 8) 41.42 44.01
+Selected: (16, 128, 64, 4, 2, 1) (16, 128, 32, 4, 3, 1) (31.728639602661133, 33.418240547180176)
+32 2 balanced 1 project-default 95.9 198144 56.04
+32 2 balanced 1 project-tuned 100.28 198144 37.09
+32 2 balanced 1 project-rtx3080 100.08 198144 33.01
+32 2 balanced 2 project-default 97.12 198144 58.41
+32 2 balanced 2 project-tuned 98.5 198144 33.99
+32 2 balanced 2 project-rtx3080 95.98 198144 32.65
+32 2 balanced 3 project-default 98.53 198144 57.45
+32 2 balanced 3 project-tuned 96.95 198144 33.59
+32 2 balanced 3 project-rtx3080 98.9 198144 34.12
+32 2 skewed 1 project-default 95.98 198144 56.19
+32 2 skewed 1 project-tuned 96.81 198144 37.14
+32 2 skewed 1 project-rtx3080 99.3 198144 32.41
+32 2 skewed 2 project-default 96.87 198144 55.56
+32 2 skewed 2 project-tuned 96.15 198144 36.56
+32 2 skewed 2 project-rtx3080 96.95 198144 30.88
+32 2 skewed 3 project-default 99.8 198144 56.76
+32 2 skewed 3 project-tuned 99.28 198144 37.59
+32 2 skewed 3 project-rtx3080 98.88 198144 32.42
+64 2 balanced 1 project-default 102.43 394752 69.26
+64 2 balanced 1 project-tuned 98.55 394752 33.63
+64 2 balanced 1 project-rtx3080 98.33 394752 35.38
+64 2 balanced 2 project-default 94.59 394752 69.96
+64 2 balanced 2 project-tuned 94.46 394752 35.88
+64 2 balanced 2 project-rtx3080 94.03 394752 35.93
+64 2 balanced 3 project-default 98.62 394752 73.14
+64 2 balanced 3 project-tuned 98.8 394752 34.44
+64 2 balanced 3 project-rtx3080 97.03 394752 32.57
+64 2 skewed 1 project-default 96.29 394752 72.45
+64 2 skewed 1 project-tuned 94.59 394752 36.33
+64 2 skewed 1 project-rtx3080 94.2 394752 33.7
+64 2 skewed 2 project-default 99.06 394752 67.53
+64 2 skewed 2 project-tuned 96.17 394752 37.62
+64 2 skewed 2 project-rtx3080 99.5 394752 32.21
+64 2 skewed 3 project-default 98.89 394752 72.69
+64 2 skewed 3 project-tuned 95.79 394752 34.69
+64 2 skewed 3 project-rtx3080 94.2 394752 33.78
+96 2 balanced 1 project-default 100.52 592384 70.7
+96 2 balanced 1 project-tuned 100.04 592384 33.82
+96 2 balanced 1 project-rtx3080 99.04 592384 31.03
+96 2 balanced 2 project-default 100.78 592384 69.05
+96 2 balanced 2 project-tuned 99.7 592384 34.74
+96 2 balanced 2 project-rtx3080 99.62 592384 33.46
+96 2 balanced 3 project-default 107.12 592384 67.72
+96 2 balanced 3 project-tuned 105.03 592384 35.11
+96 2 balanced 3 project-rtx3080 131.45 592384 31.43
+96 2 skewed 1 project-default 100.57 592384 91.73
+96 2 skewed 1 project-tuned 97.64 592384 35.24
+96 2 skewed 1 project-rtx3080 98.32 592384 37.41
+96 2 skewed 2 project-default 96.15 592384 83.42
+96 2 skewed 2 project-tuned 94.83 592384 38.0
+96 2 skewed 2 project-rtx3080 95.08 592384 33.94
+96 2 skewed 3 project-default 97.19 592384 90.76
+96 2 skewed 3 project-tuned 96.81 592384 36.17
+96 2 skewed 3 project-rtx3080 97.08 592384 39.02
+256 4 balanced 1 project-default 116.83 3154432 88.41
+256 4 balanced 1 project-tuned 116.08 3154432 61.58
+256 4 balanced 1 project-rtx3080 114.79 3154432 64.78
+256 4 balanced 2 project-default 120.3 3154432 82.11
+256 4 balanced 2 project-tuned 122.51 3154432 66.31
+256 4 balanced 2 project-rtx3080 118.72 3154432 60.91
+256 4 balanced 3 project-default 114.05 3154432 93.86
+256 4 balanced 3 project-tuned 115.16 3154432 63.02
+256 4 balanced 3 project-rtx3080 116.72 3154432 58.42
+256 4 skewed 1 project-default 125.02 3154432 105.74
+256 4 skewed 1 project-tuned 120.35 3154432 74.02
+256 4 skewed 1 project-rtx3080 121.61 3154432 75.05
+256 4 skewed 2 project-default 120.04 3154432 105.55
+256 4 skewed 2 project-tuned 117.63 3154432 75.18
+256 4 skewed 2 project-rtx3080 118.02 3154432 64.73
+256 4 skewed 3 project-default 117.27 3154432 105.14
+256 4 skewed 3 project-tuned 115.98 3154432 77.54
+256 4 skewed 3 project-rtx3080 113.32 3154432 74.35
