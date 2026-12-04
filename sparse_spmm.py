@@ -60,7 +60,8 @@ def make_segment_plan(offsets, size, *, long_rows_only=False):
     return torch.tensor(plan, dtype=torch.int32).reshape(-1, 2)
 
 
-def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0):
+def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
+             block_k=8, num_warps=4):
     """Multiply valid GPU CSR by a contiguous FP32 dense matrix, forward only.
 
     Indices and offsets must satisfy CSR invariants. A segment plan must be
@@ -76,6 +77,8 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0):
                                         or segments.dtype != torch.int32 or segments.device != dense.device
                                         or not segments.is_contiguous() or segment_size < 1))):
         raise ValueError("Incompatible CUDA CSR SpMM tensors or segment plan")
+    if block_k not in (4, 8, 16, 32) or num_warps not in (1, 2, 4):
+        raise ValueError("Unsupported SpMM tile or warp count")
     if segment_size and torch.are_deterministic_algorithms_enabled():
         segments, segment_size = None, 0
     rows, width = offsets.numel() - 1, dense.shape[1]
@@ -84,7 +87,7 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0):
     if programs and width:
         with torch.cuda.device(dense.device):
             _csr_spmm[(programs * triton.cdiv(width, 64),)](
-                offsets, columns, values, dense, out, segments, dense.stride(0), width, 64, 8,
-                segment_size, num_warps=4,
+                offsets, columns, values, dense, out, segments, dense.stride(0), width, 64, block_k,
+                segment_size, num_warps=num_warps,
             )
     return out

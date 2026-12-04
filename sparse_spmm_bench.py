@@ -59,6 +59,9 @@ def check_edges():
     print("Empty rows, segment boundaries, odd width, replay and deterministic fallback passed.", flush=True)
 
 
+ROW_TILES = ((8, 1), (8, 2), (16, 2), (16, 4), (32, 4))
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -66,6 +69,7 @@ def main():
     parser.add_argument("--dimension", type=int, default=4096)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--profile-method", choices=("torch-csr", "triton-row", "triton-segment", "triton-hybrid"))
+    parser.add_argument("--sweep-row-tiles", action="store_true")
     args = parser.parse_args()
     if args.dimension < 1:
         parser.error("--dimension must be positive")
@@ -105,6 +109,12 @@ def main():
                                                      segments=plan, segment_size=64)
                     for name, (plan, _) in plans.items()
                 })
+                if args.sweep_row_tiles:
+                    methods.update({
+                        f"row-k{k}-w{warps}": lambda k=k, warps=warps: csr_spmm(
+                            offsets, indices, values, dense, block_k=k, num_warps=warps)
+                        for k, warps in ROW_TILES
+                    })
                 ref = methods["torch-csr"]()
                 for callback in methods.values():
                     torch.testing.assert_close(callback(), ref, rtol=0.0002, atol=0.0002)
@@ -122,7 +132,7 @@ def main():
                 graphs = {name: capture(callback) for name, callback in methods.items()}
                 names = tuple(methods)
                 for clock in ("graph-gpu", "eager-wall"):
-                    for repeat in range(5):
+                    for repeat in range(len(names) if args.sweep_row_tiles else 5):
                         i = (repeat + args.phase) % len(names)
                         for name in names[i:] + names[:i]:
                             call = graphs[name].replay if clock == "graph-gpu" else methods[name]
