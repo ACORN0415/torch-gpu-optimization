@@ -1,5 +1,6 @@
 """Measure packed INT4 expert weights against FP16 and weight-only INT8."""
 
+import argparse
 import csv
 
 import torch
@@ -51,11 +52,14 @@ def check():
 
 @torch.no_grad()
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--group-size", type=int, choices=(32, 64, 128), default=64,
+                        help="Number of input channels sharing an INT4 weight scale.")
+    group = parser.parse_args().group_size
     torch.manual_seed(587)
     torch.backends.cuda.matmul.allow_tf32 = False
     check()
-    print(torch.__version__, torch.cuda.get_device_name(), flush=True)
-    group = 64
+    print(torch.__version__, torch.cuda.get_device_name(), "INT4 group size:", group, flush=True)
     with open("moe-int4.csv", "w", newline="") as sink:
         writer = csv.writer(sink, lineterminator="\n")
         writer.writerow(("experts", "tokens", "hidden", "intermediate", "top_k", "method",
