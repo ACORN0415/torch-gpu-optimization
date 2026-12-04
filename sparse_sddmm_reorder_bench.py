@@ -22,6 +22,8 @@ from sparse_spmm_locality_bench import load_matrix
 
 DENSITIES = {f"{mode}-{minimum}": (mode, minimum)
              for mode in ("natural", "rcm") for minimum in (8, 16, 32, 64)}
+TAIL_PAIRS = ("natural-64", "rcm-16", "rcm-64")
+TAIL_METHODS = {f"{name}-csr": DENSITIES[name] for name in TAIL_PAIRS}
 
 
 def synthetic(n, seed, *, varying_density=False):
@@ -53,26 +55,33 @@ def check_edges():
     m, n = 19, 21
     row_order = torch.arange(m - 1, -1, -1, dtype=torch.int32)
     col_order = torch.roll(torch.arange(n, dtype=torch.int32), 2)
-    coordinate_rows = [0] + [r for r in range(16, m) for _ in range(16, n)]
-    coordinate_cols = [0] + [c for _ in range(16, m) for c in range(16, n)]
+    coordinate_rows = [0, 0, 2, 2] + [r for r in range(16, m) for _ in range(16, n)]
+    coordinate_cols = [0, 17, 0, 17] + [c for _ in range(16, m) for c in range(16, n)]
     matrix = sparse.csr_matrix(
         (np.ones(len(coordinate_rows)), (row_order[coordinate_rows], col_order[coordinate_cols])),
         shape=(m, n),
     )
     offsets, cols = torch.from_numpy(matrix.indptr).int(), torch.from_numpy(matrix.indices).int()
-    plan = make_hybrid_plan(offsets, cols, (m, n), minimum=4, row_order=row_order, col_order=col_order).to("cuda")
-    assert plan.blocks.shape[0] == 1 and plan.tail_rows.numel() == 1
+    plans = tuple(make_hybrid_plan(offsets, cols, (m, n), minimum=4, row_order=row_order,
+                                   col_order=col_order, tail_order=tail_order).to("cuda")
+                  for tail_order in ("tile", "csr"))
+    tile, csr = plans
+    assert tile.blocks.shape[0] == 1 and tile.tail_rows.numel() == 4
+    assert torch.equal(tile.mapping, csr.mapping)
+    assert torch.equal(tile.destinations.sort().values, csr.destinations)
+    assert not torch.equal(tile.destinations, csr.destinations)
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
     a, b = (torch.randn((size, 73), device="cuda", dtype=torch.float16) for size in (m, n))
-    output = sampled_dot_hybrid(a, b, plan)
-    torch.cuda.synchronize()
-    graph = torch.cuda.CUDAGraph()
-    with torch.cuda.graph(graph):
-        output = sampled_dot_hybrid(a, b, plan)
-    a.mul_(0.5)
-    output.fill_(float("nan"))
-    graph.replay()
-    torch.testing.assert_close(output, reference(a, b, rows, cols.cuda()), atol=2e-5, rtol=2e-5)
+    for plan in plans:
+        sampled_dot_hybrid(a, b, plan)
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            output = sampled_dot_hybrid(a, b, plan)
+        a.mul_(0.5)
+        output.fill_(float("nan"))
+        graph.replay()
+        torch.testing.assert_close(output, reference(a, b, rows, cols.cuda()), atol=2e-5, rtol=2e-5)
 
 
 @torch.inference_mode()
@@ -81,10 +90,12 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--matrix", type=Path)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES))
+    parser.add_argument("--profile", choices=("edge", "natural", "rcm", *DENSITIES, *TAIL_METHODS))
     parser.add_argument("--density-sweep", action="store_true")
+    parser.add_argument("--tail-sweep", action="store_true")
     args = parser.parse_args()
     sweep = args.density_sweep or args.profile in DENSITIES
+    tail_sweep = args.tail_sweep or args.profile in TAIL_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
     torch.manual_seed(1207 + args.phase)
@@ -100,12 +111,12 @@ def main():
         fingerprint = digest.hexdigest()
     else:
         m = n = 4096
-        matrix = synthetic(m, 500 + args.phase, varying_density=sweep)
+        matrix = synthetic(m, 500 + args.phase, varying_density=sweep or tail_sweep)
         offsets, cols = torch.from_numpy(matrix.indptr).int(), torch.from_numpy(matrix.indices).int()
         fingerprint = None
     env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                phase=args.phase, profile=args.profile, rows=m, columns=n, nnz=len(cols),
-               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep,
+               matrix=args.matrix.name if args.matrix else "shuffled-blocks", sha256=fingerprint, density_sweep=sweep, tail_sweep=tail_sweep,
                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
@@ -113,6 +124,9 @@ def main():
     configs = {"natural": ("natural", 128), "rcm": ("rcm", 128)}
     if sweep:
         configs.update(DENSITIES)
+    if tail_sweep:
+        configs.update({name: DENSITIES[name] for name in TAIL_PAIRS})
+        configs.update(TAIL_METHODS)
     if args.profile:
         configs = {name: config for name, config in configs.items() if name == args.profile}
     row_order = col_order = None
@@ -131,7 +145,8 @@ def main():
         start = perf_counter()
         plan = make_hybrid_plan(offsets, cols, (m, n), minimum=minimum,
                                 row_order=row_order if permuted else None,
-                                col_order=col_order if permuted else None).to("cuda")
+                                col_order=col_order if permuted else None,
+                                tail_order="csr" if name in TAIL_METHODS else "tile").to("cuda")
         torch.cuda.synchronize()
         prepare = (perf_counter() - start) * 1e6
         plans[name] = (plan, prepare + (rcm_order_us if permuted else 0))

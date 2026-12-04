@@ -29,8 +29,14 @@ class TilePlan(NamedTuple):
         return sum(t.numel() * t.element_size() for t in self[2:])
 
 
-def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_order=None):
-    """Partition a valid CPU CSR pattern into dense 16×16 tiles and sampled edges."""
+def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_order=None, tail_order="tile"):
+    """Partition a CPU CSR pattern into dense 16×16 tiles and sampled edges.
+
+    Tail execution follows first-seen tile order or original CSR order.
+    Both schedules store every sample at its original CSR destination.
+    """
+    if tail_order not in ("tile", "csr"):
+        raise ValueError("Expected tail_order='tile' or tail_order='csr'")
     m, n = shape
     if (min(m, n) < 0 or max(m, n) > np.iinfo(np.int32).max or not 1 <= minimum <= 256 or offsets.shape != (m + 1,)
             or cols.ndim != 1 or offsets.device.type != "cpu" or cols.device.type != "cpu"
@@ -81,7 +87,8 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_o
     mapping = np.full((len(dense), 256), -1, dtype=np.int32)
     mapping[edge_slots[destinations], lanes] = destinations
     tail = np.flatnonzero(edge_slots < 0).astype(np.int32)
-    tail = tail[np.argsort(first[groups[tail]], kind="stable")]
+    if tail_order == "tile":
+        tail = tail[np.argsort(first[groups[tail]], kind="stable")]
     return TilePlan((m, n), len(indices), torch.from_numpy(blocks), torch.from_numpy(mapping),
                     torch.from_numpy(rows[tail]), torch.from_numpy(indices[tail]), torch.from_numpy(tail),
                     row_order.contiguous().clone() if row_order is not None else empty,
