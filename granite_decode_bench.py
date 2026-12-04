@@ -15,7 +15,6 @@ from torch.nn import functional as F
 from torch.profiler import ProfilerActivity, profile, record_function
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from granite_decode_gemv import single_token
 from granite_model_bench import ProjectExperts
 from granite_prepare import CORPUS_REV, MODEL_REV
 from moe_quantization import quantize_activation_rows
@@ -25,16 +24,6 @@ LENGTHS = (128, 512, 2048)
 OFFSETS = (0, 4096, 8192, 12288)
 NEW_TOKENS = 12
 MODES = ("int8", "w8a8", "w8a8-prefill")
-
-
-class DecodeExperts(ProjectExperts):
-    def forward(self, hidden_states, expert_ids, probabilities):
-        if self.mode == "gemv":
-            if hidden_states.shape[0] != 1:
-                raise ValueError("The experimental GEMV expects a single decode token")
-            return single_token(hidden_states, self.up, self.down, (self.up_scale, self.down_scale),
-                                expert_ids, probabilities)
-        return super().forward(hidden_states, expert_ids, probabilities)
 
 
 def set_phase(experts, mode, prefill):
@@ -87,6 +76,18 @@ def evaluate(model, experts, mode, prompt, targets):
     return nll, logits
 
 
+def greedy_tokens(model, experts, mode, prompt):
+    set_phase(experts, mode, prefill=True)
+    out = prefill(model, prompt)
+    cache = out.past_key_values
+    tokens = [out.logits[:, -1].argmax(dim=-1, keepdim=True)]
+    set_phase(experts, mode, prefill=False)
+    for _ in range(NEW_TOKENS - 1):
+        out = decode(model, tokens[-1], cache)
+        tokens.append(out.logits[:, -1].argmax(dim=-1, keepdim=True))
+    return torch.cat(tokens, dim=1).flatten().tolist()
+
+
 def profile_decode(model, experts, mode, prompts, out_dir):
     def profiled_quantize(activations):
         with record_function("activation_quant_host"):
@@ -137,6 +138,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--gemv", action="store_true", help="Compare one-token GEMV against W8A16.")
+    parser.add_argument("--greedy", action="store_true", help="Also record free-running greedy continuations.")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be positive")
@@ -151,7 +153,7 @@ def main():
     experts = []
     for layer in model.model.layers:
         moe = layer.block_sparse_moe
-        moe.experts = DecodeExperts(moe.experts, "int8")
+        moe.experts = ProjectExperts(moe.experts, "int8")
         experts.append(moe.experts)
     model.cuda()
     texts = pq.read_table(args.corpus, columns=["text"])["text"].to_pylist()
@@ -167,6 +169,7 @@ def main():
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
     profiles = []
     quality = []
+    greedy = []
     modes = ("int8", "gemv") if args.gemv else MODES
     with (args.out / "latency.csv").open("w", newline="") as sink:
         writer = csv.writer(sink, lineterminator="\n")
@@ -180,6 +183,9 @@ def main():
                 timings = {mode: [] for mode in modes}
                 for mode in modes:
                     timed_trial(model, experts, mode, prompt, targets)
+                    if args.greedy:
+                        greedy.append(dict(mode=mode, prompt_offset=offset, prompt_tokens=length,
+                                           tokens=greedy_tokens(model, experts, mode, prompt)))
                     nll, logits = evaluate(model, experts, mode, prompt, targets)
                     if mode == "int8":
                         reference = logits
@@ -198,6 +204,8 @@ def main():
                     print(length, offset, mode, *(round(median(column), 3) for column in zip(*rows)), flush=True)
                 sink.flush()
     (args.out / "quality.json").write_text(json.dumps(quality, indent=2) + "\n")
+    if args.greedy:
+        (args.out / "greedy.json").write_text(json.dumps(greedy, indent=2) + "\n")
     if args.profile:
         for mode in (("int8", "gemv") if args.gemv else ("int8", "w8a8")):
             profile_decode(model, experts, mode, profiles, args.out)

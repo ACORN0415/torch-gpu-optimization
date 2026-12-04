@@ -169,7 +169,7 @@ def _chunked_down(activated, down, route, probabilities, width, config, scales, 
 def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, config=None,
                 scheduler="direct", fused_swiglu=False, down_config=None, fused_combine=False,
                 route_kernel_sort=False, weight_scales=None, int4_group=0, combine_chunk_cols=None,
-                auto_int8_tiles=False, activation_int8=False):
+                auto_int8_tiles=False, activation_int8=False, single_token_gemv=False):
     """Return one output row per token, with FP32 weighted accumulation.
 
     Weights are [experts, hidden, 2*intermediate] and
@@ -188,6 +188,7 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
     Set auto_int8_tiles to select tested W8A16 tiles for FP16 activations
     where no tiles are supplied.
     Set activation_int8 to quantize rows dynamically and use INT8 dot products.
+    Set single_token_gemv to opt into ordered W8A16 GEMV for one token.
     """
     if (a.ndim != 2 or gate_up.ndim != 3 or down.ndim != 3
             or expert_ids.ndim != 2 or expert_ids.shape != probabilities.shape
@@ -228,6 +229,19 @@ def moe_forward(a, gate_up, down, expert_ids, probabilities, *, route=None, conf
         config = select_int8_tile(torch.cuda.get_device_name(a.device), a.shape[0],
                                   gate_up.shape[0], hidden, intermediate, expert_ids.shape[1])
     with torch.cuda.device(a.device):
+        if (single_token_gemv and a.shape[0] == 1 and weight_scales is not None
+                and not activation_int8 and not int4_group and not fused_combine
+                and combine_chunk_cols is None and fused_swiglu and route is None
+                and config is None and down_config is None
+                and expert_ids.dtype in (torch.int32, torch.int64)
+                and gate_up.dtype == down.dtype == torch.int8
+                and all(scale.device == a.device and scale.dtype == torch.float32
+                        and scale.shape == (weight.shape[0], weight.shape[2])
+                        and scale.stride(1) == 1
+                        for scale, weight in zip(weight_scales, (gate_up, down)))):
+            from granite_decode_gemv import single_token
+
+            return single_token(a, gate_up, down, weight_scales, expert_ids, probabilities)
         if route is None:
             route = prepare_route(expert_ids, gate_up.shape[0], keep_assignments=fused_combine,
                                   kernel_sort=route_kernel_sort)

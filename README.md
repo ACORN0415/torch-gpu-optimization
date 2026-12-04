@@ -298,3 +298,11 @@ Each mode runs in a separate process. The default evaluates 8,192 WikiText token
 [RTX 3080 real-model results](results/rtx3080/granite-moe/README.md) cover all six modes. Column-chunked FP16 preserved all 8,192 ordered next-token choices and traded latency for a smaller workspace. W8A16 saved 1,146 MiB of resident model memory. The native W8A8 path is opt-in and had higher latency and perplexity than W8A16 in this run.
 
 [RTX 4090 real-model results](results/rtx4090/granite-moe/README.md) reproduce the same checkpoint and 8,192-token evaluation. W8A8 improved 512-token prefill versus W8A16 on this GPU, with slower generation and higher perplexity.
+
+### Single-token W8A16 decode
+
+Pass `single_token_gemv=True` to `moe_forward` to opt into GEMV for a single token with INT8 weights, per-output scales, fused SwiGLU, and ordered combination. The grouped path handles longer inputs and configurations that do not use this combination. The option defaults to off.
+
+After preparing the pinned Granite inputs above, run `granite_decode_gemv_test.py` and add `--gemv --greedy` to `granite_decode_bench.py` to compare cached decode latency, fixed-continuation logit error, and free-running greedy choices. [RTX 4090 experiment](results/rtx4090/granite-gemv/README.md)
+
+[RTX 3080 runtime validation](results/rtx3080/granite-gemv/README.md) measured an 8.1–9.2% decode latency reduction and identical greedy continuations for all 12 prompts.
