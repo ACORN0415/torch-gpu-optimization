@@ -92,6 +92,8 @@ def main():
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--profile", choices=(*METHODS, *TILES))
     parser.add_argument("--tile-sweep", action="store_true")
+    parser.add_argument("--profile-case", type=int, choices=range(len(SHAPES)), default=2)
+    parser.add_argument("--profile-dtype", choices=("fp16", "bf16"), default="fp16")
     parser.add_argument("--residual", action="store_true")
     args = parser.parse_args()
     tune_tiles = args.tile_sweep or args.profile in TILES
@@ -105,6 +107,8 @@ def main():
     environment = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__),
                        triton=triton.__version__, phase=args.phase, profile=args.profile,
                        reduced_precision_reduction=False, residual=use_residual, tile_sweep=tune_tiles,
+                       profiled_shape=SHAPES[args.profile_case] if args.profile else None,
+                       profiled_dtype=args.profile_dtype if args.profile else None,
                        commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
@@ -114,9 +118,10 @@ def main():
         quality = csv.writer(quality_stream, lineterminator="\n")
         latency.writerow(("m", "d", "h", "n", "dtype", "clock", "method", "repeat", "us", "hidden_bytes"))
         quality.writerow(("m", "d", "h", "n", "dtype", "method", "max_abs", "rms"))
-        for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
+        profile_dtype = torch.float16 if args.profile_dtype == "fp16" else torch.bfloat16
+        for dtype in ((profile_dtype,) if args.profile else (torch.float16, torch.bfloat16)):
             check_edges(dtype, use_residual)
-            for shape in ((SHAPES[2],) if args.profile else SHAPES):
+            for shape in ((SHAPES[args.profile_case],) if args.profile else SHAPES):
                 m, d, h, n = shape
                 operands = make_inputs(shape, dtype)
                 a, up, down, u, v = operands
