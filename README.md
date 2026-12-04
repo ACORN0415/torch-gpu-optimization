@@ -306,3 +306,5 @@ Pass `single_token_gemv=True` to `moe_forward` to opt into GEMV for a single tok
 After preparing the pinned Granite inputs above, run `granite_decode_gemv_test.py` and add `--gemv --greedy` to `granite_decode_bench.py` to compare cached decode latency, fixed-continuation logit error, and free-running greedy choices. [RTX 4090 experiment](results/rtx4090/granite-gemv/README.md)
 
 [RTX 3080 runtime validation](results/rtx3080/granite-gemv/README.md) measured an 8.1–9.2% decode latency reduction and identical greedy continuations for all 12 prompts.
+
+The [RTX 4090 runtime follow-up](results/rtx4090/granite-gemv/runtime128/README.md) reduced cached decode latency by 14.8–15.5%. At 128 free-running tokens per prompt, 10 of 12 continuations matched grouped W8A16 in full.
