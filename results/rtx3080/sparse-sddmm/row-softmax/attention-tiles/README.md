@@ -2,11 +2,11 @@
 
 Each CTA computes a row's probabilities once, then reuses them across V column tiles. The existing degree buckets still choose the number of edges processed per CTA. Warp count applies to the whole launch, including CTAs assigned to empty rows. Both knobs are optional and preserve the default four-warp, full-width path.
 
-RTX 3080, BF16 Q/K width 64, FP32 V widths 64 and 128. Each method used the same queries, keys, values and CSR mask as the active-row SpMM pipeline. Warm Graph event and synchronized eager wall latency exclude compilation and row-plan preparation. Each method and clock has 36 samples pooled from three processes.
+RTX 3080, BF16 Q/K width 64, FP32 V widths 64 and 128. Each method used the same queries, keys, values and CSR mask as the active-row SpMM pipeline. Warm Graph event and synchronized eager wall latency exclude compilation and row-plan preparation. Each method and clock has 36 timing batches pooled from three processes, with 12 calls averaged per batch.
 
 Each latency cell gives Graph / eager time in µs. The selected candidate is the lowest Graph median within the sweep for each fixture.
 
-| Mask | V width | Selected warps × V tile | Default fused attention | Selected fused attention | Probabilities + active SpMM |
+| Mask | V width | Selected warps × V tile | Four warps, full V tile, fused empty fill | Selected fused attention | Probabilities + active SpMM |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | p2p-Gnutella31 | 64 | 1 × 64 | 113.49 / 115.23 | 104.23 / 110.33 | 111.15 / 143.75 |
 | p2p-Gnutella31 | 128 | 1 × 64 | 233.30 / 241.60 | 168.70 / 177.83 | 176.81 / 190.50 |
