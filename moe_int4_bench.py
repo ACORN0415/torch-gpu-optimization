@@ -30,7 +30,38 @@ def pack_reference(weight, group):
     return packed, scales, restored
 
 
+def check_scale_fit():
+    weight = torch.randn(5, 135, 73, device="cuda", dtype=torch.float16)
+    weight[0, :, 0] = 0
+    importance = torch.rand((5, 135), device="cuda").square()
+    importance[0].zero_()
+    absmax, absmax_scale = pack_int4_expert_weights(weight, 32)
+    mse, mse_scale = pack_int4_expert_weights(weight, 32, scale_method="mse")
+    weighted, weighted_scale = pack_int4_expert_weights(weight, 32, scale_method="mse",
+                                                        importance=importance)
+    assert absmax.shape == mse.shape == weighted.shape
+    assert absmax_scale.shape == mse_scale.shape == weighted_scale.shape
+    assert torch.equal(weighted[0], mse[0]) and torch.equal(weighted_scale[0], mse_scale[0])
+    torch.testing.assert_close(weighted_scale[0, :, 0], torch.ones_like(weighted_scale[0, :, 0]))
+    reference = weight.float()
+    absmax_error = (unpack_reference(absmax, absmax_scale, 135, 32, torch.float32) - reference).square()
+    mse_error = (unpack_reference(mse, mse_scale, 135, 32, torch.float32) - reference).square()
+    weighted_error = (
+        unpack_reference(weighted, weighted_scale, 135, 32, torch.float32) - reference
+    ).square()
+    assert mse_error.sum() < absmax_error.sum()
+    assert (weighted_error * importance[..., None]).sum() < (mse_error * importance[..., None]).sum()
+    try:
+        pack_int4_expert_weights(weight, 32, scale_method="mse", importance=-importance)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Negative INT4 scale importance was accepted")
+    print("MSE scale fits improve their reconstruction objectives and retain the INT4 layout.", flush=True)
+
+
 def check():
+    check_scale_fit()
     for dtype, up_group, down_group in (
         (torch.float16, 32, 32), (torch.float16, 64, 64), (torch.bfloat16, 128, 128),
         (torch.float16, 32, 0), (torch.bfloat16, 0, 64), (torch.bfloat16, 32, 64),
