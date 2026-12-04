@@ -33,3 +33,5 @@ The results use 12 blocks per cell from two processes with reversed layout order
 Reproduce the prefix-view comparison with `granite_qkv_decode_bench.py --mode fused --layouts dynamic prefix --prefixes 512 2048` and the pinned model and corpus from the parent experiment.
 
 [Single-launch K/V append comparison and direct buffer validation](fused-kv-copy/)
+
+[Fused single-row quantization and projection on cached Granite decode](fused-single-projection/)
