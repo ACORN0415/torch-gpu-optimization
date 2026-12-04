@@ -40,6 +40,8 @@ def _payload_digest(metadata, arrays):
 def _read_plan(path, key):
     with np.load(path, allow_pickle=False) as data:
         metadata = data["metadata"].item()
+        if not isinstance(metadata, str):
+            raise ValueError("Invalid cache metadata")
         meta = json.loads(metadata)
         if not isinstance(meta, dict) or meta.get("key") != key or meta.get("format") != _FORMAT:
             raise ValueError("Plan cache identity mismatch")
