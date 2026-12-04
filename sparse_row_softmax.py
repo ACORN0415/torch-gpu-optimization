@@ -19,12 +19,14 @@ def _write_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr,
     edge = first + tl.arange(0, E)
     valid = edge < stop
     if FUSED:
-        feature = tl.arange(0, F)
         col = tl.load(cols + edge, valid, 0).to(tl.int64)
-        x = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
-        y = tl.load(b + col[:, None] * K + feature[None, :],
-                    valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
-        score = tl.sum(x[None, :] * y, axis=1)
+        score = tl.full((E,), 0, tl.float32)
+        for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
+            feature = block * F + tl.arange(0, F)
+            x = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
+            y = tl.load(b + col[:, None] * K + feature[None, :],
+                        valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
+            score += tl.sum(x[None, :] * y, axis=1)
     else:
         score = tl.load(logits + edge, valid, 0)
     score = tl.where(valid, score * SCALE, -float("inf"))
@@ -96,12 +98,15 @@ def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
     edge = start[:, None] + tl.arange(0, E)[None, :]
     valid = edge < stop[:, None]
     col = tl.load(cols + edge, valid, 0).to(tl.int64)
-    feature = tl.arange(0, F)
-    q = tl.load(a + row[:, None] * K + feature[None, :],
-                present[:, None] & (feature[None, :] < K), 0).to(tl.float32)
-    k = tl.load(b + col[:, :, None] * K + feature[None, None, :],
-                valid[:, :, None] & (feature[None, None, :] < K), 0).to(tl.float32)
-    score = tl.sum(q[:, None, :] * k, axis=2) * SCALE
+    score = tl.full((R, E), 0, tl.float32)
+    for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
+        feature = block * F + tl.arange(0, F)
+        q = tl.load(a + row[:, None] * K + feature[None, :],
+                    present[:, None] & (feature[None, :] < K), 0).to(tl.float32)
+        k = tl.load(b + col[:, :, None] * K + feature[None, None, :],
+                    valid[:, :, None] & (feature[None, None, :] < K), 0).to(tl.float32)
+        score += tl.sum(q[:, None, :] * k, axis=2)
+    score *= SCALE
     score = tl.where(valid, score, -float("inf"))
     maximum = tl.where(present, tl.max(score, axis=1), 0.0)
     weights = tl.exp(score - maximum[:, None])
@@ -282,7 +287,7 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
 
 
 def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None,
-                          rows_per_cta=1, pack_degree=16):
+                          rows_per_cta=1, pack_degree=16, block_qk=None):
     """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous FP32 and use the
@@ -296,7 +301,9 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     rows_per_cta optionally packs up to four rows per CTA in degree bands
     whose capacity is at most pack_degree. Packing uses a single launch and
     cannot be combined with split_degree. Large packed tiles retain one row
-    per CTA. This is a forward-only operator.
+    per CTA. block_qk optionally bounds the feature tile. The kernel
+    accumulates feature chunks in FP32 before normalizing each row.
+    This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True)
     _validate_row_buckets(a, offsets, cols, plan)
@@ -325,11 +332,15 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         raise ValueError("Expected a packing degree limit of 4, 8, 16, 32 or 64")
     if rows_per_cta != 1 and split_degree is not None:
         raise ValueError("Choose either row packing or degree splitting")
+    if block_qk is not None and (type(block_qk) is not int or block_qk not in (16, 32, 64)):
+        raise ValueError("Expected a QK feature tile of 16, 32 or 64")
     width = values.shape[1]
     shape = (a.shape[0], width)
     if not width:
         return torch.empty(shape, device=a.device, dtype=torch.float32)
     feature_tile = triton.next_power_of_2(a.shape[1])
+    if block_qk is not None:
+        feature_tile = min(block_qk, feature_tile)
     value_tile = triton.next_power_of_2(width)
     if block_v is not None and triton.cdiv(width, block_v) <= 8:
         value_tile = min(block_v, value_tile)

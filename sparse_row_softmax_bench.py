@@ -48,6 +48,13 @@ ATTENTION_PACK_LIMITS = {
 }
 
 
+ATTENTION_QK_TILES = {
+    f"attention-qk{k}-w{warps}-v{tile}-d{degree}": (k, warps, tile, degree)
+    for warps, tile, degree in ((2, 64, 32), (2, 64, 64), (4, 16, 64))
+    for k in (16, 32, 64)
+}
+
+
 def expected_probabilities(a, b, rows, cols, degrees):
     if not cols.numel():
         return torch.empty_like(cols, dtype=torch.float32)
@@ -184,7 +191,7 @@ def check_attention_packing():
     for packed, degree in ((2, 4), (4, 16), (4, 32), (4, 64)):
         def run():
             return sampled_csr_attention(a, b, values, offsets, cols, plan, empty_rows=empty,
-                                         block_v=16, rows_per_cta=packed, pack_degree=degree)
+                                         block_v=16, rows_per_cta=packed, pack_degree=degree, block_qk=16)
 
         run()
         graph = torch.cuda.CUDAGraph()
@@ -204,8 +211,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS))
+    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
+    parser.add_argument("--attention-qk-sweep", action="store_true")
     parser.add_argument("--attention-pack-limit-sweep", action="store_true")
     parser.add_argument("--attention-pack-sweep", action="store_true")
     parser.add_argument("--attention-split-sweep", action="store_true")
@@ -218,13 +226,14 @@ def main():
         parser.error("--value-width must be positive")
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
     split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
+    qk_sweep = args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES
     pack_limits = args.attention_pack_limit_sweep or args.profile in ATTENTION_PACK_LIMITS
     pack_sweep = pack_limits or args.attention_pack_sweep or args.profile in ATTENTION_PACKS
     packs = {**ATTENTION_PACKS, **ATTENTION_PACK_LIMITS} if pack_limits else ATTENTION_PACKS
-    if (tile_sweep or split_sweep or pack_sweep) and args.value_width > 128:
+    if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
-    attention = args.attention or tile_sweep or split_sweep or pack_sweep or args.profile in ATTENTION_METHODS
-    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs):
+    attention = args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
+    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -239,10 +248,16 @@ def main():
     degrees = offsets.diff()
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(degrees).cuda()
     maximum = degrees.max().item() if degrees.numel() else 0
-    if maximum > 512:
+    full_width_fuses = (
+        triton.next_power_of_2(max(1, maximum)) * max(64, triton.next_power_of_2(args.value_width))
+        <= 32768
+    )
+    if maximum > 1024:
+        parser.error("The row plan supports degrees up to 1024")
+    if maximum > 512 and not qk_sweep:
         parser.error("This K=64 fusion benchmark supports row degrees up to 512")
-    if attention and triton.next_power_of_2(max(1, maximum)) * triton.next_power_of_2(args.value_width) > 32768:
-        parser.error("The value width and maximum degree exceed the fused attention tile limit")
+    if attention and not full_width_fuses and (not qk_sweep or tile_sweep or split_sweep or pack_sweep):
+        parser.error("For a wide mask use the QK sweep by itself")
     buckets = None
     empty_rows = None
     bucket_prepare_us = 0
@@ -302,6 +317,24 @@ def main():
                     a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
                     num_warps=warps, block_v=tile, rows_per_cta=packed, pack_degree=degree,
                 )
+        if not full_width_fuses:
+            del methods["fused-attention"], methods["fused-attention-fill"]
+        qk_tiles = {
+            name: (k, warps, tile, degree)
+            for name, (k, warps, tile, degree) in ATTENTION_QK_TILES.items()
+            if triton.next_power_of_2(max(1, maximum)) * max(
+                k, min(tile, triton.next_power_of_2(args.value_width)),
+            ) <= 32768
+        } if qk_sweep else {}
+        if qk_sweep and not qk_tiles:
+            parser.error("No QK candidate fits the fused attention tile limit")
+        for name, (k, warps, tile, degree) in qk_tiles.items():
+            methods[name] = lambda k=k, warps=warps, tile=tile, degree=degree: sampled_csr_attention(
+                a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                num_warps=warps, block_v=tile, rows_per_cta=4, pack_degree=degree, block_qk=k,
+            )
+        if qk_sweep and args.profile and args.profile not in methods:
+            parser.error("The requested QK variant exceeds the fused attention tile limit")
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
                 value_width=args.value_width if attention else None, phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
@@ -309,6 +342,7 @@ def main():
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
                     for name, (warps, tile) in ATTENTION_TILES.items()
                 } if tile_sweep else {},
+                attention_qk_tiles=qk_tiles if attention else {},
                 attention_packs=packs if pack_sweep else {},
                 attention_splits={
                     name: {
@@ -369,7 +403,7 @@ def main():
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "clock", "repeat", "us"))
         for clock in ("graph-gpu", "eager-wall"):
-            for repeat in range(len(names) if split_sweep or pack_sweep else 12 if attention else 2 * len(names)):
+            for repeat in range(len(names) if split_sweep or pack_sweep or qk_sweep else 12 if attention else 2 * len(names)):
                 pivot = (args.phase + repeat) % len(names)
                 for name in names[pivot:] + names[:pivot]:
                     run = graphs[name].replay if clock == "graph-gpu" else methods[name]
