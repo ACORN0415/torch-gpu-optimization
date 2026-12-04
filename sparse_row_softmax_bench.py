@@ -19,6 +19,7 @@ from sparse_sddmm_reorder_bench import reference, synthetic
 from sparse_spmm_locality_bench import load_matrix
 
 METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
+WORKSPACE_METHODS = ("interleaved-workspace", "aligned-workspace")
 OUTPUT_METHODS = ("direct-bf16-output", "cast-bf16-output")
 ATTENTION_METHODS = ("dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
@@ -295,7 +296,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*OUTPUT_METHODS, *METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT))
+    parser.add_argument("--profile", choices=(*WORKSPACE_METHODS, *OUTPUT_METHODS, *METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
     parser.add_argument("--attention-compact-sweep", action="store_true")
     parser.add_argument("--attention-parallel-sweep", action="store_true")
@@ -306,6 +307,7 @@ def main():
     parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
     parser.add_argument("--attention", action="store_true")
+    parser.add_argument("--compare-workspace", choices=tuple(ATTENTION_COMPACT))
     parser.add_argument("--compare-output", choices=(*ATTENTION_QK_TILES, *ATTENTION_COMPACT))
     parser.add_argument("--value-dtype", choices=("fp32", "bf16", "widened-bf16"), default="fp32")
     parser.add_argument("--value-width", type=int, default=64)
@@ -316,7 +318,7 @@ def main():
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
     split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
     compact_sweep = (args.attention_compact_sweep or args.profile in ATTENTION_COMPACT
-                     or args.compare_output in ATTENTION_COMPACT)
+                     or args.compare_output in ATTENTION_COMPACT or bool(args.compare_workspace))
     parallel_sweep = compact_sweep or args.attention_parallel_sweep or args.profile in ATTENTION_PARALLEL
     online_sweep = parallel_sweep or args.attention_online_sweep or args.profile in ATTENTION_ONLINE
     qk_sweep = online_sweep or args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES or bool(args.compare_output)
@@ -326,11 +328,17 @@ def main():
     if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
     attention = args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
+    if args.compare_workspace and args.compare_output:
+        parser.error("Choose a workspace or output comparison")
+    if args.profile in WORKSPACE_METHODS and not args.compare_workspace:
+        parser.error("A workspace profile requires --compare-workspace")
+    if args.compare_workspace and args.profile and args.profile not in WORKSPACE_METHODS:
+        parser.error("--compare-workspace requires a workspace profile")
     if args.profile in OUTPUT_METHODS and not args.compare_output:
         parser.error("An output profile requires --compare-output")
     if args.compare_output and args.profile and args.profile not in OUTPUT_METHODS:
         parser.error("--compare-output requires an output profile")
-    if attention and args.profile and args.profile not in (*OUTPUT_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT):
+    if attention and args.profile and args.profile not in (*WORKSPACE_METHODS, *OUTPUT_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -464,16 +472,24 @@ def main():
                         num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64,
                         block_qk=32, online_edges=edges, parallel_edges=True, split_above=cutoff,
                     )
-        def compact_attention(slots, output_dtype=torch.float32):
+        def compact_attention(slots, output_dtype=torch.float32, aligned_workspace=False):
             return sampled_csr_attention(
                 a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
                 num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64, block_qk=32,
                 online_edges=slots.edge_tile, parallel_edges=True, split_above=slots.cutoff,
-                edge_slots=slots, output_dtype=output_dtype,
+                edge_slots=slots, output_dtype=output_dtype, aligned_workspace=aligned_workspace,
             )
 
         for name, slots in compact_plans.items():
             methods[name] = lambda slots=slots: compact_attention(slots)
+        if args.compare_workspace:
+            if args.compare_workspace not in compact_plans:
+                parser.error("The selected workspace comparison is inapplicable to this mask")
+            slots = compact_plans[args.compare_workspace]
+            methods = {
+                "interleaved-workspace": lambda: compact_attention(slots),
+                "aligned-workspace": lambda: compact_attention(slots, aligned_workspace=True),
+            }
         if args.compare_output:
             if args.compare_output in compact_plans:
                 def attention_output(dtype):
@@ -500,7 +516,7 @@ def main():
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
                 value_width=args.value_width if attention else None,
                 value_dtype=args.value_dtype if attention else None,
-                output_comparison=args.compare_output,
+                output_comparison=args.compare_output, workspace_comparison=args.compare_workspace,
                 value_bytes=values.numel() * values.element_size() if attention else 0,
                 phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
                 profile=args.profile, profile_clock=args.profile_clock if args.profile else None, attention_tiles={
@@ -530,7 +546,6 @@ def main():
                 empty_plan_bytes=empty_rows.numel() * empty_rows.element_size() if attention else 0,
                 bucket_prepare_us=bucket_prepare_us,
                 commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
-    (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
     expected = expected_probabilities(a, b, rows, cols, degrees)
     if attention:
         weights = expected.double()[:, None]
@@ -538,6 +553,12 @@ def main():
             torch.segment_reduce(weights * block[cols].double(), "sum", lengths=degrees).float()
             for block in values.split(16, dim=1)
         ], dim=1)
+    if args.compare_workspace:
+        baseline = methods["interleaved-workspace"]()
+        aligned = methods["aligned-workspace"]()
+        torch.testing.assert_close(aligned, baseline, atol=4e-6, rtol=2e-5)
+        meta["aligned_max_abs_vs_interleaved"] = (aligned - baseline).abs().max().item()
+        del baseline, aligned
     if args.compare_output:
         output_fp32 = attention_output(torch.float32)
         torch.testing.assert_close(output_fp32, expected, atol=4e-6, rtol=2e-5)
@@ -555,11 +576,11 @@ def main():
         # Near zero, a small FP32 reduction difference can span several BF16 values.
         multiple_steps = (bit_distance > 1) & (absolute_difference > 0)
         meta["output_more_than_one_bf16_step"] = multiple_steps.count_nonzero().item()
-        (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
         if (multiple_steps & (absolute_difference > 4e-6)).any():
             raise AssertionError("Direct BF16 storage exceeded one encoding step and the absolute tolerance")
         del direct, cast, output_fp32, direct_bits, cast_bits, direct_order, cast_order
         del bit_distance, absolute_difference, multiple_steps
+    (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
     with (args.out / "quality.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("method", "max_abs", "peak_tensor_bytes"))
@@ -601,7 +622,7 @@ def main():
         writer.writerow(("method", "clock", "repeat", "us"))
         for clock in ("graph-gpu", "eager-wall"):
             batches = len(names) if split_sweep or pack_sweep or qk_sweep else 2 * len(names)
-            if args.compare_output or (attention and not (split_sweep or pack_sweep or qk_sweep)):
+            if args.compare_output or args.compare_workspace or (attention and not (split_sweep or pack_sweep or qk_sweep)):
                 batches = 12
             for repeat in range(batches):
                 pivot = (args.phase + repeat) % len(names)
