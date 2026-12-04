@@ -21,21 +21,22 @@ def main():
             probs = torch.randn(expert_ids.shape, device="cuda").softmax(-1)
             args = (a, up, down, expert_ids, probs)
             kwargs = dict(weight_scales=scales, fused_swiglu=True, route_kernel_sort=True)
-            moe_forward(*args, **kwargs, single_token_gemv=True)
-            graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(graph):
-                out = moe_forward(*args, **kwargs, single_token_gemv=True)
-            for _ in range(2):
-                expert_ids.add_(1).remainder_(5)
-                probs.copy_(probs.roll(1, 1))
-                graph.replay()
-                torch.testing.assert_close(out, moe_forward(*args, **kwargs), atol=0.003, rtol=0.004)
-            batched = (a.repeat(2, 1), up, down, expert_ids.repeat(2, 1), probs.repeat(2, 1))
-            torch.testing.assert_close(
-                moe_forward(*batched, **kwargs, single_token_gemv=True),
-                moe_forward(*batched, **kwargs), atol=0, rtol=0,
-            )
-    print("FP16/BF16, odd dimensions, top-1/duplicate IDs, changed-route graph replay, and multi-token fallback passed.")
+            for variant, atol, rtol in ((True, 0.003, 0.004), ("ordered", 0, 0)):
+                moe_forward(*args, **kwargs, single_token_gemv=variant)
+                graph = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(graph):
+                    out = moe_forward(*args, **kwargs, single_token_gemv=variant)
+                for _ in range(2):
+                    expert_ids.add_(1).remainder_(5)
+                    probs.copy_(probs.roll(1, 1))
+                    graph.replay()
+                    torch.testing.assert_close(out, moe_forward(*args, **kwargs), atol=atol, rtol=rtol)
+                batched = (a.repeat(2, 1), up, down, expert_ids.repeat(2, 1), probs.repeat(2, 1))
+                torch.testing.assert_close(
+                    moe_forward(*batched, **kwargs, single_token_gemv=variant),
+                    moe_forward(*batched, **kwargs), atol=0, rtol=0,
+                )
+    print("Both variants passed FP16/BF16 odd dimensions, changed-route replay, and multi-token fallback.")
 
 
 if __name__ == "__main__":

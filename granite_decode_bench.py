@@ -28,8 +28,8 @@ MODES = ("int8", "w8a8", "w8a8-prefill")
 
 def set_phase(experts, mode, prefill):
     expert_mode = "w8a8" if mode == "w8a8" or (mode == "w8a8-prefill" and prefill) else "int8"
-    if mode == "gemv" and not prefill:
-        expert_mode = "gemv"
+    if mode in ("gemv", "gemv-ordered") and not prefill:
+        expert_mode = mode
     for expert in experts:
         expert.mode = expert_mode
 
@@ -138,6 +138,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--gemv", action="store_true", help="Compare one-token GEMV against W8A16.")
+    parser.add_argument("--ordered-gemv", action="store_true", help="Include the ordered-accumulation GEMV.")
     parser.add_argument("--greedy", action="store_true", help="Also record free-running greedy continuations.")
     parser.add_argument("--greedy-tokens", type=int, default=NEW_TOKENS,
                         help="Number of free-running tokens per prompt with --greedy.")
@@ -182,7 +183,11 @@ def main():
     profiles = []
     quality = []
     greedy = []
-    modes = ("int8", "gemv") if args.gemv else MODES
+    modes = MODES
+    if args.ordered_gemv:
+        modes = ("int8", "gemv", "gemv-ordered")
+    elif args.gemv:
+        modes = ("int8", "gemv")
     with (args.out / "latency.csv").open("w", newline="") as sink:
         writer = csv.writer(sink, lineterminator="\n")
         writer.writerow(("prompt_offset", "prompt_tokens", "repeat", "mode", "first_ms", "decode_ms_per_token"))
@@ -221,7 +226,7 @@ def main():
     if args.greedy:
         (args.out / "greedy.json").write_text(json.dumps(greedy, indent=2) + "\n")
     if args.profile:
-        for mode in (("int8", "gemv") if args.gemv else ("int8", "w8a8")):
+        for mode in (modes if args.ordered_gemv or args.gemv else ("int8", "w8a8")):
             profile_decode(model, experts, mode, profiles, args.out)
 
 

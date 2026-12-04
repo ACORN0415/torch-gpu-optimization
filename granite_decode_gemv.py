@@ -4,6 +4,7 @@ import torch
 import triton
 import triton.language as tl
 
+from experiments.claude_grouped_gemm.grouped_gemm import _gemm_tile
 from moe_forward import combine
 
 
@@ -54,9 +55,36 @@ def project(a, weights, scales, expert_ids, *, swiglu, out=None):
     return out
 
 
-def single_token(a, up, down, scales, expert_ids, probabilities):
+def single_token(a, up, down, scales, expert_ids, probabilities, *, ordered=False):
     """Evaluate the two projections in top-k order and reuse ordered combination."""
     ids = expert_ids.contiguous()
-    hidden = project(a.contiguous(), up, scales[0], ids, swiglu=True)
-    projected = project(hidden, down, scales[1], ids, swiglu=False)
+    projection = ordered_project if ordered else project
+    hidden = projection(a.contiguous(), up, scales[0], ids, swiglu=True)
+    projected = projection(hidden, down, scales[1], ids, swiglu=False)
     return combine(projected, None, probabilities.contiguous())
+
+
+@triton.jit
+def _ordered_project(a, weights, scales, ids, out, n, k,
+                     stride_am, stride_be, stride_bk, stride_bn, scale_stride,
+                     swiglu: tl.constexpr):
+    row = tl.program_id(0)
+    expert = tl.load(ids + row)
+    _gemm_tile(a, weights, out, expert, row, row + 1, tl.program_id(1), n, k,
+               stride_am, 1, stride_be, stride_bk, stride_bn, n, 1,
+               16, 128, 32, SWIGLU=swiglu, weight_scales=scales,
+               scale_expert_stride=scale_stride)
+
+
+def ordered_project(a, weights, scales, ids, *, swiglu, out=None):
+    """Reuse grouped GEMM accumulation with a smaller row tile and no sorter."""
+    k, n = weights.shape[1:]
+    if swiglu:
+        n //= 2
+    if out is None:
+        out = a.new_empty((ids.numel(), n))
+    _ordered_project[(ids.numel(), triton.cdiv(n, 128))](
+        a, weights, scales, ids, out, n, k, 0 if swiglu else a.stride(0),
+        *weights.stride(), scales.stride(0), swiglu, num_warps=4, num_stages=3,
+    )
+    return out

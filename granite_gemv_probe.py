@@ -10,7 +10,7 @@ import triton
 import triton.language as tl
 
 from experiments.claude_grouped_gemm.grouped_gemm import grouped_gemm_direct
-from granite_decode_gemv import project as gemv_project
+from granite_decode_gemv import ordered_project, project as gemv_project
 
 
 @triton.jit
@@ -79,9 +79,9 @@ def main():
 
             ids = torch.arange(8, device="cuda", dtype=torch.int32)
 
-            def gemv():
+            def gemv(projection):
                 for a, w in zip(acts, packed):
-                    gemv_project(a, w.transpose(-1, -2), scales, ids, swiglu=swiglu, out=output)
+                    projection(a, w.transpose(-1, -2), scales, ids, swiglu=swiglu, out=output)
 
             def project(weights):
                 for a, w in zip(acts, weights):
@@ -90,10 +90,13 @@ def main():
 
             project(packed)
             expected = output.clone()
-            gemv()
+            gemv(gemv_project)
             torch.testing.assert_close(output, expected, rtol=0.003, atol=0.02)
+            gemv(ordered_project)
+            torch.testing.assert_close(output, expected, rtol=0, atol=0)
 
-            methods = {"gemv": gemv, "int8-stream": lambda: stream(False), "int8-to-fp32-stream": lambda: stream(True),
+            methods = {"gemv": lambda: gemv(gemv_project), "gemv-ordered": lambda: gemv(ordered_project),
+                       "int8-stream": lambda: stream(False), "int8-to-fp32-stream": lambda: stream(True),
                        "w8a16": lambda: project(packed), "fp16-preconverted": lambda: project(floating)}
             for name, samples in graph_samples(methods).items():
                 timing = round(median(samples), 3)

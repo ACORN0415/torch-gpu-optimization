@@ -1,0 +1,12 @@
+gate-up gemv 10.581
+gate-up gemv-ordered 19.038
+gate-up int8-stream 9.929
+gate-up int8-to-fp32-stream 10.029
+gate-up w8a16 35.964
+gate-up fp16-preconverted 32.299
+down gemv 5.922
+down gemv-ordered 7.561
+down int8-stream 5.606
+down int8-to-fp32-stream 5.696
+down w8a16 12.1
+down fp16-preconverted 13.265

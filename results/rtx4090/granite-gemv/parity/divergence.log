@@ -1,0 +1,3 @@
+
+4096 106 {'int8': {'int8': 5964, 'gemv': 5964, 'gemv-ordered': 5964}, 'gemv': {'int8': 5964, 'gemv': 47380, 'gemv-ordered': 5964}}
+12288 31 {'int8': {'int8': 7680, 'gemv': 477, 'gemv-ordered': 7680}, 'gemv': {'int8': 477, 'gemv': 477, 'gemv-ordered': 477}}
