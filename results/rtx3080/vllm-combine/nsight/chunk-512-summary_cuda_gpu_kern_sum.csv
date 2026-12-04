@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+73.9,2621830,64,40966.1,40947.0,40482,41634,210.6,grouped_gemm_direct_kernel
+26.1,925437,64,14460.0,14273.0,13760,20993,976.4,_combine_kernel
