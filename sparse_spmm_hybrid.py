@@ -7,7 +7,7 @@ import torch
 import triton
 import triton.language as tl
 
-from sparse_spmm import _compute_spmm_tile, _store_spmm_zeros
+from sparse_spmm import _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
 
 
 class SpMMTiles(NamedTuple):
@@ -165,7 +165,7 @@ def prepare_spmm_weights(offsets, values, plan):
 def _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
                   residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None, COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False,
                   ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False,
-                  empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64, DENSE_STRIDE: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0):
+                  empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64, DENSE_STRIDE: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0, bias=None, RELU: tl.constexpr = False):
     pid = tl.program_id(0)
     if ONLY_TILES or (not ONLY_RESIDUAL and pid < tile_count):
         dense_tile = pid.to(tl.int64)
@@ -190,17 +190,19 @@ def _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neig
         b = tl.load(dense + col[:, None] * DENSE_STRIDE + n[None, :],
                     (col[:, None] >= 0) & (n[None, :] < N), 0)
         result = tl.dot(a, b)
+        shift = tl.load(bias + n, n < N, 0)[None, :] if bias is not None else None
+        result = _spmm_epilogue(result, shift, RELU)
         tl.store(out + out_row[:, None] * OUT_STRIDE + n[None, :], result,
                  (out_row[:, None] >= 0) & (out_row[:, None] < M) & (n[None, :] < N))
     else:
         index = pid - tile_count
         if empty_rows is not None and index >= residual_count:
             fill = (index - residual_count) * tl.cdiv(N, BLOCK_N) + channel
-            _store_spmm_zeros(fill, out, empty_rows, empty_count, N, 16, BLOCK_N, OUT_STRIDE)
+            _store_spmm_zeros(fill, out, empty_rows, empty_count, N, 16, BLOCK_N, OUT_STRIDE, bias, RELU)
         else:
             tile = index * tl.cdiv(N, BLOCK_N) + channel
             _compute_spmm_tile(tile, offsets, cols, values, dense, out, None, residual, DENSE_STRIDE,
-                               N, BLOCK_N, 8, 0, True, OUT_STRIDE)
+                               N, BLOCK_N, 8, 0, True, OUT_STRIDE, bias, RELU)
 
 
 @triton.jit
@@ -209,26 +211,26 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                   COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False,
                   ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False,
                   empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64,
-                  DENSE_STRIDE: tl.constexpr = 0, TAIL_N: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0):
+                  DENSE_STRIDE: tl.constexpr = 0, TAIL_N: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0, bias=None, RELU: tl.constexpr = False):
     channel = tl.program_id(1)
     if TAIL_N:
         if channel == N // BLOCK_N:
             _hybrid_channel_tile(N // BLOCK_N * BLOCK_N // TAIL_N, offsets, cols, values, dense, out,
                                  bases, neighbors, mapping, residual, tile_count, M, N, tile_rows,
                                  COMPACT, PREPARED, ONLY_TILES, ONLY_RESIDUAL,
-                                 empty_rows, empty_count, residual_count, TAIL_N, DENSE_STRIDE, OUT_STRIDE)
+                                 empty_rows, empty_count, residual_count, TAIL_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU)
         else:
             _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
                                  residual, tile_count, M, N, tile_rows, COMPACT, PREPARED,
                                  ONLY_TILES, ONLY_RESIDUAL, empty_rows, empty_count, residual_count,
-                                 BLOCK_N, DENSE_STRIDE, OUT_STRIDE)
+                                 BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU)
     else:
         _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
                              residual, tile_count, M, N, tile_rows, COMPACT, PREPARED, ONLY_TILES,
-                             ONLY_RESIDUAL, empty_rows, empty_count, residual_count, BLOCK_N, DENSE_STRIDE, OUT_STRIDE)
+                             ONLY_RESIDUAL, empty_rows, empty_count, residual_count, BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU)
 
 
-def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64, small_tail=False, output_alignment=1):
+def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64, small_tail=False, output_alignment=1, bias=None, relu=False):
     """Multiply finite low-precision operands with FP32 output.
 
     Supply the unmodified plan prepared from these CSR indices. Columns
@@ -240,7 +242,8 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     a smaller tile for the final partial channel block. Dense rows may have padding
     between them, with contiguous channels. Output alignment pads rows to
     a multiple of the requested element count while preserving shape. The
-    default result is contiguous.
+    default result is contiguous. An optional FP32 channel bias is added
+    before the optional ReLU, including on empty rows.
     """
     if (dense.ndim != 2 or values.shape != columns.shape or columns.ndim != 1
             or offsets.ndim != 1 or not offsets.numel() or not dense.is_cuda
@@ -258,6 +261,11 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     if type(block_n) is not int or block_n not in (16, 32, 64, 128):
         raise ValueError("Expected an output tile of 16, 32, 64 or 128 columns")
     rows, width = offsets.numel() - 1, dense.shape[1]
+    if type(relu) is not bool or (bias is not None and (
+        bias.shape != (width,) or bias.device != dense.device or bias.dtype != torch.float32
+        or not bias.is_contiguous()
+    )):
+        raise ValueError("Expected optional contiguous FP32 channel bias and a boolean relu flag")
     windows = plan.bases.numel()
     if (plan.bases.ndim != 1 or plan.residual.ndim != 1 or plan.empty_rows.ndim != 1
             or plan.neighbors.shape != (windows, 64) or plan.mapping.shape != (windows, 16, 64)
@@ -288,16 +296,16 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
             if residual_warps is None:
                 _hybrid_spmm[(windows + residual + fill, channels)](
                     *operands, windows, *layout, empty_rows=empty_rows,
-                    empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, num_warps=num_warps,
+                    empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, num_warps=num_warps,
                 )
             else:
                 if windows:
                     _hybrid_spmm[(windows, channels)](
-                        *operands, windows, *layout, ONLY_TILES=True, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, num_warps=num_warps,
+                        *operands, windows, *layout, ONLY_TILES=True, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, num_warps=num_warps,
                     )
                 if residual or fill:
                     _hybrid_spmm[(residual + fill, channels)](
                         *operands, 0, *layout, ONLY_RESIDUAL=True, empty_rows=empty_rows,
-                        empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, num_warps=residual_warps,
+                        empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, num_warps=residual_warps,
                     )
     return result

@@ -35,6 +35,8 @@ def main():
                     for warps, tile in ((4, 32), (2, 64), (4, 64), (2, 128))}
     output_modes = ("out16-w4-n64", "out32-w4-n64", "out16-w2-n128", "out32-w2-n128",
                     "out16-copy-w4-n64", "out16-sum-w4-n64", "contiguous-sum-w4-n64")
+    epilogue_modes = ("epilogue-fused", "epilogue-eager", "epilogue-inplace", "epilogue-compiled")
+    parser.add_argument("--epilogue-sweep", action="store_true")
     parser.add_argument("--output-pitch-sweep", action="store_true")
     parser.add_argument("--tail-sweep", action="store_true")
     parser.add_argument("--pitch-sweep", action="store_true")
@@ -42,7 +44,7 @@ def main():
     parser.add_argument("--fill-sweep", action="store_true")
     parser.add_argument("--split-sweep", action="store_true")
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs, *pitch_configs, "pitch16-copy-w4-n32", *tail_configs, *output_modes))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs, *pitch_configs, "pitch16-copy-w4-n32", *tail_configs, *output_modes, *epilogue_modes))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -82,7 +84,8 @@ def main():
         assert plan.bases.numel() and plan.residual.numel()
     pitch_sweep = args.pitch_sweep or args.profile in (*pitch_configs, "pitch16-copy-w4-n32")
     output_sweep = args.output_pitch_sweep or args.profile in output_modes
-    tail_sweep = output_sweep or args.tail_sweep or args.profile in tail_configs
+    epilogue_sweep = args.epilogue_sweep or args.profile in epilogue_modes
+    tail_sweep = epilogue_sweep or output_sweep or args.tail_sweep or args.profile in tail_configs
     channel_sweep = tail_sweep or pitch_sweep or args.channel_sweep or args.profile in channel_configs
     fill_plan = None
     fill_prepare_us = None
@@ -185,13 +188,42 @@ def main():
         methods["out16-copy-w4-n64"] = lambda: output_run(16).contiguous()
         methods["out16-sum-w4-n64"] = lambda: output_run(16).sum(dim=1)
         methods["contiguous-sum-w4-n64"] = lambda: output_run(1).sum(dim=1)
+    epilogue_peak = {}
+    if epilogue_sweep:
+        bias = torch.randn(args.width, dtype=torch.float32, device="cuda")
+
+        def pointwise(product, shift):
+            return torch.relu(product + shift)
+
+        compiled = torch.compile(pointwise, fullgraph=True)
+        multiply = methods["tail-w4-n64"]
+        methods["epilogue-fused"] = lambda: hybrid_spmm(
+            offsets, columns, values, dense, fill_plan, num_warps=4, block_n=64,
+            small_tail=True, bias=bias, relu=True,
+        )
+        methods["epilogue-eager"] = lambda: (multiply() + bias).relu_()
+        methods["epilogue-inplace"] = lambda: multiply().add_(bias).relu_()
+        methods["epilogue-compiled"] = lambda: compiled(multiply(), bias)
     expected = methods["torch-csr"]()
+    epilogue_reference = torch.relu(expected + bias) if epilogue_sweep else None
     max_error = {}
     for name, method in methods.items():
         actual = method()
-        reference = expected.sum(dim=1) if "-sum-" in name else expected
+        reference = epilogue_reference if name in epilogue_modes else (
+            expected.sum(dim=1) if "-sum-" in name else expected
+        )
         torch.testing.assert_close(actual, reference, atol=2e-4 if "-sum-" in name else 1e-4, rtol=2e-5)
         max_error[name] = (actual - reference).abs().max().item()
+    del actual
+    if epilogue_sweep:
+        for name in epilogue_modes:
+            torch.cuda.synchronize()
+            before = torch.cuda.memory_allocated()
+            torch.cuda.reset_peak_memory_stats()
+            actual = methods[name]()
+            torch.cuda.synchronize()
+            epilogue_peak[name] = torch.cuda.max_memory_allocated() - before
+            del actual
     (args.out / "environment.json").write_text(json.dumps({
         "gpu": torch.cuda.get_device_name(), "torch": str(torch.__version__),
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -218,6 +250,7 @@ def main():
                         "copy_batch_us_per_call": copy_us[alignment]}
             for alignment, tensor in pitched.items()
         },
+        "epilogue_peak_tensor_bytes": epilogue_peak,
         "output_storage": {
             alignment: {"stride": (args.width + alignment - 1) // alignment * alignment,
                         "bytes": rows * ((args.width + alignment - 1) // alignment * alignment) * 4}

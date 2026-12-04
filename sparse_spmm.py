@@ -6,13 +6,24 @@ import triton.language as tl
 
 
 @triton.jit
+def _spmm_epilogue(result, offset, RELU: tl.constexpr):
+    adjusted = result + offset if offset is not None else result
+    if RELU:
+        adjusted = tl.where(adjusted < 0.0, 0.0, adjusted)
+    return adjusted
+
+
+@triton.jit
 def _store_spmm_zeros(tile, out, empty_rows, count, N: tl.constexpr,
-                    row_tile: tl.constexpr, col_tile: tl.constexpr, out_stride: tl.constexpr = None):
+                    row_tile: tl.constexpr, col_tile: tl.constexpr, out_stride: tl.constexpr = None, bias=None, RELU: tl.constexpr = False):
     col_tiles = tl.cdiv(N, col_tile)
     i = (tile // col_tiles).to(tl.int64) * row_tile + tl.arange(0, row_tile)
     n = (tile % col_tiles) * col_tile + tl.arange(0, col_tile)
     row = tl.load(empty_rows + i, i < count, 0).to(tl.int64)
-    tl.store(out + row[:, None] * (N if out_stride is None else out_stride) + n[None, :], 0,
+    fill = 0.0
+    if bias is not None:
+        fill = _spmm_epilogue(0.0, tl.load(bias + n, n < N, 0), RELU)[None, :]
+    tl.store(out + row[:, None] * (N if out_stride is None else out_stride) + n[None, :], fill,
              (i[:, None] < count) & (n[None, :] < N))
 
 
@@ -24,7 +35,7 @@ def _zero_spmm_rows(out, empty_rows, count, N: tl.constexpr,
 
 @triton.jit
 def _compute_spmm_tile(tile, row_ptr, cols, values, dense, out, segments, row_order, width, N: tl.constexpr,
-              block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr, ordered: tl.constexpr, out_stride: tl.constexpr = None):
+              block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr, ordered: tl.constexpr, out_stride: tl.constexpr = None, bias=None, RELU: tl.constexpr = False):
     tiles = tl.cdiv(N, block_n)
     pid = tile // tiles
     channel_tile = tile % tiles
@@ -50,6 +61,10 @@ def _compute_spmm_tile(tile, row_ptr, cols, values, dense, out, segments, row_or
                     (entry[:, None] < stop) & (channels[None, :] < N), 0).to(tl.float32)
         accumulator += value[:, None] * x
     result = tl.sum(accumulator, axis=0)
+    if bias is not None or RELU:
+        tl.static_assert(segment_size == 0)
+        shift = tl.load(bias + channels, channels < N, 0) if bias is not None else None
+        result = _spmm_epilogue(result, shift, RELU)
     address = out + row.to(tl.int64) * (N if out_stride is None else out_stride) + channels
     if segment_size:
         if split:
