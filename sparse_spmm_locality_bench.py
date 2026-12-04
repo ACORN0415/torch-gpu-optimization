@@ -68,9 +68,17 @@ def main():
     parser.add_argument("--profile", choices=("natural", "identity", "anchor", "compact", "selective", "fused"))
     parser.add_argument("--matrix", type=Path, help="SuiteSparse Matrix Market archive or gzipped SNAP edge list")
     parser.add_argument("--compact", action="store_true", help="Benchmark the active-row plan on a public matrix")
+    parser.add_argument("--empty-sweep", action="store_true",
+                        help="Vary the number of empty rows in a fixed-size synthetic matrix")
+    parser.add_argument("--empty-percent", type=int, choices=(0, 25, 50, 75, 90), default=75,
+                        help="Empty-row percentage for a synthetic profile")
     args = parser.parse_args()
-    if (args.compact or args.profile in ("compact", "selective", "fused")) and not args.matrix:
-        parser.error("The compact path requires --matrix")
+    if args.matrix and args.empty_sweep:
+        parser.error("Choose a public matrix or the synthetic sweep")
+    if args.empty_sweep:
+        args.compact = True
+    if (args.compact or args.profile in ("compact", "selective", "fused")) and not (args.matrix or args.empty_sweep):
+        parser.error("The compact path requires --matrix or --empty-sweep")
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
     torch.manual_seed(924 + args.phase)
@@ -89,6 +97,7 @@ def main():
         degrees = offsets_cpu.diff()
         metadata.update(nnz=len(cols_cpu), empty_rows=int((degrees == 0).sum()),
                         max_degree=int(degrees.max()))
+    metadata["empty_sweep"] = args.empty_sweep
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
     cases = ((32768, 32768, 128, True),) if args.profile else (
@@ -96,14 +105,32 @@ def main():
         (8192, 8192, 64, False), (32768, 32768, 128, False))
     if args.matrix:
         cases = [(rows, columns, width, False) for width in ((128,) if args.profile else (64, 128))]
+    if args.empty_sweep:
+        widths = (128,) if args.profile else (64, 128)
+        fractions = (args.empty_percent,) if args.profile else (0, 25, 50, 75, 90)
+        cases = [(65536, 32768, width, percent) for width in widths for percent in fractions]
     with (args.out / "latency.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("rows", "columns", "width", "pattern", "method", "clock", "repeat", "us",
-                         "metadata_bytes", "prepare_us"))
+                         "metadata_bytes", "prepare_us", "nnz", "empty_rows"))
         for rows, columns, width, clustered in cases:
             if args.matrix:
                 offsets, cols, values = offsets_cpu.cuda(), cols_cpu.cuda(), values_cpu.cuda()
                 pattern = args.matrix.name
+            elif args.empty_sweep:
+                percent = clustered
+                rng = torch.Generator().manual_seed(120 + args.phase)
+                empty_count = rows * percent // 100
+                inactive = torch.randperm(rows, generator=rng)[:empty_count]
+                degrees = torch.full((rows,), 16, dtype=torch.int32)
+                degrees[inactive] = 0
+                offsets_cpu = torch.cat((degrees.new_zeros(1), degrees.cumsum(0, dtype=torch.int32)))
+                indices = make_input(rows, columns, False, 120 + args.phase)
+                cols_cpu = indices[degrees > 0].flatten()
+                value_rng = torch.Generator().manual_seed(215 + args.phase)
+                values = (torch.rand(indices.shape, generator=value_rng)[degrees > 0].flatten() - 0.5).cuda()
+                offsets, cols = offsets_cpu.cuda(), cols_cpu.cuda()
+                pattern = f"empty-{percent}"
             else:
                 indices = make_input(rows, columns, clustered, 120 + args.phase)
                 offsets = torch.arange(rows + 1, device="cuda", dtype=torch.int32) * 16
@@ -112,7 +139,7 @@ def main():
                 pattern = "clustered" if clustered else "independent"
             torch.cuda.synchronize()
             begin = perf_counter()
-            if args.matrix:
+            if args.matrix or args.empty_sweep:
                 nonempty = degrees > 0
                 anchor = torch.full((rows,), columns, dtype=torch.int32)
                 anchor[nonempty] = cols_cpu[offsets_cpu[:-1][nonempty].long()]
@@ -121,7 +148,11 @@ def main():
             order = torch.argsort(anchor, stable=True).int().cuda()
             torch.cuda.synchronize()
             prep = (perf_counter() - begin) * 1e6
-            dense = torch.randn((columns, width), device="cuda")
+            if args.empty_sweep:
+                rhs_rng = torch.Generator(device="cuda").manual_seed(349 + args.phase)
+                dense = torch.randn((columns, width), device="cuda", generator=rhs_rng)
+            else:
+                dense = torch.randn((columns, width), device="cuda")
             csr = torch.sparse_csr_tensor(offsets, cols, values, (rows, columns), check_invariants=True)
             identity = torch.arange(rows, device="cuda", dtype=torch.int32)
 
@@ -154,7 +185,11 @@ def main():
             for callback in methods.values():
                 torch.testing.assert_close(callback(), reference, atol=2e-5, rtol=2e-5)
             torch.testing.assert_close(run(order), run(), atol=0, rtol=0)
+            empty_rows_count = int((degrees == 0).sum()) if args.matrix or args.empty_sweep else 0
             if args.profile:
+                metadata.update(profile=args.profile, rows=rows, columns=columns, width=width,
+                                empty_rows=empty_rows_count)
+                (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
                 torch.cuda.synchronize()
                 torch.cuda.profiler.start()
                 try:
@@ -174,7 +209,7 @@ def main():
                         elapsed = sample(callback, clock, 12, start, end)
                         writer.writerow((rows, columns, width, pattern,
                                          name, clock, repeat + 1, round(elapsed, 4),
-                                         *plan_stats.get(name, (0, 0))))
+                                         *plan_stats.get(name, (0, 0)), cols.numel(), empty_rows_count))
             file.flush()
             print(rows, width, clustered, "passed", flush=True)
 
