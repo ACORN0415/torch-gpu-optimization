@@ -10,12 +10,13 @@ import torch
 import triton
 
 from grouped_gemm_schedule_bench import capture, sample
-from linear_splitk import linear_splitk
+from linear_splitk import _partial, linear_splitk
 
 SPLITS = (1, 2, 4, 8, 16)
 SINGLE_TILES = {
     f"n{n}-d{k}": (n, k) for n, k in ((16, 32), (16, 64), (32, 32), (32, 64), (64, 64))
 }
+BUFFER_METHODS = ("torch-mm", "torch-out", "triton-out", "triton-bound")
 SHAPES = ((1, 512, 4096), (4, 1024, 8192), (16, 2048, 4096),
           (16, 4096, 4096), (32, 4096, 4096), (1, 65, 4099))
 
@@ -48,8 +49,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("torch", *(f"k{s}" for s in SPLITS), *SINGLE_TILES))
+    parser.add_argument("--profile", choices=("torch", *(f"k{s}" for s in SPLITS), *SINGLE_TILES, *BUFFER_METHODS))
     parser.add_argument("--single-tiles", action="store_true")
+    parser.add_argument("--reuse-output", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(501 + args.phase)
@@ -72,9 +74,25 @@ def main():
                 a, w = inputs((m, n, k), dtype)
                 methods = {"torch": lambda: torch.nn.functional.linear(a, w)}
                 methods.update({f"k{s}": lambda s=s: linear_splitk(a, w, splits=s) for s in SPLITS})
-                if args.single_tiles or args.profile in SINGLE_TILES:
+                if args.single_tiles or args.reuse_output or args.profile in (*SINGLE_TILES, *BUFFER_METHODS):
                     for name, (tile_n, tile_k) in SINGLE_TILES.items():
                         methods[name] = lambda n=tile_n, k=tile_k: linear_splitk(a, w, tile_n=n, tile_k=k)
+                if args.reuse_output or args.profile in BUFFER_METHODS:
+                    transposed = w.T
+                    torch_out, triton_out, bound_out = (a.new_empty((m, n)) for _ in range(3))
+                    launcher = _partial[(triton.cdiv(m, 16) * triton.cdiv(n, 32), 1)]
+                    args_bound = (a, w, bound_out, m, n, k, 16, 32, 64, 1)
+
+                    def run_bound():
+                        launcher(*args_bound, num_warps=4)
+                        return bound_out
+
+                    methods.update({
+                        "torch-mm": lambda: torch.mm(a, transposed),
+                        "torch-out": lambda: torch.mm(a, transposed, out=torch_out),
+                        "triton-out": lambda: linear_splitk(a, w, tile_n=32, tile_k=64, out=triton_out),
+                        "triton-bound": run_bound,
+                    })
                 reference = (a.double() @ w.double().T).to(dtype)
                 tol = 0.002 if dtype == torch.float16 else 0.008
                 for name, run in methods.items():

@@ -37,8 +37,11 @@ def _reduce(partial, out, size, SPLITS: tl.constexpr, BLOCK: tl.constexpr):
     tl.store(out + i, tl.sum(values, axis=0), i < size)
 
 
-def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32):
-    """Compute a @ weight.T with FP32 accumulation and input-dtype output."""
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
+    """Compute a @ weight.T with FP32 accumulation and input-dtype output.
+
+    Optional out must be contiguous and must not share storage with the inputs.
+    """
     if (a.ndim != 2 or weight.ndim != 2 or a.shape[1] != weight.shape[1]
             or not a.is_cuda or a.dtype not in (torch.float16, torch.bfloat16)
             or weight.device != a.device or weight.dtype != a.dtype
@@ -51,7 +54,13 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32):
         raise ValueError("Unsupported output or reduction tile size")
     m, k = a.shape
     n = weight.shape[0]
-    output = a.new_empty((m, n))
+    if out is None:
+        output = a.new_empty((m, n))
+    else:
+        if (out.shape != (m, n) or out.dtype != a.dtype or out.device != a.device
+                or not out.is_contiguous() or torch._C._overlaps(out, a) or torch._C._overlaps(out, weight)):
+            raise ValueError("Expected a contiguous, non-aliasing output of the same dtype and device")
+        output = out
     if not m or not n:
         return output
     if not k:
