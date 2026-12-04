@@ -571,7 +571,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
             or edge_slots.row_slots.numel() != active_count - first_row + 1
         ):
             raise ValueError("Edge slot counts must match the split bands")
-        work = out.new_empty((grid - first_slot, width + 2)) if parts else None
+        work = out.new_empty((grid - first_slot, width + 2), dtype=torch.float32) if parts else None
         with torch.cuda.device(a.device):
             _packed_attention[(grid + zero_tiles,)](
                 a, b, values, offsets, cols, out, plan.row_ids, tuple(row_ends), tuple(grid_ends),

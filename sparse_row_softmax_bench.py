@@ -267,6 +267,28 @@ def check_online_attention(*, parallel=False, cutoff=None, compact=False, value_
     print("Online attention replay, partial and empty rows, odd widths and large finite values passed", flush=True)
 
 
+def check_bf16_parallel_output():
+    """Check that BF16 storage does not round the partial softmax maxima."""
+    cpu_offsets = torch.tensor([0, 64], dtype=torch.int32)
+    cpu_plan = make_row_buckets(cpu_offsets)
+    offsets, plan = cpu_offsets.cuda(), cpu_plan.to("cuda")
+    query = torch.ones((1, 1), device="cuda")
+    key = torch.full((64, 1), 256.0, device="cuda")
+    key[32:] = 256.5
+    values = torch.zeros((64, 1), dtype=torch.bfloat16, device="cuda")
+    values[32:] = 1
+    cols = torch.arange(64, dtype=torch.int32, device="cuda")
+    compact = make_attention_edge_slots(cpu_offsets, cpu_plan, 32, 32).to("cuda")
+    expected = torch.tensor([[0.5]], device="cuda").sigmoid().bfloat16()
+    for slots in (None, compact):
+        actual = sampled_csr_attention(
+            query, key, values, offsets, cols, plan, online_edges=32, parallel_edges=True,
+            edge_slots=slots, output_dtype=torch.bfloat16,
+        )
+        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    print("BF16 parallel and compact attention preserve FP32 partial maxima", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
