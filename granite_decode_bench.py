@@ -44,7 +44,7 @@ def decode(model, token, cache):
     return model(input_ids=token, past_key_values=cache, use_cache=True, logits_to_keep=1)
 
 
-def timed_trial(model, experts, mode, prompt, targets):
+def timed_trial(model, experts, mode, prompt, targets, checkpoints):
     set_phase(experts, mode, prefill=True)
     torch.cuda.synchronize()
     start = perf_counter()
@@ -55,13 +55,19 @@ def timed_trial(model, experts, mode, prompt, targets):
 
     set_phase(experts, mode, prefill=False)
     cache = out.past_key_values
+    samples = []
+    next_checkpoint = iter(checkpoints)
+    checkpoint = next(next_checkpoint)
     start = perf_counter()
     # Use the same forced continuation for every mode, even if greedy choices differ.
-    for index in range(NEW_TOKENS - 1):
-        out = decode(model, targets[:, index:index + 1], cache)
+    for step in range(1, checkpoints[-1] + 1):
+        out = decode(model, targets[:, step - 1:step], cache)
         out.logits.argmax(dim=-1)
-    torch.cuda.synchronize()
-    return first_ms, (perf_counter() - start) * 1e3 / (NEW_TOKENS - 1)
+        if step == checkpoint:
+            torch.cuda.synchronize()
+            samples.append((perf_counter() - start) * 1e3 / step)
+            checkpoint = next(next_checkpoint, None)
+    return first_ms, samples
 
 
 def evaluate(model, experts, mode, prompt, targets):
@@ -170,7 +176,17 @@ def main():
                         help="Number of free-running tokens per prompt with --greedy.")
     parser.add_argument("--quality-tokens", type=int, default=NEW_TOKENS,
                         help="Number of teacher-forced tokens per prompt for logit comparisons.")
+    parser.add_argument("--compare-ordered", action="store_true", help="Compare grouped W8A16 and ordered GEMV only.")
+    parser.add_argument("--decode-steps", type=int, nargs="+",
+                        help="Record cumulative latency at these cached decode steps.")
+    parser.add_argument("--reverse-first", action="store_true", help="Reverse mode order at the first prompt.")
     args = parser.parse_args()
+    checkpoints = tuple(sorted(set(args.decode_steps or [NEW_TOKENS - 1])))
+    if checkpoints[0] < 1 or (args.profile and checkpoints[-1] < 5):
+        parser.error("decode steps must be positive and include at least five steps for profiling")
+    if args.compare_ordered and (args.gemv or args.ordered_gemv):
+        parser.error("--compare-ordered cannot be combined with --gemv or --ordered-gemv")
+    verify_dispatch = args.gemv or args.ordered_gemv or args.compare_ordered
     if args.quality_tokens < 1:
         parser.error("--quality-tokens must be positive")
     if args.greedy_tokens < 1:
@@ -193,7 +209,7 @@ def main():
     model.cuda()
     texts = pq.read_table(args.corpus, columns=["text"])["text"].to_pylist()
     ids = tokenizer("\n".join(t for t in texts if t), add_special_tokens=False, verbose=False)["input_ids"]
-    if len(ids) < max(OFFSETS) + max(LENGTHS) + max(NEW_TOKENS, args.quality_tokens):
+    if len(ids) < max(OFFSETS) + max(LENGTHS) + max(checkpoints[-1], args.quality_tokens):
         raise ValueError("The corpus has too few input tokens")
     corpus = torch.tensor(ids, device="cuda")
     args.out.mkdir(parents=True, exist_ok=True)
@@ -201,6 +217,9 @@ def main():
                     **benchmark_provenance(args.model, args.corpus),
                     corpus_token_hash=hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest(),
                     offsets=OFFSETS, lengths=LENGTHS, new_tokens=NEW_TOKENS, repeats=args.repeats)
+    if args.decode_steps is not None:
+        metadata["timing_decode_steps"] = checkpoints
+        metadata["reverse_first"] = args.reverse_first
     if args.quality_tokens != NEW_TOKENS:
         metadata["quality_tokens"] = args.quality_tokens
     if args.greedy:
@@ -210,7 +229,9 @@ def main():
     greedy = []
     dispatch = []
     modes = MODES
-    if args.ordered_gemv:
+    if args.compare_ordered:
+        modes = ("int8", "gemv-ordered")
+    elif args.ordered_gemv:
         modes = ("int8", "gemv", "gemv-ordered")
     elif args.gemv:
         modes = ("int8", "gemv")
@@ -218,21 +239,23 @@ def main():
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
     with (args.out / "latency.csv").open("w", newline="") as sink:
         writer = csv.writer(sink, lineterminator="\n")
-        writer.writerow(("prompt_offset", "prompt_tokens", "repeat", "mode", "first_ms", "decode_ms_per_token"))
-        for length in LENGTHS:
-            for offset in OFFSETS:
+        header = ("prompt_offset", "prompt_tokens", "repeat", "mode", "first_ms", "decode_ms_per_token")
+        writer.writerow(header if args.decode_steps is None else (*header, "decode_steps"))
+        for length_index, length in enumerate(LENGTHS):
+            for offset_index, offset in enumerate(OFFSETS):
                 prompt = corpus[offset:offset + length].unsqueeze(0)
                 start = offset + length
-                targets = corpus[start:start + NEW_TOKENS].unsqueeze(0)
+                targets = corpus[start:start + checkpoints[-1]].unsqueeze(0)
                 quality_targets = corpus[start:start + args.quality_tokens].unsqueeze(0)
                 if length == 512:
                     profiles.append((prompt, targets))
                 timings = {mode: [] for mode in modes}
                 for mode in modes:
-                    if args.gemv or args.ordered_gemv:
+                    if verify_dispatch:
                         counts = verify_decode_dispatch(model, experts, mode, prompt, targets[:, :1])
                         dispatch.append(dict(mode=mode, prompt_offset=offset, prompt_tokens=length, **counts))
-                    timed_trial(model, experts, mode, prompt, targets)
+                    if args.decode_steps is None:
+                        timed_trial(model, experts, mode, prompt, targets, checkpoints)
                     if args.greedy:
                         greedy.append(dict(mode=mode, prompt_offset=offset, prompt_tokens=length,
                                            tokens=greedy_tokens(model, experts, mode, prompt, args.greedy_tokens)))
@@ -245,11 +268,16 @@ def main():
                                         max_abs_error=diff.abs().max().item(),
                                         relative_l2_error=(diff.norm() / reference.norm()).item()))
                 for repeat in range(args.repeats):
-                    rotation = repeat % len(modes)
+                    rotation = repeat
+                    if args.decode_steps is not None or args.reverse_first:
+                        rotation += length_index * len(OFFSETS) + offset_index + args.reverse_first
+                    rotation %= len(modes)
                     for mode in modes[rotation:] + modes[:rotation]:
-                        first, step = timed_trial(model, experts, mode, prompt, targets)
-                        timings[mode].append((first, step))
-                        writer.writerow((offset, length, repeat + 1, mode, round(first, 4), round(step, 4)))
+                        first, samples = timed_trial(model, experts, mode, prompt, targets, checkpoints)
+                        timings[mode].append((first, *samples))
+                        for checkpoint, sample in zip(checkpoints, samples, strict=True):
+                            row = (offset, length, repeat + 1, mode, round(first, 4), round(sample, 4))
+                            writer.writerow(row if args.decode_steps is None else (*row, checkpoint))
                 for mode, rows in timings.items():
                     print(length, offset, mode, *(round(median(column), 3) for column in zip(*rows)), flush=True)
                 sink.flush()
@@ -259,7 +287,7 @@ def main():
     if dispatch:
         (args.out / "dispatch.json").write_text(json.dumps(dispatch, indent=2) + "\n")
     if args.profile:
-        for mode in (modes if args.ordered_gemv or args.gemv else ("int8", "w8a8")):
+        for mode in (modes if verify_dispatch else ("int8", "w8a8")):
             profile_decode(model, experts, mode, profiles, args.out)
 
 
