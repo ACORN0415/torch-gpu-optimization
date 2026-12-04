@@ -1,0 +1,18 @@
+{
+  "matrix": "cage12.tar.gz",
+  "phase": 1,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "commit": "0cd3d1096e3dd3ee6fe4c7d489ce614c488a72ca",
+  "logical_bytes": 9248612,
+  "storage_bytes": {
+    "separate": 9248612,
+    "packed": 9248896,
+    "queued": 9248612
+  },
+  "windows": 1155,
+  "covered_edges": 185275,
+  "edges": 2032536,
+  "key_dtype": "torch.int32",
+  "profile": null
+}

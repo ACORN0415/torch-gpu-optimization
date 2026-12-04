@@ -46,3 +46,5 @@ done
 [Selective reverse indexing during CPU plan preparation](preparation/)
 
 [Int16 window key IDs and measured plan reuse](compact-key-ids/)
+
+[Packed and queued plan transfers](packed-upload/)

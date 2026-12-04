@@ -27,7 +27,11 @@ class AttentionWindowPlan(NamedTuple):
                 self.buckets.row_ids, self.empty_rows)
 
     def to(self, device, *, packed=False, non_blocking=False):
-        """Move the plan, optionally using one aligned CPU-to-CUDA copy."""
+        """Move the plan, optionally using one aligned CPU-to-CUDA copy.
+
+        non_blocking follows Tensor.to semantics. Synchronize before reading
+        a non-blocking device-to-host result or consuming it on another stream.
+        """
         tensors = self._tensors()
         if packed:
             if torch.device(device).type != "cuda" or any(t.device.type != "cpu" for t in tensors):
