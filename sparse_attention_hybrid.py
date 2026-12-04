@@ -7,7 +7,7 @@ import torch
 import triton
 import triton.language as tl
 
-from sparse_row_softmax import RowBuckets, make_row_buckets, sampled_csr_attention
+from sparse_row_softmax import RowBuckets, _packed_attention, make_row_buckets, sampled_csr_attention
 
 
 class AttentionWindowPlan(NamedTuple):
@@ -109,7 +109,24 @@ def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: 
     tl.store(out + row[:, None] * W + channel[None, :], result, channel[None, :] < W)
 
 
-def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True):
+@triton.jit
+def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining, out, rows,
+                            row_ends, grid_ends, empty, empty_count, active_grid,
+                            WINDOWS: tl.constexpr, TILES: tl.constexpr, LIMIT: tl.constexpr,
+                            D: tl.constexpr, F: tl.constexpr, W: tl.constexpr, V: tl.constexpr,
+                            BV: tl.constexpr):
+    if tl.program_id(0) < WINDOWS:
+        _attention_window(q, k, v, starts, columns, masks, out, D, W, BV)
+    else:
+        _packed_attention(
+            q, k, v, offsets, remaining, out, rows, row_ends, grid_ends,
+            TILES, 4, LIMIT, D, F, W, V, D ** -0.5,
+            empty, empty_count, active_grid, PID_OFFSET=WINDOWS,
+        )
+
+
+def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
+                                 single_launch=False, remainder_warps=2):
     """Run an unmodified plan from make_attention_window_plan with finite BF16 features."""
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
@@ -118,14 +135,47 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True):
             or any(t.dtype != torch.bfloat16 or t.device != q.device or not t.is_contiguous() for t in (q, k, v))
             or any(t.device != q.device for t in (plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining, plan.empty_rows))):
         raise ValueError("Expected contiguous CUDA BF16 features and a matching window plan")
-    covered_rows = plan.starts.numel() * 16
+    if type(single_launch) is not bool or (single_launch and not fuse_remainder_fill):
+        raise ValueError("Single-launch hybrid attention requires selective fill")
+    if type(remainder_warps) is not int or remainder_warps not in (2, 4):
+        raise ValueError("Expected two or four remainder warps")
+    windows = plan.starts.numel()
+    width = v.shape[1]
+    covered_rows = windows * 16
+    needs_remainder = bool(plan.remaining.numel() or plan.empty_rows.numel())
+    if single_launch and windows and needs_remainder:
+        feature_tile = triton.next_power_of_2(q.shape[1])
+        full_value_tile = triton.next_power_of_2(width)
+        value_tile = min(64, full_value_tile)
+        max_tile = triton.next_power_of_2(max(1, plan.buckets.max_degree))
+        if max_tile * max(feature_tile, value_tile) <= 32768:
+            limit = min(32, 32768 // (4 * max(feature_tile, value_tile)))
+            tiles, row_ends, grid_ends = [], [], []
+            grid = 0
+            for tile, begin, count in plan.buckets.bands:
+                grid += triton.cdiv(count, 4 if tile <= limit else 1)
+                tiles.append(tile)
+                row_ends.append(begin + count)
+                grid_ends.append(grid)
+            empty_count = plan.empty_rows.numel()
+            zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
+            result = torch.empty((q.shape[0], width), device=q.device, dtype=torch.float32)
+            with torch.cuda.device(q.device):
+                _attention_window_mixed[(windows + grid + zero_tiles,)](
+                    q, k, v, plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining,
+                    result, plan.buckets.row_ids, tuple(row_ends), tuple(grid_ends),
+                    plan.empty_rows if zero_tiles else None, empty_count, grid,
+                    windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
+                    max(16, full_value_tile), num_warps=remainder_warps,
+                )
+            return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
         # Rows reserved for the Tensor Core kernel are intentionally left unwritten.
         empty_rows = plan.empty_rows if fuse_remainder_fill else None
         reserved = covered_rows if fuse_remainder_fill else 0
         result = sampled_csr_attention(
             q, k, v, plan.offsets, plan.remaining, plan.buckets,
-            num_warps=2, rows_per_cta=4, pack_degree=32, block_v=64,
+            num_warps=remainder_warps, rows_per_cta=4, pack_degree=32, block_v=64,
             empty_rows=empty_rows, _reserved_rows=reserved,
         )
     elif covered_rows == q.shape[0]:

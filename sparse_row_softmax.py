@@ -237,8 +237,8 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                       N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
                       empty_rows, empty_count, active_grid,
                       ONLINE: tl.constexpr = 0, FULL_V: tl.constexpr = 0, work=None, first_slot=0, SPLIT_ABOVE: tl.constexpr = 0, slot_rows=None, row_slots=None, split_row_start=0,
-                      WORK_STRIDE: tl.constexpr = 0, STATS_OFFSET: tl.constexpr = 0):
-    pid = tl.program_id(0)
+                      WORK_STRIDE: tl.constexpr = 0, STATS_OFFSET: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0):
+    pid = tl.program_id(0) - PID_OFFSET
     grid_begin = 0
     row_begin = 0
     for band in tl.static_range(len(TILES)):
