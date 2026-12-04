@@ -1,0 +1,105 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "commit": "f06db5e07926fe03dc16ea099f96daf6d2210ca5",
+  "shape": [
+    68746,
+    68746
+  ],
+  "width": 67,
+  "nnz": 51971,
+  "phase": 1,
+  "tc_windows": 0,
+  "residual_rows": 68746,
+  "tc_edges": 0,
+  "max_error": {
+    "hybrid": 4.76837158203125e-06,
+    "cluster": 5.7220458984375e-06,
+    "cluster-low": 5.7220458984375e-06,
+    "cluster-compact": 9.5367431640625e-06,
+    "cluster-prepared": 5.7220458984375e-06,
+    "cluster-prepared-w2": 5.7220458984375e-06,
+    "cluster-compact-w2": 9.5367431640625e-06,
+    "csr-half": 4.76837158203125e-06,
+    "csr4": 4.76837158203125e-06,
+    "csr2": 3.814697265625e-06,
+    "torch-csr": 1.9073486328125e-06,
+    "split-2-1": 9.5367431640625e-06,
+    "split-2-2": 9.5367431640625e-06,
+    "split-4-1": 9.5367431640625e-06,
+    "split-4-2": 9.5367431640625e-06,
+    "fill-csr-half": 3.814697265625e-06,
+    "fill-csr-fp32": 3.814697265625e-06,
+    "fill-2": 9.5367431640625e-06,
+    "fill-4": 9.5367431640625e-06,
+    "fill-split-4-1": 9.5367431640625e-06,
+    "fill-w2-n16": 9.5367431640625e-06,
+    "fill-w2-n32": 9.5367431640625e-06,
+    "fill-w2-n128": 9.5367431640625e-06,
+    "fill-w4-n16": 9.5367431640625e-06,
+    "fill-w4-n32": 9.5367431640625e-06,
+    "fill-w4-n128": 9.5367431640625e-06,
+    "tail-w4-n32": 9.5367431640625e-06,
+    "tail-w2-n64": 9.5367431640625e-06,
+    "tail-w4-n64": 9.5367431640625e-06,
+    "tail-w2-n128": 9.5367431640625e-06,
+    "epilogue-fused": 9.5367431640625e-06,
+    "epilogue-eager": 9.5367431640625e-06,
+    "epilogue-inplace": 9.5367431640625e-06,
+    "epilogue-compiled": 9.5367431640625e-06,
+    "bf16-fused": 1.52587890625e-05,
+    "bf16-cast": 1.52587890625e-05,
+    "bf16-compiled": 7.62939453125e-06
+  },
+  "plan_bytes": 274984,
+  "prepare_us": 28026.307001709938,
+  "cluster_plans": {
+    "cluster": {
+      "windows": 3,
+      "edges": 1219,
+      "bytes": 288052,
+      "prepare_us": 44088.655995437875
+    },
+    "cluster-low": {
+      "windows": 10,
+      "edges": 2405,
+      "bytes": 318628,
+      "prepare_us": 43825.970991747454
+    },
+    "cluster-compact": {
+      "windows": 10,
+      "edges": 2405,
+      "bytes": 287908,
+      "prepare_us": 42939.70100115985
+    }
+  },
+  "prepared_weights": {
+    "plan_bytes": 298148,
+    "weight_bytes": 20480,
+    "warm_prepare_us": 69.46133573849995
+  },
+  "empty_fill_plan": {
+    "empty_rows": 58869,
+    "active_residual_rows": 9738,
+    "bytes": 287908,
+    "prepare_us": 2004.9739978276193
+  },
+  "dense_pitch": {},
+  "bf16_mismatches_vs_rounded_reference": {
+    "bf16-fused": 7,
+    "bf16-cast": 7,
+    "bf16-compiled": 6
+  },
+  "epilogue_peak_tensor_bytes": {
+    "epilogue-fused": 18874368,
+    "epilogue-eager": 37748736,
+    "epilogue-inplace": 18874368,
+    "epilogue-compiled": 37748736,
+    "bf16-fused": 9661952,
+    "bf16-cast": 28536320,
+    "bf16-compiled": 28536320
+  },
+  "output_storage": {},
+  "profile": null,
+  "graph_profile": false
+}

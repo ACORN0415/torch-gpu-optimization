@@ -50,3 +50,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Aligned output rows and downstream copy cost](output-pitch/)
 
 [Fused bias and ReLU](bias-relu/)
+
+[Direct BF16 output stores](bf16-store/)
