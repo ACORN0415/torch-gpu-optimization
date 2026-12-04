@@ -280,6 +280,7 @@ def main():
     parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
     parser.add_argument("--attention", action="store_true")
+    parser.add_argument("--value-dtype", choices=("fp32", "bf16", "widened-bf16"), default="fp32")
     parser.add_argument("--value-width", type=int, default=64)
     parser.add_argument("--bucket-sweep", action="store_true")
     args = parser.parse_args()
@@ -360,7 +361,10 @@ def main():
             "dispatch": lambda: sampled_csr_softmax_bucketed(a, b, offsets, cols, buckets, single_launch=True),
         })
     if attention:
-        values = torch.randn((n, args.value_width), device="cuda")
+        values = torch.randn((n, args.value_width), device="cuda",
+                             dtype=torch.float32 if args.value_dtype == "fp32" else torch.bfloat16)
+        if args.value_dtype == "widened-bf16":
+            values = values.float()
         probabilities = methods["dispatch"]
         methods = {
             "dispatch-spmm": lambda: csr_spmm(offsets, cols, probabilities(), values),
@@ -438,7 +442,10 @@ def main():
             parser.error("The requested QK variant exceeds the fused attention tile limit")
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
-                value_width=args.value_width if attention else None, phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
+                value_width=args.value_width if attention else None,
+                value_dtype=args.value_dtype if attention else None,
+                value_bytes=values.numel() * values.element_size() if attention else 0,
+                phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
                 profile=args.profile, profile_clock=args.profile_clock if args.profile else None, attention_tiles={
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
                     for name, (warps, tile) in ATTENTION_TILES.items()
@@ -479,6 +486,7 @@ def main():
         writer.writerow(("method", "max_abs", "peak_tensor_bytes"))
         for name, run in methods.items():
             output = run()
+            assert output.dtype == torch.float32
             torch.testing.assert_close(output, expected, atol=4e-6 if attention else 2e-6, rtol=2e-5)
             max_abs = (output - expected).abs().max().item() if output.numel() else 0
             del output

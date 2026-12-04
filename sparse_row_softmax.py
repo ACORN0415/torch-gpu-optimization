@@ -462,14 +462,15 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     restricts parallel splitting to degree bands above that cutoff.
     edge_slots optionally supplies exact slots prepared for the same mask,
     row plan, edge size and cutoff.
+    V may be FP32 or BF16. Weighted sums accumulate and return FP32.
     This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True)
     _validate_row_buckets(a, offsets, cols, plan)
     if (values.ndim != 2 or values.shape[0] != b.shape[0]
-            or values.dtype != torch.float32 or values.device != a.device
+            or values.dtype not in (torch.float32, torch.bfloat16) or values.device != a.device
             or not values.is_contiguous()):
-        raise ValueError("Expected contiguous FP32 values on the feature device")
+        raise ValueError("Expected contiguous FP32 or BF16 values on the feature device")
     active_count = plan.row_ids.numel()
     if empty_rows is not None and (
         empty_rows.shape != (a.shape[0] - active_count,)

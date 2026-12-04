@@ -110,7 +110,7 @@ def make_segment_plan(offsets, size, *, long_rows_only=False):
 
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
              block_k=8, num_warps=4, block_n=64, row_order=None, active_rows=None, empty_rows=None, fuse_empty=False):
-    """Multiply valid GPU CSR by a contiguous FP32 dense matrix, forward only.
+    """Multiply FP32 GPU CSR by contiguous FP32 or BF16 features, returning FP32.
 
     Indices and offsets must satisfy CSR invariants. A segment plan must be
     built for the same offsets and segment_size and refreshed if they change.
@@ -128,7 +128,7 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
     if (offsets.ndim != 1 or columns.ndim != 1 or columns.shape != values.shape or dense.ndim != 2
             or not dense.is_cuda or offsets.numel() == 0 or (segments is None) != (segment_size == 0)
             or offsets.dtype != torch.int32 or columns.dtype != torch.int32
-            or values.dtype != torch.float32 or dense.dtype != torch.float32
+            or values.dtype != torch.float32 or dense.dtype not in (torch.float32, torch.bfloat16)
             or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values, dense))
             or (segments is not None and (segments.ndim != 2 or segments.shape[1] != 2
                                         or segments.dtype != torch.int32 or segments.device != dense.device
@@ -164,8 +164,8 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
     if active_rows is not None:
         row_order = active_rows
     full_fill = segment_size or (active_rows is not None and empty_rows is None)
-    out = (dense.new_zeros((rows, width)) if full_fill
-           else dense.new_empty((rows, width)))
+    out = (dense.new_zeros((rows, width), dtype=torch.float32) if full_fill
+           else dense.new_empty((rows, width), dtype=torch.float32))
     programs = segments.shape[0] if segment_size else row_order.numel() if row_order is not None else rows
     empty_count = empty_rows.numel() if empty_rows is not None else 0
     active_tiles = programs * triton.cdiv(width, block_n)
