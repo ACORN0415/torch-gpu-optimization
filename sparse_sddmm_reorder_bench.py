@@ -110,14 +110,17 @@ def main():
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
     cols_gpu = cols.cuda()
-    start = perf_counter()
-    row_order, col_order = orders(matrix)
-    rcm_order_us = (perf_counter() - start) * 1e6
     configs = {"natural": ("natural", 128), "rcm": ("rcm", 128)}
     if sweep:
         configs.update(DENSITIES)
     if args.profile:
         configs = {name: config for name, config in configs.items() if name == args.profile}
+    row_order = col_order = None
+    rcm_order_us = 0
+    if any(mode == "rcm" for mode, _ in configs.values()):
+        start = perf_counter()
+        row_order, col_order = orders(matrix)
+        rcm_order_us = (perf_counter() - start) * 1e6
     a, b = (torch.randn((count, 128), dtype=torch.bfloat16, device="cuda") for count in (m, n))
     expected = reference(a, b, rows, cols_gpu)
     methods = {"edge": lambda: sampled_dot(a, b, rows, cols_gpu)}
