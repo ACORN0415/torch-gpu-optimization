@@ -20,3 +20,5 @@ The 256-column path matched all 8,192 ordered next-token argmax choices and save
 Against W8A16, W8A8 reduced 512-token prefill from **13.81 to 12.09 ms** on the RTX 4090, while generation took **123.56 to 133.54 ms** and perplexity rose from **20.17036 to 20.49400**. On the RTX 3080, W8A8 was slower in both timing measurements. W8A8 matched 7,682 of the 8,192 teacher-forced ordered next-token choices on RTX 4090. Its 12/12 greedy match applies to this one prompt. The RTX 3080's W8A8 generation matched 8/12.
 
 [Summary CSV](summary.csv) · [Raw mode JSON](.) · [W8A8 kernel correctness log](w8a8-test.log) · [GPU telemetry](gpu-telemetry.csv) · [Reproduce](../../../README.md#real-granite-moe-checkpoint-validation)
+
+[Follow-up first-token and cached-decode analysis](../granite-decode/README.md) compares W8A16, W8A8, and prefill-only W8A8 across multiple prompts.
