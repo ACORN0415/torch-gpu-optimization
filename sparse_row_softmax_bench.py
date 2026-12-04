@@ -24,7 +24,7 @@ MERGE_METHODS = {f"merge-w{warps}": warps for warps in (1, 2, 4)}
 WORKSPACE_METHODS = ("interleaved-workspace", "aligned-workspace")
 OUTPUT_METHODS = ("direct-bf16-output", "cast-bf16-output")
 WINDOW_METHOD = "hybrid-window-attention"
-ATTENTION_METHODS = (WINDOW_METHOD, "dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
+ATTENTION_METHODS = (WINDOW_METHOD, "window-simt-control", "dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
 
@@ -293,6 +293,39 @@ def check_bf16_parallel_output():
     print("BF16 parallel and compact attention preserve FP32 partial maxima", flush=True)
 
 
+def check_attention_windows():
+    """Check bit 31, a tiled empty row and a trailing SIMT row on replay."""
+    lengths = torch.tensor([0] + [32] * 15 + [3], dtype=torch.int32)
+    offsets = torch.cat((torch.zeros(1, dtype=torch.int32), lengths.cumsum(0, dtype=torch.int32)))
+    columns = torch.cat((torch.arange(32, dtype=torch.int32).repeat(15), torch.tensor([0, 2, 31], dtype=torch.int32)))
+    plan = make_attention_window_plan(offsets, columns, (17, 32)).to("cuda")
+    assert plan.starts.numel() == 1 and plan.covered_edges == 480
+    q = torch.randn((17, 33), dtype=torch.bfloat16, device="cuda")
+    k = torch.randn((32, 33), dtype=torch.bfloat16, device="cuda")
+    v = torch.randn((32, 19), dtype=torch.bfloat16, device="cuda")
+    sampled_csr_attention_hybrid(q, k, v, plan)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        out = sampled_csr_attention_hybrid(q, k, v, plan)
+    v.add_(0.25)
+    out.fill_(float("nan"))
+    graph.replay()
+    cols = columns.cuda()
+    degree = lengths.cuda()
+    rows = torch.arange(17, device="cuda").repeat_interleave(degree)
+    weights = expected_probabilities(q, k, rows, cols, degree)
+    expected = torch.segment_reduce(weights.double()[:, None] * v[cols].double(), "sum", lengths=degree).float()
+    torch.testing.assert_close(out, expected, atol=4e-5, rtol=2e-5)
+    malformed = torch.tensor([0, 2147483647, -2, 1], dtype=torch.int32)
+    try:
+        make_attention_window_plan(malformed, columns[:1], (3, 32))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Expected malformed CSR rejection")
+    print("Tensor Core windows and SIMT tail pass odd-width Graph replay", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -455,6 +488,10 @@ def main():
             if values.dtype != torch.bfloat16:
                 parser.error("Window attention requires --value-dtype bf16")
             methods[WINDOW_METHOD] = lambda: sampled_csr_attention_hybrid(a, b, values, window_plan)
+            methods["window-simt-control"] = lambda: sampled_csr_attention(
+                a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                num_warps=2, rows_per_cta=4, pack_degree=32, block_v=64,
+            )
         if tile_sweep:
             for name, (warps, tile) in ATTENTION_TILES.items():
                 methods[name] = lambda warps=warps, tile=tile: sampled_csr_attention(

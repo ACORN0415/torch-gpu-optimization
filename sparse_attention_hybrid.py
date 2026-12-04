@@ -41,7 +41,7 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128):
             or type(minimum) is not int or not 1 <= minimum <= 512):
         raise ValueError("Expected CPU int32 CSR and a minimum of 1 to 512 edges")
     bounds, indices = offsets.numpy(), columns.numpy()
-    if (bounds[0] != 0 or bounds[-1] != len(indices) or np.any(np.diff(bounds) < 0)
+    if (bounds[0] != 0 or bounds[-1] != len(indices) or np.any(bounds[1:] < bounds[:-1])
             or np.any(indices < 0) or np.any(indices >= n)):
         raise ValueError("Invalid CSR structure")
     degree = np.diff(bounds)
@@ -106,7 +106,7 @@ def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: 
 
 
 def sampled_csr_attention_hybrid(q, k, v, plan):
-    """Run a static plan with BF16 finite features and FP32 output."""
+    """Run an unmodified plan from make_attention_window_plan with finite BF16 features."""
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
             or v.shape[0] != k.shape[0] or not 1 <= v.shape[1] <= 128
@@ -115,7 +115,10 @@ def sampled_csr_attention_hybrid(q, k, v, plan):
             or any(t.device != q.device for t in (plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining))):
         raise ValueError("Expected contiguous CUDA BF16 features and a matching window plan")
     if plan.remaining.numel():
-        result = sampled_csr_attention(q, k, v, plan.offsets, plan.remaining, plan.buckets)
+        result = sampled_csr_attention(
+            q, k, v, plan.offsets, plan.remaining, plan.buckets,
+            num_warps=2, rows_per_cta=4, pack_degree=32, block_v=64,
+        )
     elif plan.starts.numel() * 16 == q.shape[0]:
         result = torch.empty((q.shape[0], v.shape[1]), device=q.device, dtype=torch.float32)
     else:
