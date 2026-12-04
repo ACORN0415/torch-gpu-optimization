@@ -47,7 +47,7 @@ def _sampled_dot_csr(a, b, offsets, cols, out, plan, K: tl.constexpr, E: tl.cons
             tl.store(out + edge, tl.sum(x[None, :] * y, axis=1), edge < stop)
 
 
-def _validate(a, b, index, cols, *, low_precision=False, index_dtype=torch.int32):
+def _validate(a, b, index, cols, *, low_precision=False, index_dtype=torch.int32, column_dtype=torch.int32):
     if (a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[1]
             or not 1 <= a.shape[1] <= 1024):
         raise ValueError("Expected two matrices with a common feature width in [1, 1024]")
@@ -57,7 +57,7 @@ def _validate(a, b, index, cols, *, low_precision=False, index_dtype=torch.int32
     if a.dtype not in allowed or b.dtype != a.dtype:
         raise ValueError("Expected matching supported feature dtype")
     for tensor, dtype in ((a, a.dtype), (b, a.dtype),
-                          (index, index_dtype), (cols, torch.int32)):
+                          (index, index_dtype), (cols, column_dtype)):
         if tensor.dtype != dtype or not tensor.is_cuda or tensor.device != a.device or not tensor.is_contiguous():
             raise ValueError("Expected contiguous features and int32 IDs on the same CUDA device")
 
@@ -131,9 +131,35 @@ def make_compact_rows(offsets, *, edges_per_program=32):
 
 
 
+def compact_columns(cols, column_count):
+    """Return contiguous CPU column IDs in the smallest supported dtype.
+
+    The int32 fallback may share storage with the supplied immutable IDs.
+    """
+    if (cols.device.type != "cpu" or cols.ndim != 1 or cols.dtype != torch.int32
+            or type(column_count) is not int or column_count < 0):
+        raise ValueError("Expected CPU int32 column IDs and a nonnegative column count")
+    if not cols.numel():
+        return cols.contiguous()
+    bounds = torch.aminmax(cols)
+    minimum, maximum = bounds.min.item(), bounds.max.item()
+    if minimum < 0 or maximum >= column_count:
+        raise ValueError("SDDMM column ID is outside the feature matrix")
+    if maximum <= 255:
+        return cols.to(torch.uint8).contiguous()
+    if maximum <= 65535:
+        return cols.to(torch.uint16).contiguous()
+    return cols.contiguous()
+
+
 def sampled_dot_compact(a, b, plan, cols, *, num_warps=2):
-    """Return FP32 samples using a trusted, unchanged plan for the given CSR order."""
-    _validate(a, b, plan.rows, cols, low_precision=True, index_dtype=plan.rows.dtype)
+    """Return FP32 samples using a trusted, unchanged plan for the given CSR order.
+
+    Column IDs may be int32, uint8 or uint16. They must index b.
+    """
+    if cols.dtype not in (torch.int32, torch.uint8, torch.uint16):
+        raise ValueError("Expected int32, uint8 or uint16 column IDs")
+    _validate(a, b, plan.rows, cols, low_precision=True, index_dtype=plan.rows.dtype, column_dtype=cols.dtype)
     edges = plan.edges_per_program
     programs = triton.cdiv(cols.numel(), edges) if type(edges) is int and edges in (4, 8, 16, 32) else 0
     bases = plan.bases
