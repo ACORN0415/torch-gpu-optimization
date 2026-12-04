@@ -35,6 +35,14 @@ def check_edges(dtype):
     assert run_zero() is out
     torch.testing.assert_close(out, bias.expand_as(out), atol=0, rtol=0)
     assert prepare_linear(a[:0], weight, bias=bias)().shape == (0, 65)
+    small = 2**(-12 if dtype == torch.float16 else -9)
+    cancel_a = torch.tensor([[1, small]], device=a.device, dtype=dtype)
+    cancel_weight = torch.ones_like(cancel_a)
+    cancel_bias = torch.tensor([-1], device=a.device, dtype=dtype)
+    cancel_result = prepare_linear(cancel_a, cancel_weight, bias=cancel_bias)()
+    torch.testing.assert_close(cancel_result, torch.full_like(cancel_result, small), atol=0, rtol=0)
+    rounded = prepare_linear(cancel_a, cancel_weight)().add_(cancel_bias)
+    torch.testing.assert_close(rounded, torch.zeros_like(rounded), atol=0, rtol=0)
     for invalid_bias in (out[0], bias[:64], bias.float()):
         try:
             prepare_linear(a, weight, bias=invalid_bias, out=out)
