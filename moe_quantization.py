@@ -51,7 +51,7 @@ def quantize_expert_weights(weights):
     return codes.transpose(-1, -2), scales
 
 
-def _select_int4_mse_scales(grouped, scales):
+def _select_int4_mse_scales(grouped, scales, importance=None):
     """Search normalized reconstruction error in small batches of experts."""
     selected = torch.empty_like(scales)
     min_scale = torch.finfo(torch.float32).tiny
@@ -59,13 +59,14 @@ def _select_int4_mse_scales(grouped, scales):
         base = scales[start:start + 4]
         normalized = grouped[start:start + 4] / base[..., None]
         codes = normalized.round().clamp(-7, 7)
-        best_error = (normalized - codes).square().sum(dim=-1)
+        weights = 1 if importance is None else importance[start:start + 4]
+        best_error = ((normalized - codes).square() * weights).sum(dim=-1)
         best_scale = base
         for factor in (0.75, 0.80, 0.85, 0.90, 0.94, 0.97, 1.03, 1.06, 1.10):
             candidate = (base * factor).clamp_min(min_scale)
             ratio = (candidate / base)[..., None]
             codes = (normalized / ratio).round().clamp(-7, 7)
-            error = (normalized - codes * ratio).square().sum(dim=-1)
+            error = ((normalized - codes * ratio).square() * weights).sum(dim=-1)
             improved = error < best_error
             best_error = torch.where(improved, error, best_error)
             best_scale = torch.where(improved, candidate, best_scale)
@@ -74,11 +75,12 @@ def _select_int4_mse_scales(grouped, scales):
 
 
 @torch.no_grad()
-def pack_int4_expert_weights(weights, group_size=64, *, scale_method="absmax"):
+def pack_int4_expert_weights(weights, group_size=64, *, scale_method="absmax", importance=None):
     """Pack signed symmetric INT4 codes along K, low nibble first, with bias 8.
 
     Set scale_method="mse" to minimize weight reconstruction error over a
-    small scale search. The packing layout and scale shape stay the same.
+    small scale search. Optional [experts, K] weights specify the importance
+    of each input channel. The packing layout and scale shape stay the same.
     """
     if (weights.ndim != 3 or not weights.is_cuda or not weights.numel()
             or weights.dtype not in (torch.float16, torch.bfloat16, torch.float32)
@@ -88,12 +90,20 @@ def pack_int4_expert_weights(weights, group_size=64, *, scale_method="absmax"):
         raise ValueError("INT4 scale method must be absmax or mse")
     experts, k, n = weights.shape
     groups = (k + group_size - 1) // group_size
+    if importance is not None:
+        if (scale_method != "mse" or importance.shape != (experts, k)
+                or importance.device != weights.device or importance.dtype != torch.float32
+                or not torch.isfinite(importance).all() or (importance < 0).any()):
+            raise ValueError("INT4 importance requires finite nonnegative FP32 CUDA [experts, K] scores and MSE scaling")
+        maximum = importance.amax(dim=1, keepdim=True)
+        importance = torch.where(maximum > 0, importance / maximum, 1.0)
+        importance = F.pad(importance, (0, groups * group_size - k)).reshape(experts, 1, groups, group_size)
     by_output = weights.transpose(-1, -2).float()
     grouped = F.pad(by_output, (0, groups * group_size - k)).reshape(experts, n, groups, group_size)
     maximum = grouped.abs().amax(dim=-1)
     scales = torch.where(maximum > 0, (maximum / 7).clamp_min(torch.finfo(torch.float32).tiny), 1.0)
     if scale_method == "mse":
-        scales = _select_int4_mse_scales(grouped, scales)
+        scales = _select_int4_mse_scales(grouped, scales, importance)
     codes = (grouped / scales[..., None]).round().clamp(-7, 7).add_(8).to(torch.uint8)
     codes = codes.flatten(2)
     packed = codes[..., ::2] | (codes[..., 1::2] << 4)
