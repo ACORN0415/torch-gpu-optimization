@@ -1,0 +1,101 @@
+"""Compare fresh and cached hybrid plans through a synchronized eager batch."""
+
+import argparse
+import csv
+import json
+import subprocess
+from pathlib import Path
+from time import perf_counter
+
+import torch
+
+from sparse_attention_hybrid import make_attention_window_plan, sampled_csr_attention_hybrid
+from sparse_attention_plan_cache import cached_attention_window_plan
+from sparse_row_softmax import make_row_buckets, sampled_csr_attention
+from sparse_spmm_locality_bench import load_matrix
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--matrix", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--cache-dir", type=Path, required=True)
+    parser.add_argument("--phase", type=int, required=True)
+    args = parser.parse_args()
+    torch.set_num_threads(2)
+    torch.manual_seed(551 + args.phase)
+    offsets, columns, _, shape = load_matrix(args.matrix)
+    q, k, v = (torch.randn((n, 64), device="cuda", dtype=torch.bfloat16) for n in (shape[0], shape[1], shape[1]))
+    options = dict(key_tile=128, compact_keys=True)
+    args.out.mkdir(parents=True, exist_ok=True)
+
+    def host_cache(directory):
+        return cached_attention_window_plan(offsets, columns, shape, cache_dir=directory, **options)
+
+    # An empty, unique directory measures a miss without disturbing persistent hits.
+    import tempfile
+    with tempfile.TemporaryDirectory() as directory:
+        t0 = perf_counter()
+        initial = host_cache(directory)
+        miss = (perf_counter() - t0) * 1e6
+    cached = host_cache(args.cache_dir)
+    assert cached.tile_groups == initial.tile_groups
+    for actual, expected in zip(cached._tensors(), initial._tensors(), strict=True):
+        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+    def packed():
+        buckets = make_row_buckets(offsets).to("cuda")
+        empty = torch.nonzero(offsets.diff() == 0).flatten().int().cuda()
+        off, cols = offsets.cuda(), columns.cuda()
+
+        def run():
+            return sampled_csr_attention(q, k, v, off, cols, buckets, empty_rows=empty,
+                                         num_warps=4, rows_per_cta=4, pack_degree=32, block_v=64)
+        return run
+
+    def hybrid(plan):
+        gpu_plan = plan.to("cuda", non_blocking=True)
+
+        def run():
+            return sampled_csr_attention_hybrid(q, k, v, gpu_plan, single_launch=True, remainder_warps=4)
+        return run
+
+    def fresh():
+        return hybrid(make_attention_window_plan(offsets, columns, shape, **options))
+
+    def reused():
+        return hybrid(host_cache(args.cache_dir))
+
+    expected = packed()()
+    torch.testing.assert_close(fresh()(), expected, atol=4e-5, rtol=2e-5)
+    torch.testing.assert_close(reused()(), expected, atol=4e-5, rtol=2e-5)
+    del expected
+    methods = (("packed", packed), ("fresh", fresh), ("cached", reused))
+    meta = dict(matrix=args.matrix.name, rows=shape[0], columns=shape[1], edges=columns.numel(),
+                phase=args.phase, gpu=torch.cuda.get_device_name(), torch=str(torch.__version__),
+                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+                cache_miss_us=miss, plan_bytes=cached.nbytes, selected_edges=cached.covered_edges)
+    (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
+    with (args.out / "latency.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(("phase", "calls", "method", "setup_us", "batch_us", "total_us"))
+        for index, calls in enumerate((64, 256, 512, 2048)):
+            pivot = (args.phase + index) % len(methods)
+            for name, prepare in methods[pivot:] + methods[:pivot]:
+                torch.cuda.synchronize()
+                start = perf_counter()
+                run = prepare()
+                torch.cuda.synchronize()
+                prepared = perf_counter()
+                for _ in range(calls):
+                    run()
+                torch.cuda.synchronize()
+                done = perf_counter()
+                writer.writerow((args.phase, calls, name, *((x * 1e6) for x in
+                                (prepared - start, done - prepared, done - start))))
+                del run
+
+
+if __name__ == "__main__":
+    main()
