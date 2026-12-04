@@ -67,7 +67,8 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
     Indices and offsets must satisfy CSR invariants. A segment plan must be
     built for the same offsets and segment_size and refreshed if they change.
     An optional row_order is a CUDA int32 permutation of the output rows,
-    used only for the unsegmented path.
+    used only for the unsegmented path. Each row must appear exactly once.
+    Permutation contents are trusted, like CSR indices.
     Split rows use nondeterministic FP32 atomics. Deterministic mode uses row tiles.
     """
     if (offsets.ndim != 1 or columns.ndim != 1 or columns.shape != values.shape or dense.ndim != 2

@@ -57,6 +57,10 @@ def check_edges():
     for k, warps in ROW_TILES.values():
         actual = csr_spmm(offsets, cols, values, dense, block_k=k, num_warps=warps)
         torch.testing.assert_close(actual, reference, atol=0.0002, rtol=0.0002)
+    row_order = torch.arange(len(counts) - 1, -1, -1, device="cuda", dtype=torch.int32)
+    expected = csr_spmm(offsets, cols, values, dense)
+    ordered = csr_spmm(offsets, cols, values, dense, row_order=row_order)
+    torch.testing.assert_close(ordered, expected, atol=0, rtol=0)
     empty = torch.zeros(4, device="cuda", dtype=torch.int32)
     out = csr_spmm(empty, cols[:0], values[:0], dense)
     torch.testing.assert_close(out, torch.zeros_like(out), atol=0, rtol=0)
