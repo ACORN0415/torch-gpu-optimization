@@ -8,6 +8,9 @@ from pathlib import Path
 import pyarrow.parquet as pq
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers.models.granitemoe.modeling_granitemoe import (
+    ALL_ATTENTION_FUNCTIONS, apply_rotary_pos_emb, eager_attention_forward,
+)
 
 from granite_dense_int8_bench import CALIBRATION, HELD_OUT, WINDOW
 from granite_model_bench import evaluate, measure
@@ -17,11 +20,13 @@ from linear_int8_dynamic_bench import torch_quantize
 
 
 class Int8Projection(torch.nn.Module):
-    def __init__(self, weight, peak=None):
+    def __init__(self, weight, peak=None, weight_peak=None):
         super().__init__()
         if peak is not None:
             w32 = weight.float()
-            factor = peak.clamp_min(1e-5).sqrt() / w32.abs().amax(0).clamp_min(1e-5).sqrt()
+            if weight_peak is None:
+                weight_peak = w32.abs().amax(0)
+            factor = peak.clamp_min(1e-5).sqrt() / weight_peak.clamp_min(1e-5).sqrt()
             inverse = factor.reciprocal()
             weight = w32 * factor
         else:
@@ -38,6 +43,82 @@ class Int8Projection(torch.nn.Module):
         tile = (16, 64, 64) if flat.shape[0] <= 16 else (64, 64, 64)
         out = linear_int8(q, self.weight, s, self.weight_scale, self.bias, tile=tile)
         return out.reshape(*x.shape[:-1], self.weight.shape[0])
+
+
+class PackedInt8Attention(torch.nn.Module):
+    """Granite attention with one shared INT8 QKV projection."""
+
+    def __init__(self, original, packed, sizes):
+        super().__init__()
+        self.qkv = packed
+        self.qkv_sizes = sizes
+        self.o_proj = original.o_proj
+        self.config = original.config
+        self.layer_idx = original.layer_idx
+        self.head_dim = original.head_dim
+        self.num_key_value_groups = original.num_key_value_groups
+        self.scaling = original.scaling
+        self.attention_dropout = original.attention_dropout
+        self.is_causal = original.is_causal
+
+    def forward(self, hidden_states, position_embeddings=None, attention_mask=None,
+                past_key_values=None, **kwargs):
+        # Attention operations follow Apache-2.0 Transformers GraniteMoeAttention (v5.20.0).
+        input_shape = hidden_states.shape[:-1]
+        head_shape = (*input_shape, -1, self.head_dim)
+        q, k, v = (part.view(head_shape).transpose(1, 2)
+                   for part in self.qkv(hidden_states).split(self.qkv_sizes, dim=-1))
+        q, k = apply_rotary_pos_emb(q, k, *position_embeddings)
+        if past_key_values is not None:
+            k, v = past_key_values.update(k, v, self.layer_idx)
+        attention = ALL_ATTENTION_FUNCTIONS.get_interface(
+            self.config._attn_implementation, eager_attention_forward
+        )
+        output, weights = attention(self, q, k, v, attention_mask,
+                                    dropout=self.attention_dropout if self.training else 0.0,
+                                    scaling=self.scaling, **kwargs)
+        return self.o_proj(output.reshape(*input_shape, -1).contiguous()), weights
+
+
+def install_int8(model, targets, maxima, qkv):
+    for key, owner, name in targets:
+        module = getattr(owner, name)
+        if module.bias is not None:
+            raise ValueError("Expected bias-free Granite attention projections")
+        if qkv == "fused" and name == "q_proj":
+            # The per-output-channel scale and SmoothQuant factor are identical
+            # to the independent path because all three see the same activation.
+            layer = model.model.layers[owner.layer_idx]
+            names = ("q_proj", "k_proj", "v_proj")
+            projections = [getattr(owner, part) for part in names]
+            if any(proj.bias is not None for proj in projections):
+                raise ValueError("Expected bias-free Granite QKV projections")
+            weights = [proj.weight for proj in projections]
+            shared_peak = maxima.get(key)
+            if shared_peak is None:
+                packed = Int8Projection(torch.cat(weights))
+            else:
+                peak_w = torch.stack([w.float().abs().amax(0) for w in weights]).amax(0)
+                # Independent SmoothQuant factors vary with the weight matrix.
+                # Both QKV variants are calibrated with the combined weight maximum.
+                packed = Int8Projection(torch.cat(weights), shared_peak, peak_w)
+            layer.self_attn = PackedInt8Attention(owner, packed, tuple(w.shape[0] for w in weights)).eval()
+        elif qkv == "fused":
+            # o_proj is shared with the new attention module. Update both aliases.
+            layer = model.model.layers[owner.layer_idx]
+            projection = Int8Projection(module.weight, maxima.get(key))
+            layer.self_attn.o_proj = projection
+        elif qkv == "separate" and name == "q_proj":
+            modules = [getattr(owner, part) for part in ("q_proj", "k_proj", "v_proj")]
+            if any(proj.bias is not None for proj in modules):
+                raise ValueError("Expected bias-free Granite QKV projections")
+            peak = maxima.get(key)
+            peak_w = (torch.stack([proj.weight.float().abs().amax(0) for proj in modules]).amax(0)
+                      if peak is not None else None)
+            for part, proj in zip(("q_proj", "k_proj", "v_proj"), modules):
+                setattr(owner, part, Int8Projection(proj.weight, peak, peak_w))
+        else:
+            setattr(owner, name, Int8Projection(module.weight, maxima.get(key)))
 
 
 def projections(model):
@@ -78,7 +159,10 @@ def main():
     parser.add_argument("--mode", required=True, choices=("bf16", "rowwise", "smooth"))
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--timing-only", action="store_true")
+    parser.add_argument("--qkv", choices=("original", "separate", "fused"), default="original")
     args = parser.parse_args()
+    if args.mode == "bf16" and args.qkv != "original":
+        parser.error("--qkv applies to INT8 modes only")
     torch.set_num_threads(2)
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
@@ -92,20 +176,17 @@ def main():
     targets = projections(model)
     maxima = calibrate(model, ids, targets) if args.mode == "smooth" else {}
     if args.mode != "bf16":
-        for key, owner, name in targets:
-            module = getattr(owner, name)
-            if module.bias is not None:
-                raise ValueError("Expected bias-free Granite attention projections")
-            setattr(owner, name, Int8Projection(module.weight, maxima.get(key)))
-        del module
-    del maxima
+        install_int8(model, targets, maxima, args.qkv)
+    projection_count = len(targets)
+    del maxima, targets
     torch.cuda.empty_cache()
     args.out.mkdir(parents=True, exist_ok=True)
     environment = benchmark_provenance(args.model, args.corpus)
     environment.update(mode=args.mode, torch=str(torch.__version__),
                        token_sha256=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
                        calibration_offsets=CALIBRATION, held_out_offsets=HELD_OUT,
-                       num_projections=len(targets), dtype="bfloat16", attention="sdpa",
+                       num_projections=projection_count * (1 if args.qkv == "original" else 2),
+                       qkv=args.qkv, dtype="bfloat16", attention="sdpa",
                        timing_only=args.timing_only)
     (args.out / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
 
