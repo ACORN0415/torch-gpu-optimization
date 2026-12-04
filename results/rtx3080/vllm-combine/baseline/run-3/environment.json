@@ -1,0 +1,6 @@
+{
+  "vllm_source_commit": "62d4bc3c7e33b1b6c906e233e6af2d3506c482ca",
+  "torch": "2.14.1+cu126",
+  "device": "NVIDIA GeForce RTX 3080",
+  "torch_cuda": "12.6"
+}

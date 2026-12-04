@@ -324,3 +324,5 @@ The [RTX 3080 Granite prefill tile study](results/rtx3080/granite-moe/prefill-ti
 [RTX 3080 MoE weight quantization and torchao](results/rtx3080/granite-moe/torchao/README.md) compares grouped and per-expert quantized paths using the same Granite weights and routing. Full-model packed INT4 cut resident allocation to 890–962 MiB, with a higher 512-token prefill latency and an increase in WikiText perplexity relative to W8A16.
 
 [Mixed INT8/INT4 Granite projections](results/rtx3080/granite-moe/mixed-weights/README.md) reduced resident allocation by 339 MiB versus all INT8 when packing gate/up at INT4 group 64. The paired runs show the resulting prefill and output-quality tradeoff across two WikiText samples.
+
+[RTX 3080 vLLM MoE combine comparison](results/rtx3080/vllm-combine/README.md) reproduces the matched down-projection boundary and measures ordered stripe widths against the same vLLM source.
