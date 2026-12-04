@@ -1,0 +1,128 @@
+"""Compare fused SDDMM and row softmax against two materialized paths."""
+
+import argparse
+import csv
+import json
+import subprocess
+from pathlib import Path
+
+import torch
+import triton
+
+from grouped_gemm_schedule_bench import capture, sample
+from sparse_row_softmax import csr_row_softmax, sampled_csr_softmax
+from sparse_sddmm import sampled_dot, sampled_dot_csr
+from sparse_sddmm_reorder_bench import reference, synthetic
+from sparse_spmm_locality_bench import load_matrix
+
+METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
+
+
+def expected_probabilities(a, b, offsets, rows, cols, degrees):
+    logits = reference(a, b, rows, cols).double() * a.shape[1]**-0.5
+    maxima = torch.segment_reduce(logits, "max", lengths=degrees, initial=-float("inf"))
+    numerators = (logits - maxima[rows]).exp()
+    denom = torch.segment_reduce(numerators, "sum", lengths=degrees)
+    return (numerators / denom[rows]).float()
+
+
+def check_edges():
+    degrees = torch.tensor([0, 1, 5, 0, 17], dtype=torch.int32)
+    offsets = torch.cat((degrees.new_zeros(1), degrees.cumsum(0, dtype=torch.int32))).cuda()
+    cols = torch.cat([torch.arange(n, dtype=torch.int32) for n in degrees.tolist()]).cuda()
+    rows = torch.arange(len(degrees), dtype=torch.int32).repeat_interleave(degrees).cuda()
+    for dtype in (torch.float16, torch.bfloat16, torch.float32):
+        a, b = (torch.randn((n, 73), device="cuda", dtype=dtype) for n in (5, 18))
+        run = lambda: sampled_csr_softmax(a, b, offsets, cols, 17)
+        run()
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            result = run()
+        a.mul_(8)
+        result.fill_(float("nan"))
+        graph.replay()
+        expected = expected_probabilities(a, b, offsets, rows, cols, degrees.cuda())
+        torch.testing.assert_close(result, expected, atol=2e-6, rtol=2e-5)
+        assert sampled_csr_softmax(a[:0], b, offsets[:1], cols[:0], 0).numel() == 0
+        print(dtype, "empty rows, odd feature width, stable softmax and replay passed", flush=True)
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--phase", type=int, default=0)
+    parser.add_argument("--matrix", type=Path)
+    parser.add_argument("--profile", choices=METHODS)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    torch.set_num_threads(2)
+    torch.manual_seed(1162 + args.phase)
+    if args.matrix:
+        offsets, cols, _, (m, n) = load_matrix(args.matrix)
+    else:
+        m = n = 4096
+        mask = synthetic(m, 531 + args.phase, varying_density=True)
+        offsets, cols = torch.from_numpy(mask.indptr).int(), torch.from_numpy(mask.indices).int()
+    degrees = offsets.diff()
+    rows = torch.arange(m, dtype=torch.int32).repeat_interleave(degrees).cuda()
+    maximum = degrees.max().item()
+    offsets, cols, degrees = offsets.cuda(), cols.cuda(), degrees.cuda()
+    a, b = (torch.randn((count, 64), dtype=torch.bfloat16, device="cuda") for count in (m, n))
+    scale = a.shape[1]**-0.5
+    methods = {
+        "edge-then-softmax": lambda: csr_row_softmax(
+            sampled_dot(a, b, rows, cols, edges_per_program=32, num_warps=2), offsets, maximum, scale=scale),
+        "csr-then-softmax": lambda: csr_row_softmax(
+            sampled_dot_csr(a, b, offsets, cols, num_warps=2), offsets, maximum, scale=scale),
+        "fused": lambda: sampled_csr_softmax(a, b, offsets, cols, maximum),
+    }
+    meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
+                dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
+                phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
+                profile=args.profile,
+                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+    (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
+    expected = expected_probabilities(a, b, offsets, rows, cols, degrees)
+    with (args.out / "quality.csv").open("w", newline="") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(("method", "max_abs", "peak_tensor_bytes"))
+        for name, run in methods.items():
+            output = run()
+            torch.testing.assert_close(output, expected, atol=2e-6, rtol=2e-5)
+            max_abs = (output - expected).abs().max().item()
+            del output
+            torch.cuda.synchronize()
+            before = torch.cuda.memory_allocated()
+            torch.cuda.reset_peak_memory_stats()
+            output = run()
+            torch.cuda.synchronize()
+            writer.writerow((name, max_abs, torch.cuda.max_memory_allocated() - before))
+            del output
+    if args.profile:
+        torch.cuda.synchronize()
+        torch.cuda.profiler.start()
+        try:
+            for _ in range(32):
+                methods[args.profile]()
+            torch.cuda.synchronize()
+        finally:
+            torch.cuda.profiler.stop()
+        return
+    graphs = {name: capture(method) for name, method in methods.items()}
+    start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    with (args.out / "latency.csv").open("w", newline="") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(("method", "clock", "repeat", "us"))
+        for clock in ("graph-gpu", "eager-wall"):
+            for repeat in range(2 * len(METHODS)):
+                pivot = (args.phase + repeat) % len(METHODS)
+                for name in METHODS[pivot:] + METHODS[:pivot]:
+                    run = graphs[name].replay if clock == "graph-gpu" else methods[name]
+                    writer.writerow((name, clock, repeat + 1, round(sample(run, clock, 12, start, end), 4)))
+    print(meta["matrix"], meta["nnz"], "passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()
