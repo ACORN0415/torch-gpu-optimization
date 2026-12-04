@@ -20,15 +20,19 @@ from moe_quantization import pack_int4_expert_weights, quantize_expert_weights
 
 
 class ProjectExperts(nn.Module):
-    def __init__(self, original, mode):
+    def __init__(self, original, mode, *, int4_group=64):
         super().__init__()
         up = original.gate_up_proj.detach().transpose(-1, -2)
         down = original.down_proj.detach().transpose(-1, -2)
         self.mode = mode
+        self.int4_group = int4_group
         if mode in ("int4", "int8", "w8a8", "gemv", "gemv-ordered"):
-            pack = pack_int4_expert_weights if mode == "int4" else quantize_expert_weights
-            up, up_scale = pack(up.cuda())
-            down, down_scale = pack(down.cuda())
+            if mode == "int4":
+                up, up_scale = pack_int4_expert_weights(up.cuda(), int4_group)
+                down, down_scale = pack_int4_expert_weights(down.cuda(), int4_group)
+            else:
+                up, up_scale = quantize_expert_weights(up.cuda())
+                down, down_scale = quantize_expert_weights(down.cuda())
             self.register_buffer("up_scale", up_scale, persistent=False)
             self.register_buffer("down_scale", down_scale, persistent=False)
         self.register_buffer("up", up, persistent=False)
@@ -42,7 +46,7 @@ class ProjectExperts(nn.Module):
             fused_combine=self.mode == "atomic",
             combine_chunk_cols=256 if self.mode == "chunked" else None,
             activation_int8=self.mode == "w8a8",
-            int4_group=64 if self.mode == "int4" else 0,
+            int4_group=self.int4_group if self.mode == "int4" else 0,
             single_token_gemv="ordered" if self.mode == "gemv-ordered" else self.mode == "gemv",
         )
 
@@ -87,6 +91,7 @@ def main():
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--mode", choices=("upstream", "ordered", "chunked", "atomic", "int8", "w8a8", "int4"), required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--int4-group", type=int, choices=(32, 64, 128), default=64)
     parser.add_argument("--eval-chunks", type=int, default=8)
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
@@ -104,7 +109,7 @@ def main():
     if args.mode != "upstream":
         for layer in model.model.layers:
             moe = layer.block_sparse_moe
-            moe.experts = ProjectExperts(moe.experts, args.mode)
+            moe.experts = ProjectExperts(moe.experts, args.mode, int4_group=args.int4_group)
     model.cuda()
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
@@ -127,6 +132,8 @@ def main():
         "expert_backend": getattr(model.config, "_experts_implementation", None),
         "model_resident_bytes": torch.cuda.memory_allocated(),
     }
+    if args.mode == "int4":
+        result["int4_group"] = args.int4_group
     result["quality"] = evaluate(model, ids, args.eval_chunks, length)
     print("WikiText sample NLL:", result["quality"]["nll"], flush=True)
 
