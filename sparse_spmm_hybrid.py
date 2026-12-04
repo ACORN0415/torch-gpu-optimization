@@ -49,8 +49,11 @@ def _cluster_row_windows(bounds, columns):
     return windows
 
 
-def make_spmm_tiles(offsets, columns, *, minimum=0.25, cluster=False):
-    """Prepare fixed row windows with at most 64 neighbors."""
+def make_spmm_tiles(offsets, columns, *, minimum=0.25, cluster=False, compact=False):
+    """Prepare fixed row windows with at most 64 neighbors.
+
+    Compact maps store signed byte offsets relative to each CSR row start.
+    """
     if (offsets.device.type != "cpu" or columns.device.type != "cpu"
             or offsets.dtype != torch.int32 or columns.dtype != torch.int32
             or offsets.ndim != 1 or columns.ndim != 1 or not offsets.numel()
@@ -64,6 +67,7 @@ def make_spmm_tiles(offsets, columns, *, minimum=0.25, cluster=False):
     windows = (_cluster_row_windows(bounds, cols) if cluster else
                (np.arange(first, min(first + 16, rows), dtype=np.int32) for first in range(0, rows, 16)))
     tiled = np.zeros(rows, dtype=bool)
+    mapping_dtype = np.int8 if compact else np.int32
     for group in windows:
         starts, stops = bounds[group], bounds[group + 1]
         lengths = stops - starts
@@ -81,8 +85,8 @@ def make_spmm_tiles(offsets, columns, *, minimum=0.25, cluster=False):
             continue
         if np.any((local_rows[1:] == local_rows[:-1]) & (tile_cols[1:] <= tile_cols[:-1])):
             raise ValueError("Tiled rows require sorted distinct columns")
-        mapping = np.full((16, 64), -1, dtype=np.int32)
-        mapping[local_rows, inverse] = edge_ids
+        mapping = np.full((16, 64), -1, dtype=mapping_dtype)
+        mapping[local_rows, inverse] = edge_ids - starts[local_rows] if compact else edge_ids
         neighbor = np.full(64, -1, dtype=np.int32)
         neighbor[:unique.size] = unique
         bases.append(group[0])
@@ -96,14 +100,14 @@ def make_spmm_tiles(offsets, columns, *, minimum=0.25, cluster=False):
     residual = np.flatnonzero(~tiled).astype(np.int32)
     return SpMMTiles(torch.tensor(bases, dtype=torch.int32),
                      torch.from_numpy(np.asarray(neighbors, dtype=np.int32).reshape(-1, 64)),
-                     torch.from_numpy(np.asarray(maps, dtype=np.int32).reshape(-1, 16, 64)),
+                     torch.from_numpy(np.asarray(maps, dtype=mapping_dtype).reshape(-1, 16, 64)),
                      torch.from_numpy(residual),
                      torch.from_numpy(np.asarray(tile_rows, dtype=np.int32).reshape(-1, 16)))
 
 
 @triton.jit
 def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
-                  residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None):
+                  residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None, COMPACT: tl.constexpr = False):
     pid = tl.program_id(0)
     if pid < tile_count:
         dense_tile = pid.to(tl.int64)
@@ -116,7 +120,11 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
             out_row = tl.load(tile_rows + dense_tile * 16 + row).to(tl.int64)
         edge = tl.load(mapping + dense_tile * 1024 + row[:, None] * 64 + k[None, :])
         col = tl.load(neighbors + dense_tile * 64 + k).to(tl.int64)
-        a = tl.load(values + edge, edge >= 0, 0)
+        valid = edge >= 0
+        if COMPACT:
+            row_start = tl.load(offsets + out_row, (out_row >= 0) & (out_row < M), 0).to(tl.int64)
+            edge = row_start[:, None] + edge
+        a = tl.load(values + edge, valid, 0)
         b = tl.load(dense + col[:, None] * N + n[None, :],
                     (col[:, None] >= 0) & (n[None, :] < N), 0)
         result = tl.dot(a, b)
@@ -139,7 +147,8 @@ def hybrid_spmm(offsets, columns, values, dense, plan):
             or offsets.dtype != torch.int32 or columns.dtype != torch.int32
             or dense.dtype not in (torch.float16, torch.bfloat16) or values.dtype != dense.dtype
             or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values, dense, *plan))
-            or any(t.dtype != torch.int32 for t in plan)):
+            or plan.mapping.dtype not in (torch.int32, torch.int8)
+            or any(t.dtype != torch.int32 for t in (plan.bases, plan.neighbors, plan.residual, plan.tile_rows))):
         raise ValueError("Expected contiguous CUDA CSR inputs, low-precision operands and a matching plan")
     rows, width = offsets.numel() - 1, dense.shape[1]
     windows = plan.bases.numel()
@@ -154,7 +163,7 @@ def hybrid_spmm(offsets, columns, values, dense, plan):
             _hybrid_spmm[(plan.bases.numel() + plan.residual.numel(), triton.cdiv(width, 64))](
                 offsets, columns, values, dense, result, plan.bases, plan.neighbors,
                 plan.mapping, plan.residual, windows, rows, width,
-                plan.tile_rows if plan.tile_rows.numel() else None,
+                plan.tile_rows if plan.tile_rows.numel() else None, plan.mapping.dtype == torch.int8,
                 num_warps=4,
             )
     return result

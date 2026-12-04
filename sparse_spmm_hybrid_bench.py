@@ -23,7 +23,7 @@ def main():
     parser.add_argument("--phase", type=int, default=1)
     parser.add_argument("--width", type=int, default=64)
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "csr-half", "csr4", "csr2", "torch-csr"))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "csr-half", "csr4", "csr2", "torch-csr"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -51,9 +51,11 @@ def main():
     prepare_us = (perf_counter() - started) * 1e6
     plans = {}
     plan_us = {}
-    for name, minimum in (("cluster", 0.25), ("cluster-low", 0.125)):
+    for name, minimum, compact in (
+        ("cluster", 0.25, False), ("cluster-low", 0.125, False), ("cluster-compact", 0.125, True),
+    ):
         started = perf_counter()
-        plans[name] = make_spmm_tiles(offsets, columns, minimum=minimum, cluster=True).to("cuda")
+        plans[name] = make_spmm_tiles(offsets, columns, minimum=minimum, cluster=True, compact=compact).to("cuda")
         torch.cuda.synchronize()
         plan_us[name] = (perf_counter() - started) * 1e6
     if args.matrix is None:
