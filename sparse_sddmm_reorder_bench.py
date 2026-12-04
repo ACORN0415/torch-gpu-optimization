@@ -194,6 +194,41 @@ def check_compact_columns():
         raise AssertionError("Accepted out-of-range SDDMM column ID")
 
 
+def check_column_bitplane():
+    offsets = torch.tensor((0, 17, 33, 69), dtype=torch.int32)
+    for maximum in (65535, 65536, 131071, 131072):
+        raw = (torch.arange(69, dtype=torch.int32) * 2189).remainder(maximum + 1)
+        raw[31], raw[63], raw[68] = maximum, maximum, maximum
+        low, high = pack_columns_17(raw, maximum + 1)
+        assert (high is not None) == (65536 <= maximum <= 131071)
+        reconstructed = low.to(torch.int64)
+        if high is not None:
+            assert high[0] < 0 and high[1] < 0
+            where = torch.arange(raw.numel())
+            reconstructed += ((high[where // 32].to(torch.int64) >> (where % 32)) & 1) << 16
+        assert torch.equal(reconstructed, raw.to(torch.int64))
+        a = torch.randn((3, 7), device="cuda", dtype=torch.bfloat16)
+        b = torch.randn((maximum + 1, 7), device="cuda", dtype=a.dtype)
+        raw_gpu, low_gpu = raw.cuda(), low.cuda()
+        high_gpu = high.cuda() if high is not None else None
+        for edges in (4, 8, 16, 32):
+            plan = make_compact_rows(offsets, edges_per_program=edges).to("cuda")
+            sampled_dot_compact(a, b, plan, low_gpu, column_high_bits=high_gpu)
+            torch.cuda.synchronize()
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                result = sampled_dot_compact(a, b, plan, low_gpu, column_high_bits=high_gpu)
+            a.mul_(0.5)
+            result.fill_(float("nan"))
+            graph.replay()
+            expected = sampled_dot_compact(a, b, plan, raw_gpu)
+            torch.testing.assert_close(result.view(torch.int32), expected.view(torch.int32), atol=0, rtol=0)
+        print("maximum column", maximum, "low dtype", low.dtype, "bitmask", high is not None,
+              "all four tile sizes passed exact replay", flush=True)
+    empty, high = pack_columns_17(torch.empty(0, dtype=torch.int32), 0)
+    assert empty.numel() == 0 and high is None
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
