@@ -25,8 +25,9 @@ WORKSPACE_METHODS = ("interleaved-workspace", "aligned-workspace")
 OUTPUT_METHODS = ("direct-bf16-output", "cast-bf16-output")
 WINDOW_METHOD = "hybrid-window-attention"
 WINDOW_ZERO_CONTROL = "hybrid-window-full-zero"
+WINDOW_SIMT_W4 = "window-simt-control-w4"
 WINDOW_LAUNCH_METHODS = ("hybrid-window-one-w4", "hybrid-window-two-w4", "hybrid-window-one-w2")
-ATTENTION_METHODS = (WINDOW_METHOD, WINDOW_ZERO_CONTROL, *WINDOW_LAUNCH_METHODS, "window-simt-control", "dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
+ATTENTION_METHODS = (WINDOW_METHOD, WINDOW_ZERO_CONTROL, WINDOW_SIMT_W4, *WINDOW_LAUNCH_METHODS, "window-simt-control", "dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
 
@@ -372,7 +373,7 @@ def main():
     if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
     windows = (args.attention_windows or args.window_launch_sweep
-               or args.profile in (WINDOW_METHOD, WINDOW_ZERO_CONTROL, *WINDOW_LAUNCH_METHODS, "window-simt-control")
+               or args.profile in (WINDOW_METHOD, WINDOW_ZERO_CONTROL, WINDOW_SIMT_W4, *WINDOW_LAUNCH_METHODS, "window-simt-control")
                or args.window_fixture is not None or args.clustered_windows is not None)
     if sum(x is not None for x in (args.window_fixture, args.clustered_windows, args.matrix)) > 1:
         parser.error("Choose one matrix or window fixture")
@@ -504,7 +505,11 @@ def main():
             methods[WINDOW_ZERO_CONTROL] = lambda: sampled_csr_attention_hybrid(
                 a, b, values, window_plan, fuse_remainder_fill=False,
             )
-            if args.window_launch_sweep or args.profile in WINDOW_LAUNCH_METHODS:
+            if args.window_launch_sweep or args.profile in (*WINDOW_LAUNCH_METHODS, WINDOW_SIMT_W4):
+                methods[WINDOW_SIMT_W4] = lambda: sampled_csr_attention(
+                    a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                    num_warps=4, rows_per_cta=4, pack_degree=32, block_v=64,
+                )
                 methods.update({
                     "hybrid-window-one-w4": lambda: sampled_csr_attention_hybrid(
                         a, b, values, window_plan, single_launch=True, remainder_warps=4,
