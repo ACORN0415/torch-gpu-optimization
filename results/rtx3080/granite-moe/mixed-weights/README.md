@@ -22,3 +22,5 @@ Use the [pinned setup](../../../../README.md#real-granite-moe-checkpoint-validat
 [Gate/up tile tuning](prefill-tiles/README.md) and [layer-selective INT4](layer-masks/README.md) measure two ways to refine the mixed format.
 
 [Layer sensitivity and longer greedy generation](layer-sensitivity/README.md) confirmed that a 12-layer mask saves 169.50 MiB, while both tested masks diverged from INT8 on all six 64-token greedy continuations.
+
+[INT4 scale search](scale-search/README.md) reduced checkpoint weight reconstruction error without changing the runtime packing. Neither unweighted nor activation-weighted scale fitting consistently improved model quality, so the default remains absmax.

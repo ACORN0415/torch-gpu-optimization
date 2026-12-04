@@ -15,3 +15,20 @@ The Granite runs used INT4 group 64 for gate/up and INT8 for down, with INT4 on 
 Lower weight reconstruction error did not consistently improve model perplexity or greedy agreement. Absmax remains the default. Use `granite_model_bench.py --mode int4-up --int4-scale-method mse --eval-offset 45056 --eval-chunks 64 --long-greedy 64` to reproduce with the pinned model and corpus.
 
 [Model predictions](argmax.csv) · [All-gate/up MSE timing and generation](all-mse.json) · [Packing checks](weights.log)
+
+The same search reduced reconstruction MSE by 13.34–13.68% on six samples from the pinned Granite checkpoint (gate/up and down, four experts each, at layers 0, 12, and 23). [Checkpoint weight reconstruction](checkpoint-weights.csv)
+
+## Activation-weighted scale search
+
+A follow-up used the all-INT8 model to accumulate each routed channel's squared activation weighted by squared routing probability. It gathered statistics from two disjoint 1,024-token calibration windows at offsets 24,576 and 28,672. Importance weights are used during scale selection and are discarded before inference. All three candidate packers used INT4 group 64 on the same 12 even-index gate/up projections. Down and the other layers retained INT8.
+
+| Scale method | PPL at offset 53,248 | PPL at offset 61,440 |
+|---|---:|---:|
+| All INT8 control | 21.0377 | 22.4278 |
+| INT4 absmax | 20.9958 | 22.6643 |
+| INT4 unweighted MSE | 21.0036 | 22.6825 |
+| INT4 activation-weighted MSE | 21.0539 | 22.7588 |
+
+Each evaluation contains 8,192 targets outside calibration. The activation-weighted method increased perplexity versus absmax in both windows. Reconstruction-error and routing-aware weights did not establish an improvement in model quality. The validation suite checks the corresponding reconstruction objectives, unchanged layout, zero and invalid importance inputs, mixed modes and changed-route graph replay.
+
+Run `granite_activation_scales.py --model <model-directory> --corpus <parquet> --out <json>` with the pinned inputs. [Evaluation and predictions](activation-weighted/) · [Regression output](activation-weighted/weighted-check.log)
