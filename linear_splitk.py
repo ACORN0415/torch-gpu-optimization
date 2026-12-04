@@ -9,7 +9,7 @@ from linear_gelu import _gelu
 
 @triton.jit
 def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
-             SPLITS: tl.constexpr, bias=None, GELU: tl.constexpr = None):
+             SPLITS: tl.constexpr, bias=None, GELU: tl.constexpr = None, residual=None):
     tile = tl.program_id(0)
     n_tiles = tl.cdiv(n, BN)
     rows = tile // n_tiles * BM + tl.arange(0, BM)
@@ -34,7 +34,12 @@ def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.cons
         rounded = result.to(out.dtype.element_ty).to(tl.float32)
         result = _gelu(rounded, GELU == "tanh")
     index = (split.to(tl.int64) * m + rows[:, None]) * n + cols[None, :]
-    tl.store(out + index, result, (rows[:, None] < m) & (cols[None, :] < n))
+    valid = (rows[:, None] < m) & (cols[None, :] < n)
+    if residual is not None:
+        tl.static_assert(SPLITS == 1)
+        skip = tl.load(residual + index, valid, 0).to(tl.float32)
+        result = result.to(out.dtype.element_ty).to(tl.float32) + skip
+    tl.store(out + index, result, valid)
 
 
 @triton.jit
@@ -96,11 +101,12 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
     return output
 
 
-def prepare_linear(a, weight, *, bias=None, gelu=None, tile_n=32, tile_k=64, out=None):
+def prepare_linear(a, weight, *, bias=None, gelu=None, residual=None, tile_n=32, tile_k=64, out=None):
     """Bind CUDA tensors for repeated inference with one GEMM launch.
 
     Bias, if given, is added in FP32 before casting to the output dtype.
     Set gelu to "none" (erf) or "tanh" to activate the rounded linear output.
+    A residual, if given, is added after rounding the linear or GELU output.
     Update input values in place between calls. The binding uses fixed shapes
     and storage; do not resize or rebind the tensors. Each call overwrites the
     same output. Retain the binding and its buffers until GPU work completes.
@@ -115,9 +121,22 @@ def prepare_linear(a, weight, *, bias=None, gelu=None, tile_n=32, tile_k=64, out
                 or not bias.is_contiguous() or _storage_alias(output, bias)):
             raise ValueError("Expected a contiguous, non-aliasing bias of the same dtype and device")
         bias = bias.detach()
+    if residual is not None:
+        if (residual.shape != output.shape or residual.dtype != a.dtype or residual.device != a.device
+                or not residual.is_contiguous() or _storage_alias(output, residual)):
+            raise ValueError("Expected a contiguous, non-aliasing residual matching the output")
+        residual = residual.detach()
     if not m or not n:
         return lambda: output
     if not k:
+        if residual is not None:
+            def empty_residual():
+                if bias is None:
+                    return output.copy_(residual)
+                term = bias if gelu is None else torch.nn.functional.gelu(bias, approximate=gelu)
+                return torch.add(residual, term, out=output)
+
+            return empty_residual
         if bias is None:
             return output.zero_
         if gelu is not None:
@@ -127,7 +146,7 @@ def prepare_linear(a, weight, *, bias=None, gelu=None, tile_n=32, tile_k=64, out
     # Own the kernel views so metadata changes to the caller's tensor object
     # do not change the bound layout.
     device = a.device
-    args = (a.detach(), weight.detach(), output.detach(), m, n, k, 16, tile_n, tile_k, 1, bias, gelu)
+    args = (a.detach(), weight.detach(), output.detach(), m, n, k, 16, tile_n, tile_k, 1, bias, gelu, residual)
     launch = _partial[(triton.cdiv(m, 16) * triton.cdiv(n, tile_n), 1)]
 
     def run():

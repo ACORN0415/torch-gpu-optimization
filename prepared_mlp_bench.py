@@ -15,13 +15,14 @@ from prepared_mlp import prepare_mlp
 
 SHAPES = ((1, 2048, 4096, 2048), (16, 2048, 4096, 2048),
           (16, 4096, 2048, 4096), (3, 127, 65, 79))
-METHODS = ("torch-eager", "torch-compiled", "torch-out", "triton-separate", "triton-mlp")
+METHODS = ("torch-eager", "torch-compiled", "torch-out", "triton-separate", "triton-mlp", "triton-separate-residual")
 
 
-def eager(a, up_weight, down_weight, up_bias, down_bias):
+def eager(a, up_weight, down_weight, up_bias, down_bias, residual=None):
     hidden = torch.nn.functional.linear(a, up_weight, up_bias)
     activated = torch.nn.functional.gelu(hidden, approximate="tanh")
-    return torch.nn.functional.linear(activated, down_weight, down_bias)
+    result = torch.nn.functional.linear(activated, down_weight, down_bias)
+    return result if residual is None else result + residual
 
 
 def make_inputs(shape, dtype):
@@ -34,27 +35,31 @@ def make_inputs(shape, dtype):
     return a, up, down, u, v
 
 
-def reference(a, up, down, u, v):
+def reference(a, up, down, u, v, residual=None):
     dtype = a.dtype
     hidden = (a.double() @ up.double().T + u.double()).to(dtype)
     hidden = torch.nn.functional.gelu(hidden.double(), approximate="tanh").to(dtype)
-    return (hidden.double() @ down.double().T + v.double()).to(dtype)
+    output = (hidden.double() @ down.double().T + v.double()).to(dtype)
+    return output if residual is None else (output.double() + residual.double()).to(dtype)
 
 
-def check_edges(dtype):
+def check_edges(dtype, use_residual=False):
     args = make_inputs(SHAPES[-1], dtype)
     a, up, down, u, v = args
     out = a.new_empty((a.size(0), down.size(0)))
-    run = prepare_mlp(a, up, down, up_bias=u, down_bias=v, out=out)
+    residual = torch.randn_like(out) if use_residual else None
+    run = prepare_mlp(a, up, down, up_bias=u, down_bias=v, residual=residual, out=out)
     assert run() is out
     graph = capture(run)
     a.add_(0.25)
     u.mul_(0.5)
     v.add_(0.125)
+    if residual is not None:
+        residual.mul_(0.5)
     out.fill_(float("nan"))
     graph.replay()
     tol = 0.003 if dtype == torch.float16 else 0.025
-    torch.testing.assert_close(out, reference(*args), atol=tol, rtol=tol)
+    torch.testing.assert_close(out, reference(*args, residual), atol=tol, rtol=tol)
     square = make_inputs((3, 79, 65, 79), dtype)
     try:
         prepare_mlp(*square[:3], up_bias=square[3], down_bias=square[4], out=square[0])
@@ -70,7 +75,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--profile", choices=METHODS)
+    parser.add_argument("--residual", action="store_true")
     args = parser.parse_args()
+    use_residual = args.residual or args.profile == "triton-separate-residual"
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(853 + args.phase)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
@@ -79,7 +86,7 @@ def main():
                 if args.profile in (None, "torch-compiled") else None)
     environment = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__),
                        triton=triton.__version__, phase=args.phase, profile=args.profile,
-                       reduced_precision_reduction=False,
+                       reduced_precision_reduction=False, residual=use_residual,
                        commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
@@ -90,11 +97,13 @@ def main():
         latency.writerow(("m", "d", "h", "n", "dtype", "clock", "method", "repeat", "us", "hidden_bytes"))
         quality.writerow(("m", "d", "h", "n", "dtype", "method", "max_abs", "rms"))
         for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
-            check_edges(dtype)
+            check_edges(dtype, use_residual)
             for shape in ((SHAPES[2],) if args.profile else SHAPES):
                 m, d, h, n = shape
                 operands = make_inputs(shape, dtype)
                 a, up, down, u, v = operands
+                residual = a.new_empty((m, n)).normal_() if use_residual else None
+                operands = (*operands, residual)
                 up_t, down_t = up.T, down.T
                 first = a.new_empty((m, h))
                 torch_out = a.new_empty((m, n))
@@ -105,19 +114,24 @@ def main():
                 def torch_reuse():
                     torch.addmm(u, a, up_t, out=first)
                     torch.ops.aten.gelu.out(first, approximate="tanh", out=first)
-                    return torch.addmm(v, first, down_t, out=torch_out)
+                    result = torch.addmm(v, first, down_t, out=torch_out)
+                    return result if residual is None else result.add_(residual)
 
                 def triton_separate():
                     torch.ops.aten.gelu.out(up_run(), approximate="tanh", out=triton_first)
-                    return down_run()
+                    result = down_run()
+                    return result if residual is None else result.add_(residual)
 
                 methods = {
                     "torch-eager": lambda: eager(*operands),
                     "torch-out": torch_reuse,
                     "triton-separate": triton_separate,
                     "triton-mlp": prepare_mlp(a, up, down, up_bias=u, down_bias=v,
-                                              out=a.new_empty((m, n))),
+                                              residual=residual, out=a.new_empty((m, n))),
                 }
+                if use_residual:
+                    prepared = prepare_mlp(a, up, down, up_bias=u, down_bias=v, out=a.new_empty((m, n)))
+                    methods["triton-separate-residual"] = lambda: prepared().add_(residual)
                 if compiled is not None:
                     methods["torch-compiled"] = lambda: compiled(*operands)
                 expected = reference(*operands)
@@ -142,7 +156,8 @@ def main():
                 graphs = {name: capture(run) for name, run in methods.items()}
                 names = tuple(methods)
                 hidden = m * h * a.element_size()
-                buffers = {"torch-out": hidden, "triton-separate": hidden, "triton-mlp": hidden}
+                buffers = {"torch-out": hidden, "triton-separate": hidden, "triton-mlp": hidden,
+                           "triton-separate-residual": hidden}
                 for clock in ("graph-gpu", "eager-wall"):
                     for repeat in range(2 * len(names)):
                         shift = (args.phase + repeat) % len(names)

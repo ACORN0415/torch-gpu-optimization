@@ -4,8 +4,8 @@ from linear_splitk import _storage_alias, prepare_linear
 
 
 def prepare_mlp(a, up_weight, down_weight, *, up_bias=None, down_bias=None,
-                gelu="tanh", out=None):
-    """Prepare down(GELU(up(a))), binding fixed tensors and one hidden buffer.
+                gelu="tanh", residual=None, out=None):
+    """Prepare down(GELU(up(a))), with optional residual, binding fixed tensors and one hidden buffer.
 
     The result is overwritten on each call. Update input values in place.
     Keep the binding and all its storage alive until GPU work completes,
@@ -23,7 +23,7 @@ def prepare_mlp(a, up_weight, down_weight, *, up_bias=None, down_bias=None,
         raise ValueError("Expected compatible two-dimensional MLP input and weights")
     hidden = a.new_empty((a.shape[0], up_weight.shape[0]))
     up = prepare_linear(a, up_weight, bias=up_bias, gelu=gelu, out=hidden)
-    down = prepare_linear(hidden, down_weight, bias=down_bias, out=out)
+    down = prepare_linear(hidden, down_weight, bias=down_bias, residual=residual, out=out)
 
     def run():
         up()
