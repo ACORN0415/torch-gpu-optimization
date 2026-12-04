@@ -106,8 +106,52 @@ def make_spmm_tiles(offsets, columns, *, minimum=0.25, cluster=False, compact=Fa
 
 
 @triton.jit
+def _pack_spmm_weights(offsets, values, bases, mapping, weights, tile_rows,
+                       M: tl.constexpr, COMPACT: tl.constexpr):
+    tile = tl.program_id(0).to(tl.int64)
+    lanes = tl.arange(0, 1024)
+    edge = tl.load(mapping + tile * 1024 + lanes)
+    valid = edge >= 0
+    if COMPACT:
+        row = lanes // 64
+        if tile_rows is None:
+            row += tl.load(bases + tile)
+        else:
+            row = tl.load(tile_rows + tile * 16 + row)
+        start = tl.load(offsets + row, (row >= 0) & (row < M), 0).to(tl.int64)
+        edge = start + edge
+    tl.store(weights + tile * 1024 + lanes, tl.load(values + edge, valid, 0))
+
+
+def prepare_spmm_weights(offsets, values, plan):
+    """Snapshot tile weights from fixed CSR values on the same CUDA device.
+
+    The returned plan shares metadata and replaces the gather indices with
+    packed weights. Rebuild it whenever CSR values change, including values
+    belonging to residual rows, to keep both branches on one snapshot.
+    """
+    if (not values.is_cuda or values.ndim != 1 or values.dtype not in (torch.float16, torch.bfloat16)
+            or offsets.ndim != 1 or not offsets.numel() or offsets.dtype != torch.int32
+            or plan.mapping.dtype not in (torch.int32, torch.int8)
+            or plan.bases.dtype != torch.int32 or plan.bases.ndim != 1 or plan.tile_rows.dtype != torch.int32
+            or plan.mapping.shape != (plan.bases.numel(), 16, 64)
+            or plan.tile_rows.shape not in ((0, 16), (plan.bases.numel(), 16))
+            or any(t.device != values.device or not t.is_contiguous() for t in (offsets, values, *plan))):
+        raise ValueError("Expected contiguous CUDA CSR values, offsets and an index plan")
+    weights = values.new_empty(plan.mapping.shape)
+    if weights.numel():
+        with torch.cuda.device(values.device):
+            _pack_spmm_weights[(plan.bases.numel(),)](
+                offsets, values, plan.bases, plan.mapping, weights,
+                plan.tile_rows if plan.tile_rows.numel() else None,
+                offsets.numel() - 1, plan.mapping.dtype == torch.int8, num_warps=4,
+            )
+    return plan._replace(mapping=weights)
+
+
+@triton.jit
 def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
-                  residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None, COMPACT: tl.constexpr = False):
+                  residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None, COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False):
     pid = tl.program_id(0)
     if pid < tile_count:
         dense_tile = pid.to(tl.int64)
@@ -118,13 +162,17 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
             out_row = tl.load(bases + dense_tile).to(tl.int64) + row
         else:
             out_row = tl.load(tile_rows + dense_tile * 16 + row).to(tl.int64)
-        edge = tl.load(mapping + dense_tile * 1024 + row[:, None] * 64 + k[None, :])
+        position = dense_tile * 1024 + row[:, None] * 64 + k[None, :]
         col = tl.load(neighbors + dense_tile * 64 + k).to(tl.int64)
-        valid = edge >= 0
-        if COMPACT:
-            row_start = tl.load(offsets + out_row, (out_row >= 0) & (out_row < M), 0).to(tl.int64)
-            edge = row_start[:, None] + edge
-        a = tl.load(values + edge, valid, 0)
+        if PREPARED:
+            a = tl.load(mapping + position)
+        else:
+            edge = tl.load(mapping + position)
+            valid = edge >= 0
+            if COMPACT:
+                row_start = tl.load(offsets + out_row, (out_row >= 0) & (out_row < M), 0).to(tl.int64)
+                edge = row_start[:, None] + edge
+            a = tl.load(values + edge, valid, 0)
         b = tl.load(dense + col[:, None] * N + n[None, :],
                     (col[:, None] >= 0) & (n[None, :] < N), 0)
         result = tl.dot(a, b)
@@ -136,20 +184,24 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                            N, 64, 8, 0, True)
 
 
-def hybrid_spmm(offsets, columns, values, dense, plan):
+def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4):
     """Multiply finite low-precision operands with FP32 output.
 
     Supply the unmodified plan prepared from these CSR indices. Columns
-    must be within the dense operand, and values follow CSR order.
+    must be within the dense operand, and values follow CSR order. With a
+    prepared plan, values and the prepared weights must represent the same
+    fixed CSR values.
     """
     if (dense.ndim != 2 or values.shape != columns.shape or columns.ndim != 1
             or offsets.ndim != 1 or not offsets.numel() or not dense.is_cuda
             or offsets.dtype != torch.int32 or columns.dtype != torch.int32
             or dense.dtype not in (torch.float16, torch.bfloat16) or values.dtype != dense.dtype
             or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values, dense, *plan))
-            or plan.mapping.dtype not in (torch.int32, torch.int8)
+            or plan.mapping.dtype not in (torch.int32, torch.int8, values.dtype)
             or any(t.dtype != torch.int32 for t in (plan.bases, plan.neighbors, plan.residual, plan.tile_rows))):
         raise ValueError("Expected contiguous CUDA CSR inputs, low-precision operands and a matching plan")
+    if type(num_warps) is not int or num_warps not in (2, 4):
+        raise ValueError("Expected two or four warps")
     rows, width = offsets.numel() - 1, dense.shape[1]
     windows = plan.bases.numel()
     if (plan.bases.ndim != 1 or plan.residual.ndim != 1
@@ -163,7 +215,7 @@ def hybrid_spmm(offsets, columns, values, dense, plan):
             _hybrid_spmm[(plan.bases.numel() + plan.residual.numel(), triton.cdiv(width, 64))](
                 offsets, columns, values, dense, result, plan.bases, plan.neighbors,
                 plan.mapping, plan.residual, windows, rows, width,
-                plan.tile_rows if plan.tile_rows.numel() else None, plan.mapping.dtype == torch.int8,
-                num_warps=4,
+                plan.tile_rows if plan.tile_rows.numel() else None, plan.mapping.dtype == torch.int8, plan.mapping.dtype == values.dtype,
+                num_warps=num_warps,
             )
     return result

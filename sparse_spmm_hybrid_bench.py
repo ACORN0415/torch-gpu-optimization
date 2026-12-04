@@ -11,7 +11,7 @@ import torch
 
 from grouped_gemm_schedule_bench import capture, sample
 from sparse_spmm import csr_spmm
-from sparse_spmm_hybrid import hybrid_spmm, make_spmm_tiles
+from sparse_spmm_hybrid import hybrid_spmm, make_spmm_tiles, prepare_spmm_weights
 from sparse_spmm_locality_bench import load_matrix
 
 
@@ -23,7 +23,7 @@ def main():
     parser.add_argument("--phase", type=int, default=1)
     parser.add_argument("--width", type=int, default=64)
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "csr-half", "csr4", "csr2", "torch-csr"))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -61,6 +61,17 @@ def main():
     if args.matrix is None:
         assert plan.bases.numel() and plan.residual.numel()
     offsets, columns = offsets.cuda(), columns.cuda()
+    compact_plan = plans["cluster-compact"]
+    prepare = lambda: prepare_spmm_weights(offsets, values, compact_plan)
+    prepared_plan = prepare()
+    torch.cuda.synchronize()
+    start_pack, end_pack = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    start_pack.record()
+    for _ in range(12):
+        prepare()
+    end_pack.record()
+    end_pack.synchronize()
+    pack_us = start_pack.elapsed_time(end_pack) * 1000 / 12
     values32, dense32 = values.float(), dense.float()
     matrix = torch.sparse_csr_tensor(offsets, columns, values32, size=(rows, cols))
     csr_plan = plan._replace(bases=plan.bases[:0], neighbors=plan.neighbors[:0],
@@ -69,6 +80,9 @@ def main():
         "hybrid": lambda: hybrid_spmm(offsets, columns, values, dense, plan),
         **{name: (lambda candidate=candidate: hybrid_spmm(offsets, columns, values, dense, candidate))
            for name, candidate in plans.items()},
+        "cluster-prepared": lambda: hybrid_spmm(offsets, columns, values, dense, prepared_plan),
+        "cluster-prepared-w2": lambda: hybrid_spmm(offsets, columns, values, dense, prepared_plan, num_warps=2),
+        "cluster-compact-w2": lambda: hybrid_spmm(offsets, columns, values, dense, compact_plan, num_warps=2),
         "csr-half": lambda: hybrid_spmm(offsets, columns, values, dense, csr_plan),
         "csr4": lambda: csr_spmm(offsets, columns, values32, dense32),
         "csr2": lambda: csr_spmm(offsets, columns, values32, dense32, num_warps=2),
@@ -91,6 +105,11 @@ def main():
             name: {"windows": candidate.bases.numel(), "edges": (candidate.mapping >= 0).sum().item(),
                    "bytes": sum(t.numel() * t.element_size() for t in candidate), "prepare_us": plan_us[name]}
             for name, candidate in plans.items()
+        },
+        "prepared_weights": {
+            "plan_bytes": sum(t.numel() * t.element_size() for t in prepared_plan),
+            "weight_bytes": prepared_plan.mapping.numel() * prepared_plan.mapping.element_size(),
+            "warm_prepare_us": pack_us,
         },
         "profile": args.profile, "graph_profile": args.graph_profile,
     }, indent=2) + "\n")
