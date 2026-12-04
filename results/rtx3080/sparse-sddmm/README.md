@@ -28,3 +28,5 @@ The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the
 [Direct SIMT edge tile and warp sweep](simt-tiles/)
 
 [BF16 CSR offset and segment scheduling](csr-bf16/)
+
+[Compact row IDs for direct SIMT scheduling](compact-rows/)
