@@ -28,3 +28,5 @@ for phase in 1 2 3; do
   done
 done
 ```
+
+[Direct BF16 output with FP32 partials](bf16-output/)

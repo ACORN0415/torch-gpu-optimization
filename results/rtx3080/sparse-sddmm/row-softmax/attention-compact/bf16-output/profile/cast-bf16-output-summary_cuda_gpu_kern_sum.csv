@@ -1,0 +1,4 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+87.3,1068779,32,33399.3,33009.0,32738,37505,977.6,_packed_attention
+6.7,82275,32,2571.1,2560.0,2528,2721,35.2,"void at::native::vectorized_elementwise_kernel<(int)4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase &)::[lambda(float) (instance 1)], std::array<char *, (unsigned long)2>, (bool)0>(int, T2, T3)"
+5.9,72708,32,2272.1,2272.0,2240,2432,40.6,_merge_attention_partials

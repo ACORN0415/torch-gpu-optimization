@@ -1,0 +1,3 @@
+method,max_abs,peak_tensor_bytes
+direct-bf16-output,0.01496124267578125,1383424
+cast-bf16-output,0.01496124267578125,3186688
