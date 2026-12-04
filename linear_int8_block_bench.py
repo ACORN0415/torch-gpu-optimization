@@ -35,6 +35,14 @@ def check_group_linear():
             ref = ref + int_mm(x, y).float() * sa[:, i, None] * sw[None, :, i]
         torch.testing.assert_close(block_linear(qa, qw, sa, sw, group=group),
                                    ref.bfloat16(), atol=0, rtol=0)
+        rw, rs = torch_quantize(w)
+        row_ref = 0
+        for i, at in enumerate(range(0, a.shape[1], group)):
+            x = qa[:, at:at + group].contiguous()
+            y = rw[:, at:at + group].contiguous()
+            row_ref = row_ref + int_mm(x, y).float() * sa[:, i, None]
+        torch.testing.assert_close(block_linear(qa, rw, sa, rs, group=group, rowwise_weights=True),
+                                   (row_ref * rs).bfloat16(), atol=0, rtol=0)
 
 
 @torch.inference_mode()
@@ -42,7 +50,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("int8", "group-128"))
+    parser.add_argument("--profile", choices=("int8", "group-128", "group-128-packed", "activation-group-128"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(1844 + args.phase)
@@ -64,6 +72,7 @@ def main():
             bias = torch.zeros(n, device="cuda")
             qw, sw = torch_quantize(w)
             weights = {g: quantize_groups(w, g) for g in (64, 128, 256)}
+            packed_scales = weights[128][1].T.contiguous()
 
             def int8(x):
                 q, s = quantize_rows_int8(x)
@@ -74,6 +83,15 @@ def main():
                 gw, gs = weights[group]
                 return block_linear(q, gw, s, gs, group=group, tile=tile[:2])
 
+            def packed(x):
+                q, s = quantize_groups(x, 128)
+                return block_linear(q, weights[128][0], s, packed_scales, group=128,
+                                    tile=tile[:2], transposed_scales=True)
+
+            def activation_group(x):
+                q, s = quantize_groups(x, 128)
+                return block_linear(q, qw, s, sw, group=128, tile=tile[:2], rowwise_weights=True)
+
             normal = torch.randn((m, k), device="cuda", dtype=torch.bfloat16)
             fixed, shifted, spread = normal.clone(), normal.clone(), normal.clone()
             fixed[:, :4] *= 32
@@ -81,7 +99,9 @@ def main():
             spread[:, :1024:256] *= 32
             functions = {"bf16": lambda x: torch.nn.functional.linear(x, w), "int8": int8}
             functions.update({f"group-{g}": lambda x, group=g: grouped(x, group) for g in weights})
+            functions.update({"group-128-packed": packed, "activation-group-128": activation_group})
             for distribution, x in (("normal", normal), ("fixed", fixed), ("shifted", shifted), ("spread", spread)):
+                torch.testing.assert_close(packed(x), grouped(x, 128), atol=0, rtol=0)
                 ref = functions["bf16"](x).float()
                 norm = ref.norm()
                 for name, call in functions.items():
