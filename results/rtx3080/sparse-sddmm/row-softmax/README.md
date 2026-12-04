@@ -36,3 +36,5 @@ python sparse_row_softmax_bench.py --matrix cage12.tar.gz --phase 1 --out result
 [Fused CSR attention value aggregation](value-fusion/)
 
 [Attention with fused empty-row writes](attention-empty-fill/)
+
+[Attention warp and value tile sweep](attention-tiles/)

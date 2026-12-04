@@ -1,0 +1,53 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 62586,
+  "columns": 62586,
+  "nnz": 147892,
+  "max_degree": 78,
+  "value_width": 64,
+  "phase": 7,
+  "matrix": "p2p-Gnutella31.txt.gz",
+  "profile": "fused-attention-fill",
+  "attention_tiles": {},
+  "bands": [
+    [
+      4,
+      0,
+      2045
+    ],
+    [
+      8,
+      2045,
+      493
+    ],
+    [
+      16,
+      2538,
+      13626
+    ],
+    [
+      32,
+      16164,
+      173
+    ],
+    [
+      64,
+      16337,
+      48
+    ],
+    [
+      128,
+      16385,
+      2
+    ]
+  ],
+  "active_rows": 16387,
+  "row_plan_bytes": 65548,
+  "empty_plan_bytes": 184796,
+  "bucket_prepare_us": 1831.9289956707507,
+  "commit": "0f534b5ce07ef5761ba1bb69bf9214f670980b38"
+}
