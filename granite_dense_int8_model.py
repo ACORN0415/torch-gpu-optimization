@@ -86,8 +86,6 @@ def install_int8(model, targets, maxima, qkv):
         if module.bias is not None:
             raise ValueError("Expected bias-free Granite attention projections")
         if qkv == "fused" and name == "q_proj":
-            # The per-output-channel scale and SmoothQuant factor are identical
-            # to the independent path because all three see the same activation.
             layer = model.model.layers[owner.layer_idx]
             names = ("q_proj", "k_proj", "v_proj")
             projections = [getattr(owner, part) for part in names]
@@ -104,7 +102,7 @@ def install_int8(model, targets, maxima, qkv):
                 packed = Int8Projection(torch.cat(weights), shared_peak, peak_w)
             layer.self_attn = PackedInt8Attention(owner, packed, tuple(w.shape[0] for w in weights)).eval()
         elif qkv == "fused":
-            # o_proj is shared with the new attention module. Update both aliases.
+            # The packed attention owns the replacement output projection.
             layer = model.model.layers[owner.layer_idx]
             projection = Int8Projection(module.weight, maxima.get(key))
             layer.self_attn.o_proj = projection
