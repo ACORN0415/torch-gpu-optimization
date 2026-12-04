@@ -39,3 +39,5 @@ Reproduce the prefix-view comparison with `granite_qkv_decode_bench.py --mode fu
 [Fused single-token RoPE with exact BF16 output comparison](fused-rope/)
 
 [Single-row RMSNorm fusion on the optimized Granite decode path](fused-rms-norm/)
+
+[Fused attention residual and post-attention RMSNorm](fused-residual-norm/)
