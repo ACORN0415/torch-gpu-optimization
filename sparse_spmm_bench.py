@@ -81,13 +81,21 @@ def check_edges():
     compact_empty = csr_spmm(empty, cols[:0], values[:0], dense, active_rows=active_rows[:0])
     torch.testing.assert_close(compact_empty, out, atol=0, rtol=0)
     selective_empty = csr_spmm(empty, cols[:0], values[:0], dense, active_rows=active_rows[:0],
-                               empty_rows=torch.arange(3, device="cuda", dtype=torch.int32))
+                               empty_rows=torch.arange(3, device="cuda", dtype=torch.int32), fuse_empty=True)
     torch.testing.assert_close(selective_empty, out, atol=0, rtol=0)
     all_active_offsets = offsets[1:-1]
     all_active = torch.arange(all_active_offsets.numel() - 1, device="cuda", dtype=torch.int32)
     all_active_result = csr_spmm(all_active_offsets, cols, values, dense, active_rows=all_active,
-                                 empty_rows=all_active[:0])
+                                 empty_rows=all_active[:0], fuse_empty=True)
     torch.testing.assert_close(all_active_result, expected[1:-1], atol=0, rtol=0)
+    # Append enough empty rows to span multiple initialization CTAs.
+    extended_offsets = torch.cat((offsets, offsets[-1:].expand(17)))
+    extended_empty = torch.cat((empty_rows, torch.arange(len(counts), len(counts) + 17,
+                                                        device="cuda", dtype=torch.int32)))
+    extended = csr_spmm(extended_offsets, cols, values, dense, active_rows=active_rows,
+                        empty_rows=extended_empty, fuse_empty=True)
+    torch.testing.assert_close(extended[:len(counts)], expected, atol=0, rtol=0)
+    torch.testing.assert_close(extended[len(counts):], torch.zeros_like(extended[len(counts):]), atol=0, rtol=0)
     print("Empty rows, segment boundaries, odd width, replay and deterministic fallback passed.", flush=True)
 
 
