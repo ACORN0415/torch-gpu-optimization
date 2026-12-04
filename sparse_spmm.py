@@ -6,9 +6,8 @@ import triton.language as tl
 
 
 @triton.jit
-def _zero_spmm_rows(out, empty_rows, count, N: tl.constexpr,
+def _store_spmm_zeros(tile, out, empty_rows, count, N: tl.constexpr,
                     row_tile: tl.constexpr, col_tile: tl.constexpr):
-    tile = tl.program_id(0)
     col_tiles = tl.cdiv(N, col_tile)
     i = (tile // col_tiles).to(tl.int64) * row_tile + tl.arange(0, row_tile)
     n = (tile % col_tiles) * col_tile + tl.arange(0, col_tile)
@@ -18,11 +17,17 @@ def _zero_spmm_rows(out, empty_rows, count, N: tl.constexpr,
 
 
 @triton.jit
-def _csr_spmm(row_ptr, cols, values, dense, out, segments, row_order, width, N: tl.constexpr,
+def _zero_spmm_rows(out, empty_rows, count, N: tl.constexpr,
+                    row_tile: tl.constexpr, col_tile: tl.constexpr):
+    _store_spmm_zeros(tl.program_id(0), out, empty_rows, count, N, row_tile, col_tile)
+
+
+@triton.jit
+def _compute_spmm_tile(tile, row_ptr, cols, values, dense, out, segments, row_order, width, N: tl.constexpr,
               block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr, ordered: tl.constexpr):
     tiles = tl.cdiv(N, block_n)
-    pid = tl.program_id(0) // tiles
-    channel_tile = tl.program_id(0) % tiles
+    pid = tile // tiles
+    channel_tile = tile % tiles
     if segment_size:
         row = tl.load(segments + pid * 2)
         index = tl.load(segments + pid * 2 + 1).to(tl.int64)
@@ -55,6 +60,22 @@ def _csr_spmm(row_ptr, cols, values, dense, out, segments, row_order, width, N: 
         tl.store(address, result, channels < N)
 
 
+@triton.jit
+def _csr_spmm(row_ptr, cols, values, dense, out, segments, row_order, width, N: tl.constexpr,
+              block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr,
+              ordered: tl.constexpr, empty_rows, empty_count, active_tiles, fused: tl.constexpr):
+    tile = tl.program_id(0)
+    if fused:
+        if tile < active_tiles:
+            _compute_spmm_tile(tile, row_ptr, cols, values, dense, out, segments, row_order,
+                               width, N, block_n, block_k, segment_size, ordered)
+        else:
+            _store_spmm_zeros(tile - active_tiles, out, empty_rows, empty_count, N, 16, 128)
+    else:
+        _compute_spmm_tile(tile, row_ptr, cols, values, dense, out, segments, row_order,
+                           width, N, block_n, block_k, segment_size, ordered)
+
+
 def make_segment_plan(offsets, size, *, long_rows_only=False):
     """Build static (row, first-entry) metadata from CPU CSR offsets."""
     if (size < 1 or offsets.device.type != "cpu" or offsets.ndim != 1
@@ -73,7 +94,7 @@ def make_segment_plan(offsets, size, *, long_rows_only=False):
 
 
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
-             block_k=8, num_warps=4, row_order=None, active_rows=None, empty_rows=None):
+             block_k=8, num_warps=4, row_order=None, active_rows=None, empty_rows=None, fuse_empty=False):
     """Multiply valid GPU CSR by a contiguous FP32 dense matrix, forward only.
 
     Indices and offsets must satisfy CSR invariants. A segment plan must be
@@ -86,6 +107,7 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
     The output is zero-initialized before writing the selected rows.
     Optionally pass the complementary empty_rows CUDA int32 list to initialize
     only those rows. Lists must be disjoint and cover all output rows.
+    fuse_empty schedules active and empty tiles in one launch.
     Split rows use nondeterministic FP32 atomics. Deterministic mode uses row tiles.
     """
     if (offsets.ndim != 1 or columns.ndim != 1 or columns.shape != values.shape or dense.ndim != 2
@@ -119,6 +141,8 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
         or not empty_rows.is_contiguous()
     ):
         raise ValueError("Expected contiguous CUDA int32 empty rows that complement active rows")
+    if fuse_empty and empty_rows is None:
+        raise ValueError("Fused SpMM requires complementary empty rows")
     if segment_size and torch.are_deterministic_algorithms_enabled():
         segments, segment_size = None, 0
     if active_rows is not None:
@@ -127,15 +151,20 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
     out = (dense.new_zeros((rows, width)) if full_fill
            else dense.new_empty((rows, width)))
     programs = segments.shape[0] if segment_size else row_order.numel() if row_order is not None else rows
-    if empty_rows is not None and empty_rows.numel() and width:
+    empty_count = empty_rows.numel() if empty_rows is not None else 0
+    active_tiles = programs * triton.cdiv(width, 64)
+    zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
+    fused = bool(fuse_empty and active_tiles and zero_tiles)
+    if zero_tiles and not fused:
         with torch.cuda.device(dense.device):
-            _zero_spmm_rows[(triton.cdiv(empty_rows.numel(), 16) * triton.cdiv(width, 128),)](
-                out, empty_rows, empty_rows.numel(), width, 16, 128, num_warps=4,
+            _zero_spmm_rows[(zero_tiles,)](
+                out, empty_rows, empty_count, width, 16, 128, num_warps=4,
             )
-    if programs and width:
+    if active_tiles:
         with torch.cuda.device(dense.device):
-            _csr_spmm[(programs * triton.cdiv(width, 64),)](
+            _csr_spmm[(active_tiles + (zero_tiles if fused else 0),)](
                 offsets, columns, values, dense, out, segments, row_order, dense.stride(0), width, 64, block_k,
-                segment_size, row_order is not None, num_warps=num_warps,
+                segment_size, row_order is not None, empty_rows if fused else None,
+                empty_count if fused else 0, active_tiles if fused else 0, fused, num_warps=num_warps,
             )
     return out

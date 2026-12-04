@@ -63,13 +63,13 @@ def check_edges():
     torch.testing.assert_close(ordered, expected, atol=0, rtol=0)
     active_rows = torch.tensor([i for i, count in enumerate(counts) if count], device="cuda", dtype=torch.int32)
     empty_rows = torch.tensor([i for i, count in enumerate(counts) if not count], device="cuda", dtype=torch.int32)
-    for selection in (None, empty_rows):
-        compact = csr_spmm(offsets, cols, values, dense, active_rows=active_rows, empty_rows=selection)
+    for selection, fused in ((None, False), (empty_rows, False), (empty_rows, True)):
+        compact = csr_spmm(offsets, cols, values, dense, active_rows=active_rows, empty_rows=selection, fuse_empty=fused)
         torch.testing.assert_close(compact, expected, atol=0, rtol=0)
         graph = torch.cuda.CUDAGraph()
         torch.cuda.synchronize()
         with torch.cuda.graph(graph):
-            compact = csr_spmm(offsets, cols, values, dense, active_rows=active_rows, empty_rows=selection)
+            compact = csr_spmm(offsets, cols, values, dense, active_rows=active_rows, empty_rows=selection, fuse_empty=fused)
         compact.fill_(float("nan"))
         dense.mul_(0.5)
         graph.replay()
