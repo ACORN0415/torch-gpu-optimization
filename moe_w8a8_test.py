@@ -47,12 +47,17 @@ def main():
         p = torch.rand(17, 3, device="cuda").softmax(1)
         args = (a, q1, q2, ids, p)
         opts = dict(weight_scales=(s1, s2), fused_swiglu=True, route_kernel_sort=True, activation_int8=True)
-        try:
-            moe_forward(*args, **opts, config={"BLOCK_K": 16})
-        except ValueError as error:
-            assert str(error) == "W8A8 requires BLOCK_K >= 32"
-        else:
-            raise AssertionError("W8A8 accepted BLOCK_K=16")
+        for block_k in (16, 48):
+            for option in ("config", "down_config"):
+                try:
+                    moe_forward(*args, **opts, **{option: {"BLOCK_K": block_k}})
+                except ValueError as error:
+                    assert str(error) == "W8A8 requires BLOCK_K to be a power of two >= 32"
+                else:
+                    raise AssertionError(f"W8A8 accepted {option} BLOCK_K={block_k}")
+        expected = reference(a, q1, q2, s1, s2, ids, p)
+        custom = moe_forward(*args, **opts, config={"BLOCK_K": 64}, down_config={"BLOCK_K": 64})
+        torch.testing.assert_close(custom, expected, rtol=0.02, atol=0.003)
         moe_forward(*args, **opts)
         torch.cuda.synchronize()
         graph = torch.cuda.CUDAGraph()
@@ -64,7 +69,7 @@ def main():
             graph.replay()
             expected = reference(a, q1, q2, s1, s2, ids, p)
             torch.testing.assert_close(actual, expected, rtol=0.02, atol=0.003)
-    print("FP16/BF16 W8A8 references, zero rows, odd dimensions and changed-route graph replay passed.")
+    print("FP16/BF16 W8A8 references, zero rows, odd dimensions, tile validation and changed-route graph replay passed.")
 
 
 if __name__ == "__main__":

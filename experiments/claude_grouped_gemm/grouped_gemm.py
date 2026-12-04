@@ -282,8 +282,10 @@ def grouped_gemm_direct(a, b, offs, out=None, config=None, *, token_ids=None, sw
     Set int4_group for nibble-packed weights with contiguous group-wise FP32 scales.
     """
     cfg = {**DEFAULT_CONFIG, **(config or {})}
-    if activation_scales is not None and cfg["BLOCK_K"] < 32:
-        raise ValueError("W8A8 requires BLOCK_K >= 32")
+    if activation_scales is not None:
+        block_k = cfg["BLOCK_K"]
+        if not isinstance(block_k, int) or block_k < 32 or block_k & (block_k - 1):
+            raise ValueError("W8A8 requires BLOCK_K to be a power of two >= 32")
     if int4_group and (int4_group not in (32, 64, 128) or cfg["BLOCK_K"] <= 0
                        or cfg["BLOCK_K"] % 2 or int4_group % cfg["BLOCK_K"]):
         raise ValueError("INT4 requires groups of 32, 64 or 128 and an even BLOCK_K dividing the group")

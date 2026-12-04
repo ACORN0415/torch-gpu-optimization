@@ -15,6 +15,8 @@ from torch.nn import functional as F
 from torch.profiler import ProfilerActivity, profile, record_function
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+import granite_decode_gemv
+import moe_forward
 from granite_model_bench import ProjectExperts
 from granite_prepare import benchmark_provenance
 from moe_quantization import quantize_activation_rows
@@ -86,6 +88,30 @@ def greedy_tokens(model, experts, mode, prompt, count):
         out = decode(model, tokens[-1], cache)
         tokens.append(out.logits[:, -1].argmax(dim=-1, keepdim=True))
     return torch.cat(tokens, dim=1).flatten().tolist()
+
+
+def verify_decode_dispatch(model, experts, mode, prompt, token):
+    """Count the projection and routing calls for one untimed cached step."""
+    set_phase(experts, mode, prefill=True)
+    cache = prefill(model, prompt).past_key_values
+    set_phase(experts, mode, prefill=False)
+    with (patch.object(granite_decode_gemv, "project", wraps=granite_decode_gemv.project) as reduction,
+          patch.object(granite_decode_gemv, "ordered_project", wraps=granite_decode_gemv.ordered_project) as ordered,
+          patch.object(moe_forward, "prepare_route", wraps=moe_forward.prepare_route) as grouped):
+        decode(model, token, cache)
+        torch.cuda.synchronize()
+
+    layers = len(experts)
+    counts = dict(grouped_routes=grouped.call_count, reduction_projections=reduction.call_count,
+                  ordered_projections=ordered.call_count)
+    expected = {
+        "int8": (layers, 0, 0),
+        "gemv": (0, 2 * layers, 0),
+        "gemv-ordered": (0, 0, 2 * layers),
+    }[mode]
+    if tuple(counts.values()) != expected:
+        raise RuntimeError(f"Unexpected cached decode dispatch for {mode}: {counts}, expected {expected}")
+    return counts
 
 
 def profile_decode(model, experts, mode, prompts, out_dir):
@@ -182,6 +208,7 @@ def main():
     profiles = []
     quality = []
     greedy = []
+    dispatch = []
     modes = MODES
     if args.ordered_gemv:
         modes = ("int8", "gemv", "gemv-ordered")
@@ -202,6 +229,9 @@ def main():
                     profiles.append((prompt, targets))
                 timings = {mode: [] for mode in modes}
                 for mode in modes:
+                    if args.gemv or args.ordered_gemv:
+                        counts = verify_decode_dispatch(model, experts, mode, prompt, targets[:, :1])
+                        dispatch.append(dict(mode=mode, prompt_offset=offset, prompt_tokens=length, **counts))
                     timed_trial(model, experts, mode, prompt, targets)
                     if args.greedy:
                         greedy.append(dict(mode=mode, prompt_offset=offset, prompt_tokens=length,
@@ -226,6 +256,8 @@ def main():
     (args.out / "quality.json").write_text(json.dumps(quality, indent=2) + "\n")
     if args.greedy:
         (args.out / "greedy.json").write_text(json.dumps(greedy, indent=2) + "\n")
+    if dispatch:
+        (args.out / "dispatch.json").write_text(json.dumps(dispatch, indent=2) + "\n")
     if args.profile:
         for mode in (modes if args.ordered_gemv or args.gemv else ("int8", "w8a8")):
             profile_decode(model, experts, mode, profiles, args.out)

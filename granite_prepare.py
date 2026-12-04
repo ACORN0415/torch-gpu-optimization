@@ -26,18 +26,31 @@ def _sha256(path):
 
 def benchmark_provenance(model, corpus):
     """Identify local artifacts by content and record the benchmark software."""
+    import torch
+
     repo = Path(__file__).resolve().parent
 
     def command(*args):
         return subprocess.check_output(args, cwd=repo, text=True).strip()
 
+    device = torch.cuda.current_device()
+    uuid = str(torch.cuda.get_device_properties(device).uuid)
+    gpu_uuid = uuid if uuid.startswith(("GPU-", "MIG-")) else f"GPU-{uuid}"
+
+    model_hashes = {}
+    for path in sorted(model.rglob("*")):
+        relative = path.relative_to(model)
+        if path.is_file() and not any(part.startswith(".") for part in relative.parts):
+            model_hashes[relative.as_posix()] = _sha256(path)
+
     return {
-        "model_file_sha256": {path.name: _sha256(path) for path in sorted(model.iterdir())
-                              if path.is_file() and not path.name.startswith(".")},
+        "model_file_sha256": model_hashes,
         "corpus_file_sha256": _sha256(corpus),
         "source_commit": command("git", "rev-parse", "HEAD"),
-        "source_dirty": bool(command("git", "status", "--porcelain", "--untracked-files=no")),
-        "driver": command("nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"),
+        "source_dirty": bool(command("git", "status", "--porcelain", "--untracked-files=normal")),
+        "cuda_device_index": device,
+        "gpu_uuid": gpu_uuid,
+        "driver": command("nvidia-smi", "-i", gpu_uuid, "--query-gpu=driver_version", "--format=csv,noheader"),
         "triton": importlib.metadata.version("triton"),
         "transformers": importlib.metadata.version("transformers"),
     }
