@@ -1,0 +1,21 @@
+{
+  "device": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "model_revision": "ffec3c35bdfd97a06f0b4cd5fcc92cd9b1584445",
+  "corpus_revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+  "corpus_token_hash": "aff1c17dc1cd2384221162b3aeb7408a987186688cd0b5ad84b70f8018b3ba68",
+  "offsets": [
+    0,
+    4096,
+    8192,
+    12288
+  ],
+  "lengths": [
+    128,
+    512,
+    2048
+  ],
+  "new_tokens": 12,
+  "repeats": 1,
+  "greedy_tokens": 128
+}
