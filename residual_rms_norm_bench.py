@@ -71,6 +71,7 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(962 + args.phase)
+    torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, 2 * len(SHAPES))
     compiled = (torch.compile(eager, fullgraph=True, dynamic=False,
                               options={"emulate_precision_casts": True})
                 if args.profile in (None, "torch-compiled") else None)
