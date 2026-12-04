@@ -7,7 +7,7 @@ import torch
 import triton
 import triton.language as tl
 
-from sparse_spmm import _compute_spmm_tile
+from sparse_spmm import _compute_spmm_tile, _store_spmm_zeros
 
 
 class SpMMTiles(NamedTuple):
@@ -16,6 +16,7 @@ class SpMMTiles(NamedTuple):
     mapping: torch.Tensor
     residual: torch.Tensor
     tile_rows: torch.Tensor
+    empty_rows: torch.Tensor
 
     def to(self, device):
         return SpMMTiles(*(tensor.to(device) for tensor in self))
@@ -102,7 +103,18 @@ def make_spmm_tiles(offsets, columns, *, minimum=0.25, cluster=False, compact=Fa
                      torch.from_numpy(np.asarray(neighbors, dtype=np.int32).reshape(-1, 64)),
                      torch.from_numpy(np.asarray(maps, dtype=mapping_dtype).reshape(-1, 16, 64)),
                      torch.from_numpy(residual),
-                     torch.from_numpy(np.asarray(tile_rows, dtype=np.int32).reshape(-1, 16)))
+                     torch.from_numpy(np.asarray(tile_rows, dtype=np.int32).reshape(-1, 16)),
+                     torch.empty(0, dtype=torch.int32))
+
+
+def group_empty_spmm_rows(offsets, plan):
+    """Split the residual rows of a matching CPU plan into compute and fill."""
+    if (offsets.device.type != "cpu" or offsets.dtype != torch.int32 or offsets.ndim != 1
+            or plan.residual.device.type != "cpu"):
+        raise ValueError("Expected CPU CSR offsets and a matching CPU SpMM plan")
+    empty = offsets[plan.residual] == offsets[plan.residual + 1]
+    return plan._replace(residual=plan.residual[~empty],
+                         empty_rows=torch.cat((plan.empty_rows, plan.residual[empty])))
 
 
 @triton.jit
@@ -152,7 +164,8 @@ def prepare_spmm_weights(offsets, values, plan):
 @triton.jit
 def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                   residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None, COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False,
-                  ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False):
+                  ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False,
+                  empty_rows=None, empty_count=0, residual_count=0):
     pid = tl.program_id(0)
     if ONLY_TILES or (not ONLY_RESIDUAL and pid < tile_count):
         dense_tile = pid.to(tl.int64)
@@ -180,9 +193,14 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
         tl.store(out + out_row[:, None] * N + n[None, :], result,
                  (out_row[:, None] >= 0) & (out_row[:, None] < M) & (n[None, :] < N))
     else:
-        tile = (pid - tile_count) * tl.cdiv(N, 64) + tl.program_id(1)
-        _compute_spmm_tile(tile, offsets, cols, values, dense, out, None, residual, N,
-                           N, 64, 8, 0, True)
+        index = pid - tile_count
+        if empty_rows is not None and index >= residual_count:
+            fill = (index - residual_count) * tl.cdiv(N, 64) + tl.program_id(1)
+            _store_spmm_zeros(fill, out, empty_rows, empty_count, N, 16, 64)
+        else:
+            tile = index * tl.cdiv(N, 64) + tl.program_id(1)
+            _compute_spmm_tile(tile, offsets, cols, values, dense, out, None, residual, N,
+                               N, 64, 8, 0, True)
 
 
 def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None):
@@ -200,7 +218,7 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
             or dense.dtype not in (torch.float16, torch.bfloat16) or values.dtype != dense.dtype
             or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values, dense, *plan))
             or plan.mapping.dtype not in (torch.int32, torch.int8, values.dtype)
-            or any(t.dtype != torch.int32 for t in (plan.bases, plan.neighbors, plan.residual, plan.tile_rows))):
+            or any(t.dtype != torch.int32 for t in (plan.bases, plan.neighbors, plan.residual, plan.tile_rows, plan.empty_rows))):
         raise ValueError("Expected contiguous CUDA CSR inputs, low-precision operands and a matching plan")
     if type(num_warps) is not int or num_warps not in (2, 4):
         raise ValueError("Expected two or four warps")
@@ -208,7 +226,7 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
         raise ValueError("Expected one, two or four residual warps")
     rows, width = offsets.numel() - 1, dense.shape[1]
     windows = plan.bases.numel()
-    if (plan.bases.ndim != 1 or plan.residual.ndim != 1
+    if (plan.bases.ndim != 1 or plan.residual.ndim != 1 or plan.empty_rows.ndim != 1
             or plan.neighbors.shape != (windows, 64) or plan.mapping.shape != (windows, 16, 64)
             or plan.tile_rows.shape not in ((0, 16), (windows, 16))
             or triton.cdiv(width, 64) > 65535):
@@ -217,22 +235,27 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     if result.numel():
         channels = triton.cdiv(width, 64)
         residual = plan.residual.numel()
+        empty = plan.empty_rows.numel()
+        fill = triton.cdiv(empty, 16)
+        empty_rows = plan.empty_rows if empty else None
         operands = (offsets, columns, values, dense, result, plan.bases, plan.neighbors,
                     plan.mapping, plan.residual)
         layout = (rows, width, plan.tile_rows if plan.tile_rows.numel() else None,
                   plan.mapping.dtype == torch.int8, plan.mapping.dtype == values.dtype)
         with torch.cuda.device(dense.device):
             if residual_warps is None:
-                _hybrid_spmm[(windows + residual, channels)](
-                    *operands, windows, *layout, num_warps=num_warps,
+                _hybrid_spmm[(windows + residual + fill, channels)](
+                    *operands, windows, *layout, empty_rows=empty_rows,
+                    empty_count=empty, residual_count=residual, num_warps=num_warps,
                 )
             else:
                 if windows:
                     _hybrid_spmm[(windows, channels)](
                         *operands, windows, *layout, ONLY_TILES=True, num_warps=num_warps,
                     )
-                if residual:
-                    _hybrid_spmm[(residual, channels)](
-                        *operands, 0, *layout, ONLY_RESIDUAL=True, num_warps=residual_warps,
+                if residual or fill:
+                    _hybrid_spmm[(residual + fill, channels)](
+                        *operands, 0, *layout, ONLY_RESIDUAL=True, empty_rows=empty_rows,
+                        empty_count=empty, residual_count=residual, num_warps=residual_warps,
                     )
     return result

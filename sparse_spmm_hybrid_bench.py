@@ -11,7 +11,7 @@ import torch
 
 from grouped_gemm_schedule_bench import capture, sample
 from sparse_spmm import csr_spmm
-from sparse_spmm_hybrid import hybrid_spmm, make_spmm_tiles, prepare_spmm_weights
+from sparse_spmm_hybrid import group_empty_spmm_rows, hybrid_spmm, make_spmm_tiles, prepare_spmm_weights
 from sparse_spmm_locality_bench import load_matrix
 
 
@@ -23,9 +23,12 @@ def main():
     parser.add_argument("--phase", type=int, default=1)
     parser.add_argument("--width", type=int, default=64)
     split_configs = {"split-2-1": (2, 1), "split-2-2": (2, 2), "split-4-1": (4, 1), "split-4-2": (4, 2)}
+    fill_configs = {"fill-2": (2, None), "fill-4": (4, None), "fill-split-4-1": (4, 1)}
+    fill_controls = ("fill-csr-half", "fill-csr-fp32")
+    parser.add_argument("--fill-sweep", action="store_true")
     parser.add_argument("--split-sweep", action="store_true")
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -57,11 +60,22 @@ def main():
         ("cluster", 0.25, False), ("cluster-low", 0.125, False), ("cluster-compact", 0.125, True),
     ):
         started = perf_counter()
-        plans[name] = make_spmm_tiles(offsets, columns, minimum=minimum, cluster=True, compact=compact).to("cuda")
+        cpu_plan = make_spmm_tiles(offsets, columns, minimum=minimum, cluster=True, compact=compact)
+        plans[name] = cpu_plan.to("cuda")
         torch.cuda.synchronize()
         plan_us[name] = (perf_counter() - started) * 1e6
     if args.matrix is None:
         assert plan.bases.numel() and plan.residual.numel()
+    fill_plan = None
+    fill_prepare_us = None
+    if args.fill_sweep or args.profile in (*fill_configs, *fill_controls):
+        started = perf_counter()
+        fill_plan = group_empty_spmm_rows(offsets, cpu_plan).to("cuda")
+        torch.cuda.synchronize()
+        fill_prepare_us = (perf_counter() - started) * 1e6
+        degrees = offsets.diff()
+        active = torch.nonzero(degrees, as_tuple=True)[0].int().cuda()
+        empty = torch.nonzero(degrees == 0, as_tuple=True)[0].int().cuda()
     offsets, columns = offsets.cuda(), columns.cuda()
     compact_plan = plans["cluster-compact"]
     prepare = lambda: prepare_spmm_weights(offsets, values, compact_plan)
@@ -90,10 +104,21 @@ def main():
         "csr2": lambda: csr_spmm(offsets, columns, values32, dense32, num_warps=2),
         "torch-csr": lambda: matrix @ dense32,
     }
-    if args.split_sweep or args.profile in split_configs:
+    if args.split_sweep or fill_plan is not None or args.profile in split_configs:
         for name, (tc, csr) in split_configs.items():
             methods[name] = lambda tc=tc, csr=csr: hybrid_spmm(
                 offsets, columns, values, dense, compact_plan, num_warps=tc, residual_warps=csr,
+            )
+    if fill_plan is not None:
+        fill_csr = csr_plan._replace(residual=active, empty_rows=empty)
+        methods["fill-csr-half"] = lambda: hybrid_spmm(offsets, columns, values, dense, fill_csr, num_warps=2)
+        methods["fill-csr-fp32"] = lambda: csr_spmm(
+            offsets, columns, values32, dense32, active_rows=active, empty_rows=empty,
+            fuse_empty=True, num_warps=2,
+        )
+        for name, (tc, csr) in fill_configs.items():
+            methods[name] = lambda tc=tc, csr=csr: hybrid_spmm(
+                offsets, columns, values, dense, fill_plan, num_warps=tc, residual_warps=csr,
             )
     expected = methods["torch-csr"]()
     max_error = {}
@@ -118,6 +143,10 @@ def main():
             "weight_bytes": prepared_plan.mapping.numel() * prepared_plan.mapping.element_size(),
             "warm_prepare_us": pack_us,
         },
+        "empty_fill_plan": {
+            "empty_rows": fill_plan.empty_rows.numel(), "active_residual_rows": fill_plan.residual.numel(),
+            "bytes": sum(t.numel() * t.element_size() for t in fill_plan), "prepare_us": fill_prepare_us,
+        } if fill_plan is not None else None,
         "profile": args.profile, "graph_profile": args.graph_profile,
     }, indent=2) + "\n")
     if args.profile:
