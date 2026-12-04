@@ -1,0 +1,290 @@
+[
+  {
+    "mode": "int8",
+    "prompt_offset": 0,
+    "prompt_tokens": 128,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 0,
+    "prompt_tokens": 128,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 0,
+    "prompt_tokens": 128,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 4096,
+    "prompt_tokens": 128,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 4096,
+    "prompt_tokens": 128,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 4096,
+    "prompt_tokens": 128,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 8192,
+    "prompt_tokens": 128,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 8192,
+    "prompt_tokens": 128,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 8192,
+    "prompt_tokens": 128,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 12288,
+    "prompt_tokens": 128,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 12288,
+    "prompt_tokens": 128,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 12288,
+    "prompt_tokens": 128,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 0,
+    "prompt_tokens": 512,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 0,
+    "prompt_tokens": 512,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 0,
+    "prompt_tokens": 512,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 4096,
+    "prompt_tokens": 512,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 4096,
+    "prompt_tokens": 512,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 4096,
+    "prompt_tokens": 512,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 8192,
+    "prompt_tokens": 512,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 8192,
+    "prompt_tokens": 512,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 8192,
+    "prompt_tokens": 512,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 12288,
+    "prompt_tokens": 512,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 12288,
+    "prompt_tokens": 512,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 12288,
+    "prompt_tokens": 512,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 0,
+    "prompt_tokens": 2048,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 0,
+    "prompt_tokens": 2048,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 0,
+    "prompt_tokens": 2048,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 4096,
+    "prompt_tokens": 2048,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 4096,
+    "prompt_tokens": 2048,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 4096,
+    "prompt_tokens": 2048,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 8192,
+    "prompt_tokens": 2048,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 8192,
+    "prompt_tokens": 2048,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 8192,
+    "prompt_tokens": 2048,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  },
+  {
+    "mode": "int8",
+    "prompt_offset": 12288,
+    "prompt_tokens": 2048,
+    "grouped_routes": 24,
+    "reduction_projections": 0,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv",
+    "prompt_offset": 12288,
+    "prompt_tokens": 2048,
+    "grouped_routes": 0,
+    "reduction_projections": 48,
+    "ordered_projections": 0
+  },
+  {
+    "mode": "gemv-ordered",
+    "prompt_offset": 12288,
+    "prompt_tokens": 2048,
+    "grouped_routes": 0,
+    "reduction_projections": 0,
+    "ordered_projections": 48
+  }
+]

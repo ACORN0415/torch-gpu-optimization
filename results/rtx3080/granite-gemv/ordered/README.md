@@ -13,3 +13,5 @@ Ordered GEMV matched all twelve greedy continuations and had zero measured logit
 Use the pinned Granite inputs and dependency setup in the [main README](../../../../README.md#real-granite-moe-checkpoint-validation). Run `granite_decode_bench.py` with `--ordered-gemv --greedy --greedy-tokens 128 --quality-tokens 128`.
 
 [Environment and input hashes](environment.json) · [Latency](latency.csv) · [Greedy continuations](greedy.json) · [Teacher-forced quality](quality.json)
+
+A dispatch audit reran the same 12 prompts with `--ordered-gemv --repeats 1`. For each prompt, an untimed cached step recorded 24 grouped routes for the baseline, 48 reduction GEMV projections for reduction mode, and 48 ordered GEMV projections for ordered mode. Both GEMV modes recorded zero grouped routes. The historical 1,536-position logit comparison includes 12 shared grouped-prefill positions and 1,524 cached decode positions. [Dispatch counts](dispatch-audit/dispatch.json) · [Audit environment](dispatch-audit/environment.json)
