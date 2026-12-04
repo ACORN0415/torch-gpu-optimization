@@ -1,0 +1,142 @@
+"""Evaluate Granite with INT8 query and attention output projections."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import pyarrow.parquet as pq
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from granite_dense_int8_bench import CALIBRATION, HELD_OUT, WINDOW
+from granite_model_bench import evaluate, measure
+from granite_prepare import benchmark_provenance
+from linear_int8 import linear_int8, quantize_rows_int8
+from linear_int8_dynamic_bench import torch_quantize
+
+
+class Int8Projection(torch.nn.Module):
+    def __init__(self, weight, peak=None):
+        super().__init__()
+        if peak is not None:
+            w32 = weight.float()
+            factor = peak.clamp_min(1e-5).sqrt() / w32.abs().amax(0).clamp_min(1e-5).sqrt()
+            inverse = factor.reciprocal()
+            weight = w32 * factor
+        else:
+            inverse = None
+        q, scale = torch_quantize(weight)
+        self.register_buffer("weight", q)
+        self.register_buffer("weight_scale", scale)
+        self.register_buffer("inverse", inverse)
+        self.register_buffer("bias", torch.zeros(q.shape[0], device=q.device))
+
+    def forward(self, x):
+        flat = x.reshape(-1, x.shape[-1]).contiguous()
+        q, s = quantize_rows_int8(flat, inverse_channel_scale=self.inverse)
+        tile = (16, 64, 64) if flat.shape[0] <= 16 else (64, 64, 64)
+        out = linear_int8(q, self.weight, s, self.weight_scale, self.bias, tile=tile)
+        return out.reshape(*x.shape[:-1], self.weight.shape[0])
+
+
+def projections(model):
+    return [(f"{index}.{name}", layer.self_attn, name)
+            for index, layer in enumerate(model.model.layers)
+            for name in ("q_proj", "o_proj")]
+
+
+def calibrate(model, ids, targets):
+    maxima, hooks = {}, []
+
+    def collect(key):
+        def hook(_module, args):
+            x = args[0].reshape(-1, args[0].shape[-1]).float()
+            peak = x.abs().amax(0)
+            maxima[key] = torch.maximum(maxima[key], peak) if key in maxima else peak
+        return hook
+
+    try:
+        for key, owner, name in targets:
+            hooks.append(getattr(owner, name).register_forward_pre_hook(collect(key)))
+        for offset in CALIBRATION:
+            model(input_ids=ids[offset:offset + WINDOW].unsqueeze(0), use_cache=False, logits_to_keep=1)
+    finally:
+        for hook in hooks:
+            hook.remove()
+    if len(maxima) != len(targets):
+        raise RuntimeError("Some projections were not observed during calibration")
+    return maxima
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--corpus", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--mode", required=True, choices=("bf16", "rowwise", "smooth"))
+    parser.add_argument("--profile", action="store_true")
+    args = parser.parse_args()
+    torch.set_num_threads(2)
+    torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
+    tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
+    texts = pq.read_table(args.corpus, columns=["text"])["text"].to_pylist()
+    tokens = tokenizer("\n".join(t for t in texts if t), add_special_tokens=False, verbose=False)["input_ids"]
+    if len(tokens) < max(HELD_OUT) + 4 * WINDOW + 1:
+        raise ValueError("Corpus is shorter than the requested test windows")
+    ids = torch.tensor(tokens, device="cuda")
+    model = AutoModelForCausalLM.from_pretrained(
+        args.model, dtype=torch.bfloat16, local_files_only=True, attn_implementation="sdpa").eval().cuda()
+    targets = projections(model)
+    maxima = calibrate(model, ids, targets) if args.mode == "smooth" else {}
+    if args.mode != "bf16":
+        for key, owner, name in targets:
+            module = getattr(owner, name)
+            if module.bias is not None:
+                raise ValueError("Expected bias-free Granite attention projections")
+            setattr(owner, name, Int8Projection(module.weight, maxima.get(key)))
+        del module
+    del maxima
+    torch.cuda.empty_cache()
+    args.out.mkdir(parents=True, exist_ok=True)
+    environment = benchmark_provenance(args.model, args.corpus)
+    environment.update(mode=args.mode, torch=str(torch.__version__),
+                       token_sha256=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
+                       calibration_offsets=CALIBRATION, held_out_offsets=HELD_OUT,
+                       num_projections=len(targets), dtype="bfloat16", attention="sdpa")
+    (args.out / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
+
+    def forward(x):
+        return model(input_ids=x, use_cache=False, logits_to_keep=1).logits
+
+    if args.profile:
+        x = ids[HELD_OUT[0]:HELD_OUT[0] + WINDOW].unsqueeze(0)
+        forward(x)
+        torch.cuda.synchronize()
+        torch.cuda.profiler.start()
+        try:
+            for _ in range(5):
+                forward(x)
+            torch.cuda.synchronize()
+        finally:
+            torch.cuda.profiler.stop()
+        return
+    results = dict(quality={}, latency={}, generated={})
+    for offset in HELD_OUT:
+        corpus = ids[offset:offset + 4 * WINDOW + 1]
+        results["quality"][offset] = evaluate(model, corpus, 4, WINDOW)
+        results["latency"][offset] = {}
+        for length in (16, 128, WINDOW):
+            x = corpus[:length].unsqueeze(0)
+            _, stats = measure(lambda: forward(x), 9)
+            results["latency"][offset][length] = stats
+        generation = model.generate(corpus[:128].unsqueeze(0), do_sample=False,
+                                    max_new_tokens=32, min_new_tokens=32, use_cache=True)
+        results["generated"][offset] = generation[0, 128:].tolist()
+        print(args.mode, offset, results["quality"][offset]["perplexity"], flush=True)
+    (args.out / "metrics.json").write_text(json.dumps(results, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
