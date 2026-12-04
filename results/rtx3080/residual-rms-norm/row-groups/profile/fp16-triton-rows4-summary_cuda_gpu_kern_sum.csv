@@ -1,0 +1,2 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+100.0,67621,32,2113.2,1888.0,1888,5921,785.1,_rms_norm_group

@@ -44,3 +44,5 @@ At 16 × 4096, the prepared path cut synchronized eager time by about 69% agains
 [Nsight Systems](profile/) captured 32 FP16 calls at 16 × 4096. The prepared and compiled methods each launched one kernel per call, with medians of 2.24 and 2.27 µs. The explicit torch out path launched ten kernels. The representative prepared path uses no extra staging tensors. The explicit PyTorch out path reserves about 640 KiB of staging in this shape, in addition to both outputs.
 
 The [legacy norm check](granite-check.log) passed, and a [direct comparison with the prior implementation](granite-legacy-direct.log) matched both Granite expert outputs bit for bit, including deliberately cancellation-heavy inputs. The [expert check](granite-expert-check.log) separately shows existing cancellation differences versus summing experts in PyTorch first.
+
+[Grouping short rows per CUDA program](row-groups/)
