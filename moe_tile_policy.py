@@ -9,7 +9,7 @@ def select_int8_tile(device_name, tokens, experts, hidden, intermediate, top_k):
     """Select a 3080/4090 tile for the measured shape, or preserve the default."""
     if (device_name == "NVIDIA GeForce RTX 3080"
             and (experts, hidden, intermediate, top_k) == (32, 1024, 512, 8)
-            and tokens in (576, 640, 704)):
+            and tokens == 704):
         return dict(GRANITE_3080_TILE)
     if (device_name not in ("NVIDIA GeForce RTX 3080", "NVIDIA GeForce RTX 4090")
             or (experts, hidden, intermediate) != (32, 512, 1024)
