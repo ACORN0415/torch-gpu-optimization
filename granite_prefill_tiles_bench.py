@@ -17,7 +17,7 @@ from granite_model_bench import ProjectExperts
 from granite_prepare import benchmark_provenance
 from moe_forward import moe_forward
 from moe_int8_tile_tune import config, inputs, TILES
-from moe_quantization import quantize_expert_weights
+from moe_quantization import pack_int4_expert_weights, quantize_expert_weights
 
 
 LENGTHS = (128, 512, 2048)
@@ -27,16 +27,21 @@ TILE_OPTIONS = {"default": (None, None), "auto": (None, None),
                 **{f"tile-{index}": (config(TILES[index]), None) for index in TILE_INDICES},
                 "tile-8-down": (config(TILES[0]), config(TILES[8])),
                 "tile-9-down": (config(TILES[0]), config(TILES[9])),
-                "tile-9-up": (config(TILES[9]), config(TILES[0]))}
+                "tile-9-up": (config(TILES[9]), config(TILES[0])),
+                "tile-32x64x64": (config((32, 64, 64, 4, 2, 1)), None),
+                "tile-64x128x64": (config((64, 128, 64, 4, 2, 1)), None)}
 
 
 class PrefillExperts(ProjectExperts):
     def forward(self, hidden_states, expert_ids, probabilities):
         config_up, config_down = TILE_OPTIONS[self.mode]
+        if self.up_group:
+            config_down = config(TILES[0])
         return moe_forward(hidden_states, self.up, self.down, expert_ids, probabilities,
                            fused_swiglu=True, route_kernel_sort=True,
                            weight_scales=(self.up_scale, self.down_scale),
-                           auto_int8_tiles=self.mode == "auto", config=config_up, down_config=config_down)
+                           auto_int8_tiles=self.mode == "auto", config=config_up, down_config=config_down,
+                           int4_group=self.up_group, down_int4_group=self.down_group)
 
 
 def compare(methods, repeats, clock, phase):
@@ -73,7 +78,8 @@ def graph_clock(methods):
 def synthetic(out, args):
     for experts, hidden, intermediate, top_k in ((32, 512, 1024, 4), (32, 1024, 512, 8)):
         torch.manual_seed(751)
-        up, up_scale = quantize_expert_weights(
+        pack_up = pack_int4_expert_weights if args.int4_up else quantize_expert_weights
+        up, up_scale = pack_up(
             (torch.randn(experts, intermediate * 2, hidden, device="cuda", dtype=torch.float16)
              * hidden**-0.5).transpose(-1, -2))
         down, down_scale = quantize_expert_weights(
@@ -86,7 +92,8 @@ def synthetic(out, args):
                     name: partial(moe_forward, a, up, down, ids, p, fused_swiglu=True,
                                   route_kernel_sort=True, weight_scales=(up_scale, down_scale),
                                   auto_int8_tiles=name == "auto", config=TILE_OPTIONS[name][0],
-                                  down_config=TILE_OPTIONS[name][1])
+                                  down_config=config(TILES[0]) if args.int4_up else TILE_OPTIONS[name][1],
+                                  int4_group=64 if args.int4_up else 0, down_int4_group=0)
                     for name in ("default", "auto", *args.tiles)
                 }
                 expected = methods["default"]()
@@ -111,7 +118,7 @@ def real(args, latency, quality):
     experts = []
     for layer in model.model.layers:
         moe = layer.block_sparse_moe
-        moe.experts = PrefillExperts(moe.experts, "int8")
+        moe.experts = PrefillExperts(moe.experts, "int4-up" if args.int4_up else "int8")
         experts.append(moe.experts)
     model.cuda()
     texts = pq.read_table(args.corpus, columns=["text"])["text"].to_pylist()
@@ -123,7 +130,7 @@ def real(args, latency, quality):
     metadata = benchmark_provenance(args.model, args.corpus)
     metadata.update(device=torch.cuda.get_device_name(), torch=str(torch.__version__), tiles=TILE_OPTIONS,
                     repeats=args.repeats, phase=args.phase, lengths=args.lengths, offsets=args.offsets,
-                    selected_tiles=args.tiles,
+                    selected_tiles=args.tiles, int4_up=args.int4_up,
                     corpus_token_hash=hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest())
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
@@ -168,6 +175,8 @@ def main():
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--tiles", nargs="+", choices=tuple(TILE_OPTIONS)[2:],
                         default=[f"tile-{index}" for index in TILE_INDICES])
+    parser.add_argument("--int4-up", action="store_true",
+                        help="Pack gate/up as INT4 group 64 and keep the down projection on the reference INT8 tile.")
     parser.add_argument("--lengths", type=int, nargs="+", default=LENGTHS)
     parser.add_argument("--offsets", type=int, nargs="+", default=OFFSETS)
     args = parser.parse_args()
