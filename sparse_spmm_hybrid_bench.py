@@ -25,10 +25,13 @@ def main():
     split_configs = {"split-2-1": (2, 1), "split-2-2": (2, 2), "split-4-1": (4, 1), "split-4-2": (4, 2)}
     fill_configs = {"fill-2": (2, None), "fill-4": (4, None), "fill-split-4-1": (4, 1)}
     fill_controls = ("fill-csr-half", "fill-csr-fp32")
+    channel_configs = {f"fill-w{warps}-n{tile}": (warps, tile)
+                       for warps in (2, 4) for tile in (16, 32, 128)}
+    parser.add_argument("--channel-sweep", action="store_true")
     parser.add_argument("--fill-sweep", action="store_true")
     parser.add_argument("--split-sweep", action="store_true")
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -66,9 +69,10 @@ def main():
         plan_us[name] = (perf_counter() - started) * 1e6
     if args.matrix is None:
         assert plan.bases.numel() and plan.residual.numel()
+    channel_sweep = args.channel_sweep or args.profile in channel_configs
     fill_plan = None
     fill_prepare_us = None
-    if args.fill_sweep or args.profile in (*fill_configs, *fill_controls):
+    if channel_sweep or args.fill_sweep or args.profile in (*fill_configs, *fill_controls):
         started = perf_counter()
         fill_plan = group_empty_spmm_rows(offsets, cpu_plan).to("cuda")
         torch.cuda.synchronize()
@@ -119,6 +123,11 @@ def main():
         for name, (tc, csr) in fill_configs.items():
             methods[name] = lambda tc=tc, csr=csr: hybrid_spmm(
                 offsets, columns, values, dense, fill_plan, num_warps=tc, residual_warps=csr,
+            )
+    if channel_sweep:
+        for name, (warps, tile) in channel_configs.items():
+            methods[name] = lambda warps=warps, tile=tile: hybrid_spmm(
+                offsets, columns, values, dense, fill_plan, num_warps=warps, block_n=tile,
             )
     expected = methods["torch-csr"]()
     max_error = {}
