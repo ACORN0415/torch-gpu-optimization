@@ -1,0 +1,48 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "phase": 1,
+  "commit": "82574bc26566935c0653a9128369dc498aa1dd8a",
+  "shape": [
+    10974,
+    10974
+  ],
+  "nnz": 428650,
+  "matrix": "bcsstk17.tar.gz",
+  "width": 137,
+  "peak_tensor_bytes": {
+    "direct-bf16": 9668096,
+    "cast-bf16": 9668096,
+    "pitched-bf16": 9668096,
+    "torch-fp32": 18185216
+  },
+  "parity": {
+    "direct-bf16": {
+      "max_abs_vs_rounded_torch": 0.002716064453125,
+      "max_abs_vs_fp32_chain": 0.028064727783203125,
+      "rmse_vs_fp32_chain": 0.0008291733684018254,
+      "unequal_vs_separate_cast": 0
+    },
+    "cast-bf16": {
+      "max_abs_vs_rounded_torch": 0.002716064453125,
+      "max_abs_vs_fp32_chain": 0.028064727783203125,
+      "rmse_vs_fp32_chain": 0.0008291733684018254,
+      "unequal_vs_separate_cast": 0
+    },
+    "pitched-bf16": {
+      "max_abs_vs_rounded_torch": 0.002716064453125,
+      "max_abs_vs_fp32_chain": 0.028064727783203125,
+      "rmse_vs_fp32_chain": 0.0008291733684018254,
+      "unequal_vs_separate_cast": 1139
+    },
+    "torch-fp32": {
+      "max_abs_vs_rounded_torch": 0.028064727783203125,
+      "max_abs_vs_fp32_chain": 4.76837158203125e-07,
+      "rmse_vs_fp32_chain": 1.5452474855237597e-08,
+      "unequal_vs_separate_cast": 744471
+    }
+  },
+  "profile": null,
+  "hidden_bit_differences_vs_separate_cast": 0,
+  "pitched_stride": 144
+}
