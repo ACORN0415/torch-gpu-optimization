@@ -140,9 +140,12 @@ def main():
                     degrees[rows - empty_count:] = 0
                 offsets_cpu = torch.cat((degrees.new_zeros(1), degrees.cumsum(0, dtype=torch.int32)))
                 indices = make_input(rows, columns, False, 120 + args.phase)
-                cols_cpu = indices[degrees > 0].flatten()
+                # Keep the active rows' values and columns in the same order
+                # so only their output row positions differ across layouts.
+                active_count = rows - empty_count
+                cols_cpu = indices[:active_count].flatten()
                 value_rng = torch.Generator().manual_seed(215 + args.phase)
-                values = (torch.rand(indices.shape, generator=value_rng)[degrees > 0].flatten() - 0.5).cuda()
+                values = (torch.rand((active_count, indices.shape[1]), generator=value_rng).flatten() - 0.5).cuda()
                 offsets, cols = offsets_cpu.cuda(), cols_cpu.cuda()
                 pattern = f"empty-{percent}" if layout == "random" else f"tail-{percent}"
             else:
