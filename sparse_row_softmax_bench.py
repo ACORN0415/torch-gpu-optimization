@@ -55,6 +55,12 @@ ATTENTION_QK_TILES = {
 }
 
 
+ATTENTION_ONLINE = {
+    f"attention-online{edges}-qk{k}": (edges, k)
+    for edges in (32, 64, 128) for k in (16, 32)
+}
+
+
 def expected_probabilities(a, b, rows, cols, degrees):
     if not cols.numel():
         return torch.empty_like(cols, dtype=torch.float32)
@@ -205,14 +211,47 @@ def check_attention_packing():
     print("Packed attention replay, partial bands, mixed degree and empty rows passed", flush=True)
 
 
+def check_online_attention():
+    lengths = (0, 1, 17, 65, 513, 0)
+    cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
+    plan = make_row_buckets(cpu).to("cuda")
+    offsets = cpu.cuda()
+    columns = torch.arange(sum(lengths), device="cuda", dtype=torch.int32)
+    a = torch.randn((len(lengths), 65), device="cuda", dtype=torch.float16) * 3
+    b = torch.randn((len(columns), 65), device="cuda", dtype=torch.float16) * 3
+    values = torch.randn((len(columns), 67), device="cuda")
+    empty = torch.tensor((0, 5), device="cuda", dtype=torch.int32)
+
+    def run():
+        return sampled_csr_attention(a, b, values, offsets, columns, plan,
+                                     empty_rows=empty, rows_per_cta=4, block_qk=16,
+                                     block_v=16, online_edges=32)
+
+    run()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        actual = run()
+    b.mul_(0.5)
+    values.add_(0.25)
+    actual.fill_(float("nan"))
+    graph.replay()
+    rows = torch.arange(len(lengths), device="cuda").repeat_interleave(offsets.diff())
+    weights = expected_probabilities(a, b, rows, columns, offsets.diff())
+    expected = torch.segment_reduce(weights.double()[:, None] * values.double(),
+                                    "sum", lengths=offsets.diff()).float()
+    torch.testing.assert_close(actual, expected, atol=5e-6, rtol=2e-5)
+    print("Online attention replay, long and partial rows, odd widths and empty fill passed", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES))
+    parser.add_argument("--profile", choices=(*METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
+    parser.add_argument("--attention-online-sweep", action="store_true")
     parser.add_argument("--attention-qk-sweep", action="store_true")
     parser.add_argument("--attention-pack-limit-sweep", action="store_true")
     parser.add_argument("--attention-pack-sweep", action="store_true")
@@ -226,14 +265,15 @@ def main():
         parser.error("--value-width must be positive")
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
     split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
-    qk_sweep = args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES
+    online_sweep = args.attention_online_sweep or args.profile in ATTENTION_ONLINE
+    qk_sweep = online_sweep or args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES
     pack_limits = args.attention_pack_limit_sweep or args.profile in ATTENTION_PACK_LIMITS
     pack_sweep = pack_limits or args.attention_pack_sweep or args.profile in ATTENTION_PACKS
     packs = {**ATTENTION_PACKS, **ATTENTION_PACK_LIMITS} if pack_limits else ATTENTION_PACKS
     if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
     attention = args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
-    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES):
+    if attention and args.profile and args.profile not in (*ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -326,12 +366,25 @@ def main():
                 k, min(tile, triton.next_power_of_2(args.value_width)),
             ) <= 32768
         } if qk_sweep else {}
-        if qk_sweep and not qk_tiles:
+        if qk_sweep and not qk_tiles and not online_sweep:
             parser.error("No QK candidate fits the fused attention tile limit")
         for name, (k, warps, tile, degree) in qk_tiles.items():
             methods[name] = lambda k=k, warps=warps, tile=tile, degree=degree: sampled_csr_attention(
                 a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
                 num_warps=warps, block_v=tile, rows_per_cta=4, pack_degree=degree, block_qk=k,
+            )
+        online_tiles = {
+            name: (edges, k)
+            for name, (edges, k) in ATTENTION_ONLINE.items()
+            if edges < triton.next_power_of_2(max(1, maximum))
+        } if online_sweep else {}
+        if online_sweep and not online_tiles:
+            parser.error("The maximum degree does not require online softmax")
+        for name, (edges, k) in online_tiles.items():
+            methods[name] = lambda edges=edges, k=k: sampled_csr_attention(
+                a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64,
+                block_qk=k, online_edges=edges,
             )
         if qk_sweep and args.profile and args.profile not in methods:
             parser.error("The requested QK variant exceeds the fused attention tile limit")
@@ -342,6 +395,7 @@ def main():
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
                     for name, (warps, tile) in ATTENTION_TILES.items()
                 } if tile_sweep else {},
+                attention_online_tiles=online_tiles if attention else {},
                 attention_qk_tiles=qk_tiles if attention else {},
                 attention_packs=packs if pack_sweep else {},
                 attention_splits={

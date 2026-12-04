@@ -122,10 +122,43 @@ def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
 
 
 @triton.jit
+def _write_online_row(a, b, v, cols, out, row, start, stop,
+                      E: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
+                      N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr):
+    offsets = tl.arange(0, E)
+    lanes = tl.arange(0, V)
+    maximum = tl.full((), -float("inf"), tl.float32)
+    denominator = tl.full((), 0, tl.float32)
+    numerator = tl.full((V,), 0, tl.float32)
+    for first in tl.range(start, stop, E, loop_unroll_factor=1):
+        edge = first + offsets
+        valid = edge < stop
+        col = tl.load(cols + edge, valid, 0).to(tl.int64)
+        score = tl.full((E,), 0, tl.float32)
+        for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
+            feature = block * F + tl.arange(0, F)
+            query = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
+            keys = tl.load(b + col[:, None] * K + feature[None, :],
+                           valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
+            score += tl.sum(query[None, :] * keys, axis=1)
+        score = tl.where(valid, score * SCALE, -float("inf"))
+        next_maximum = tl.maximum(maximum, tl.max(score, axis=0))
+        correction = tl.exp(maximum - next_maximum)
+        weights = tl.exp(score - next_maximum)
+        values = tl.load(v + col[:, None] * N + lanes[None, :],
+                         valid[:, None] & (lanes[None, :] < N), 0)
+        numerator = correction * numerator + tl.sum(weights[:, None] * values, axis=0)
+        denominator = correction * denominator + tl.sum(weights, axis=0)
+        maximum = next_maximum
+    tl.store(out + row * N + lanes, numerator / denominator, lanes < N)
+
+
+@triton.jit
 def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                       TILES: tl.constexpr, R: tl.constexpr, LIMIT: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
                       N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
-                      empty_rows, empty_count, active_grid):
+                      empty_rows, empty_count, active_grid,
+                      ONLINE: tl.constexpr = 0, FULL_V: tl.constexpr = 0):
     pid = tl.program_id(0)
     grid_begin = 0
     row_begin = 0
@@ -142,8 +175,12 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                 row = tl.load(row_ids + index).to(tl.int64)
                 start = tl.load(offsets + row).to(tl.int64)
                 stop = tl.load(offsets + row + 1).to(tl.int64)
-                _write_row(a, b, None, cols, out, row, start, stop, TILES[band],
-                           K, F, SCALE, True, v, N, V)
+                if ONLINE and TILES[band] > ONLINE:
+                    _write_online_row(a, b, v, cols, out, row, start, stop,
+                                      ONLINE, K, F, N, FULL_V, SCALE)
+                else:
+                    _write_row(a, b, None, cols, out, row, start, stop, TILES[band],
+                               K, F, SCALE, True, v, N, V)
         grid_begin = grid_end
         row_begin = row_end
     if empty_rows is not None:
@@ -287,7 +324,7 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
 
 
 def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None,
-                          rows_per_cta=1, pack_degree=16, block_qk=None):
+                          rows_per_cta=1, pack_degree=16, block_qk=None, online_edges=None):
     """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous FP32 and use the
@@ -303,6 +340,9 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     cannot be combined with split_degree. Large packed tiles retain one row
     per CTA. block_qk optionally bounds the feature tile. The kernel
     accumulates feature chunks in FP32 before normalizing each row.
+    online_edges optionally streams rows in larger degree bands with an
+    online softmax and a full-width value accumulator. It shares a launch
+    with ordinary short rows and cannot be combined with split_degree.
     This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True)
@@ -334,6 +374,10 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         raise ValueError("Choose either row packing or degree splitting")
     if block_qk is not None and (type(block_qk) is not int or block_qk not in (16, 32, 64)):
         raise ValueError("Expected a QK feature tile of 16, 32 or 64")
+    if online_edges is not None and (type(online_edges) is not int or online_edges not in (32, 64, 128)):
+        raise ValueError("Expected an online edge tile of 32, 64 or 128")
+    if online_edges is not None and split_degree is not None:
+        raise ValueError("Choose either online edges or degree splitting")
     width = values.shape[1]
     shape = (a.shape[0], width)
     if not width:
@@ -341,10 +385,15 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     feature_tile = triton.next_power_of_2(a.shape[1])
     if block_qk is not None:
         feature_tile = min(block_qk, feature_tile)
-    value_tile = triton.next_power_of_2(width)
+    full_value_tile = triton.next_power_of_2(width)
+    value_tile = full_value_tile
     if block_v is not None and triton.cdiv(width, block_v) <= 8:
         value_tile = min(block_v, value_tile)
-    if _row_tile(plan.max_degree, plan.nnz) * max(feature_tile, value_tile) > 32768:
+    degree_tile = _row_tile(plan.max_degree, plan.nnz)
+    online_tile = online_edges if online_edges is not None and degree_tile > online_edges else 0
+    tile_elements = (online_tile * max(feature_tile, full_value_tile) if online_tile
+                     else degree_tile * max(feature_tile, value_tile))
+    if tile_elements > 32768:
         probabilities = sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, single_launch=True)
         return csr_spmm(offsets, cols, probabilities, values)
     separate_fill = empty_rows is None and active_count != a.shape[0]
@@ -353,7 +402,11 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     empty_count = empty_rows.numel() if empty_rows is not None else 0
     zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
     pack_limit = min(pack_degree, 32768 // (rows_per_cta * max(feature_tile, value_tile)))
-    if rows_per_cta != 1 and plan.bands and plan.bands[0][0] <= pack_limit:
+    if rows_per_cta == 1:
+        pack_limit = 0
+    if online_tile:
+        pack_limit = min(pack_limit, online_tile)
+    if online_tile or (plan.bands and plan.bands[0][0] <= pack_limit):
         tiles, row_ends, grid_ends = [], [], []
         grid = 0
         for tile, begin, count in plan.bands:
@@ -367,7 +420,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                 a, b, values, offsets, cols, out, plan.row_ids, tuple(row_ends), tuple(grid_ends),
                 tuple(tiles), rows_per_cta, pack_limit, a.shape[1], feature_tile, width, value_tile,
                 a.shape[1]**-0.5, empty_rows if zero_tiles else None, empty_count, grid,
-                num_warps=num_warps,
+                online_tile, full_value_tile if online_tile else 0, num_warps=num_warps,
             )
         return out
     groups = ((plan.bands, num_warps),)
