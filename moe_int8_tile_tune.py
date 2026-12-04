@@ -1,5 +1,6 @@
 """Tune W8A16 expert tiles for short token batches and validate on held-out sizes."""
 
+import argparse
 import csv
 from functools import partial
 from importlib.metadata import version
@@ -7,8 +8,6 @@ from statistics import geometric_mean
 
 import torch
 from triton.runtime.errors import OutOfResources
-from vllm.model_executor.layers.fused_moe.config import int8_w8a16_moe_quant_config
-from vllm.model_executor.layers.fused_moe.fused_moe import fused_experts
 
 from grouped_gemm_bench import measure
 from moe_forward import moe_forward
@@ -17,12 +16,13 @@ from moe_route_bench import graph_times
 from moe_router_bench import GRAPH_CALLS, graph_batch
 
 
+RTX3080_TILE = (16, 128, 64, 4, 2, 1)
 TILES = (
     (64, 128, 32, 4, 3, 8),
     (16, 64, 32, 2, 3, 1),
     (16, 128, 32, 2, 3, 1),
     (16, 128, 32, 4, 3, 1),
-    (16, 128, 64, 4, 2, 1),
+    RTX3080_TILE,
     (16, 256, 32, 4, 3, 1),
     (16, 256, 64, 4, 2, 1),
     (32, 64, 32, 2, 3, 1),
@@ -74,9 +74,14 @@ def score_candidates(workloads, pairs, q1, q2, scales):
 
 @torch.no_grad()
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project-only", action="store_true", help="Run without the vLLM baseline.")
+    parser.add_argument("--compare-rtx3080-tiles", action="store_true",
+                        help="Validate the archived RTX 3080 configuration alongside the newly selected tiles.")
+    args = parser.parse_args()
     torch.manual_seed(401)
     torch.backends.cuda.matmul.allow_tf32 = False
-    print(version("vllm"), torch.__version__, torch.cuda.get_device_name(), flush=True)
+    print(torch.__version__, torch.cuda.get_device_name(), flush=True)
     experts, hidden, intermediate = 32, 512, 1024
     w1 = (torch.randn(experts, 2 * intermediate, hidden, device="cuda", dtype=torch.float16)
           * hidden**-0.5).transpose(-1, -2)
@@ -86,8 +91,13 @@ def main():
     q2, s2 = quantize_expert_weights(w2)
     del w1, w2
     scales = (s1, s2)
-    q1_vllm, q2_vllm = q1.transpose(-1, -2), q2.transpose(-1, -2)
-    quant = int8_w8a16_moe_quant_config(*scales)
+    if not args.project_only:
+        from vllm.model_executor.layers.fused_moe.config import int8_w8a16_moe_quant_config
+        from vllm.model_executor.layers.fused_moe.fused_moe import fused_experts
+
+        print("vLLM", version("vllm"), flush=True)
+        q1_vllm, q2_vllm = q1.transpose(-1, -2), q2.transpose(-1, -2)
+        quant = int8_w8a16_moe_quant_config(*scales)
     workloads = {name: inputs(64, 2, skew, 12, experts, hidden)
                  for name, skew in (("balanced", False), ("skewed", True))}
     default = TILES[0]
@@ -118,11 +128,19 @@ def main():
                     a, ids, p = inputs(tokens, k, skew, 60 + sample, experts, hidden)
                     kwargs = dict(fused_swiglu=True, route_kernel_sort=True, weight_scales=scales)
                     methods = {
-                        "vllm-default": lambda: fused_experts(a, q1_vllm, q2_vllm, p, ids, quant_config=quant),
                         "project-default": lambda: moe_forward(a, q1, q2, ids, p, **kwargs),
                         "project-tuned": lambda: moe_forward(
                             a, q1, q2, ids, p, **kwargs, config=config(chosen_up), down_config=config(chosen_down)),
                     }
+                    if args.compare_rtx3080_tiles:
+                        methods["project-rtx3080"] = lambda: moe_forward(
+                            a, q1, q2, ids, p, **kwargs,
+                            config=config(RTX3080_TILE), down_config=config(RTX3080_TILE))
+                    if not args.project_only:
+                        methods = {
+                            "vllm-default": lambda: fused_experts(a, q1_vllm, q2_vllm, p, ids, quant_config=quant),
+                            **methods,
+                        }
                     expected = methods["project-default"]()
                     for fn in methods.values():
                         for _ in range(3):
