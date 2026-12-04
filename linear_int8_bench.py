@@ -43,6 +43,22 @@ def compare(args):
         torch.testing.assert_close(linear_int8(*args, tile=tile), ref, atol=0, rtol=0)
 
 
+def check_graph():
+    a, w, sa, sw, bias = problem(3, 79, 73)
+    inputs = a, w, sa, sw, bias
+    linear_int8(*inputs)
+    torch.cuda.synchronize()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        actual = linear_int8(*inputs)
+    a.copy_(a.roll(1, dims=0))
+    sa.mul_(0.5)
+    bias.add_(0.25)
+    graph.replay()
+    expected = (int_mm(a, w).float() * sa[:, None] * sw[None, :] + bias).bfloat16()
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -54,6 +70,7 @@ def main():
     torch.manual_seed(923 + args.phase)
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     compare(problem(3, 79, 73))
+    check_graph()
     torch.cuda.synchronize()
     info = dict(device=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 phase=args.phase, reduced_precision_bf16=False, tiles=TILES,
@@ -77,7 +94,7 @@ def main():
             }
             methods.update({("triton", tile): lambda tile=tile: linear_int8(*inputs, tile=tile) for tile in TILES})
             if args.profile_method:
-                key = (args.profile_method, (32, 128, 64) if args.profile_method == "triton" else None)
+                key = (args.profile_method, (64, 128, 64) if args.profile_method == "triton" else None)
                 call = methods[key]
                 call()
                 torch.cuda.synchronize()

@@ -9,8 +9,10 @@ import triton.language as tl
 def _linear_int8(a, w, scale_a, scale_w, bias, out, M: tl.constexpr, N: tl.constexpr,
                  K: tl.constexpr, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
                  EXACT: tl.constexpr):
-    rows = tl.program_id(0).to(tl.int64) * BM + tl.arange(0, BM)
-    cols = tl.program_id(1).to(tl.int64) * BN + tl.arange(0, BN)
+    pid = tl.program_id(0).to(tl.int64)
+    col_tiles = tl.cdiv(N, BN)
+    rows = (pid // col_tiles) * BM + tl.arange(0, BM)
+    cols = (pid % col_tiles) * BN + tl.arange(0, BN)
     rk = tl.arange(0, BK)
     acc = tl.zeros((BM, BN), tl.int32)
     for block in range(tl.cdiv(K, BK)):
@@ -46,7 +48,7 @@ def linear_int8(a, w, scale_a, scale_w, bias, *, tile=(32, 64, 64), integer_outp
     out = torch.empty((m, n), device=a.device, dtype=torch.int32 if integer_output else torch.bfloat16)
     if m and n:
         with torch.cuda.device(a.device):
-            _linear_int8[(triton.cdiv(m, bm), triton.cdiv(n, bn))](
+            _linear_int8[(triton.cdiv(m, bm) * triton.cdiv(n, bn),)](
                 a, w, scale_a, scale_w, bias, out, m, n, k, bm, bn, bk, integer_output,
                 num_warps=4, enable_fp_fusion=False,
             )
