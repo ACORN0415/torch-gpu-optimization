@@ -65,11 +65,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("natural", "identity", "anchor", "compact"))
+    parser.add_argument("--profile", choices=("natural", "identity", "anchor", "compact", "selective"))
     parser.add_argument("--matrix", type=Path, help="SuiteSparse Matrix Market archive or gzipped SNAP edge list")
     parser.add_argument("--compact", action="store_true", help="Benchmark the active-row plan on a public matrix")
     args = parser.parse_args()
-    if (args.compact or args.profile == "compact") and not args.matrix:
+    if (args.compact or args.profile in ("compact", "selective")) and not args.matrix:
         parser.error("The compact path requires --matrix")
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
@@ -125,14 +125,14 @@ def main():
             csr = torch.sparse_csr_tensor(offsets, cols, values, (rows, columns), check_invariants=True)
             identity = torch.arange(rows, device="cuda", dtype=torch.int32)
 
-            def run(row_order=None, active_rows=None):
+            def run(row_order=None, active_rows=None, empty_rows=None):
                 return csr_spmm(offsets, cols, values, dense, block_k=16, num_warps=2,
-                                row_order=row_order, active_rows=active_rows)
+                                row_order=row_order, active_rows=active_rows, empty_rows=empty_rows)
 
             methods = {"torch-csr": lambda: torch.sparse.mm(csr, dense), "natural": run,
                        "identity": lambda: run(identity), "anchor": lambda: run(order)}
             plan_stats = {"identity": (rows * 4, 0), "anchor": (rows * 4, prep)}
-            if args.compact or args.profile == "compact":
+            if args.compact or args.profile in ("compact", "selective"):
                 torch.cuda.synchronize()
                 begin = perf_counter()
                 active = torch.nonzero(degrees, as_tuple=True)[0].int().cuda()
@@ -140,7 +140,14 @@ def main():
                 compact_prep = (perf_counter() - begin) * 1e6
                 methods["compact"] = lambda: run(active_rows=active)
                 plan_stats["compact"] = (active.numel() * active.element_size(), compact_prep)
-                torch.testing.assert_close(methods["compact"](), run(), atol=0, rtol=0)
+                begin = perf_counter()
+                empty = torch.nonzero(degrees == 0, as_tuple=True)[0].int().cuda()
+                torch.cuda.synchronize()
+                selective_prep = compact_prep + (perf_counter() - begin) * 1e6
+                methods["selective"] = lambda: run(active_rows=active, empty_rows=empty)
+                plan_stats["selective"] = ((active.numel() + empty.numel()) * 4, selective_prep)
+                for method in ("compact", "selective"):
+                    torch.testing.assert_close(methods[method](), run(), atol=0, rtol=0)
             reference = methods["torch-csr"]()
             for callback in methods.values():
                 torch.testing.assert_close(callback(), reference, atol=2e-5, rtol=2e-5)

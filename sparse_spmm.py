@@ -6,6 +6,18 @@ import triton.language as tl
 
 
 @triton.jit
+def _zero_spmm_rows(out, empty_rows, count, N: tl.constexpr,
+                    row_tile: tl.constexpr, col_tile: tl.constexpr):
+    tile = tl.program_id(0)
+    col_tiles = tl.cdiv(N, col_tile)
+    i = (tile // col_tiles).to(tl.int64) * row_tile + tl.arange(0, row_tile)
+    n = (tile % col_tiles) * col_tile + tl.arange(0, col_tile)
+    row = tl.load(empty_rows + i, i < count, 0).to(tl.int64)
+    tl.store(out + row[:, None] * N + n[None, :], 0,
+             (i[:, None] < count) & (n[None, :] < N))
+
+
+@triton.jit
 def _csr_spmm(row_ptr, cols, values, dense, out, segments, row_order, width, N: tl.constexpr,
               block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr, ordered: tl.constexpr):
     tiles = tl.cdiv(N, block_n)
@@ -61,7 +73,7 @@ def make_segment_plan(offsets, size, *, long_rows_only=False):
 
 
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
-             block_k=8, num_warps=4, row_order=None, active_rows=None):
+             block_k=8, num_warps=4, row_order=None, active_rows=None, empty_rows=None):
     """Multiply valid GPU CSR by a contiguous FP32 dense matrix, forward only.
 
     Indices and offsets must satisfy CSR invariants. A segment plan must be
@@ -72,6 +84,8 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
     Alternatively, active_rows lists every nonempty row exactly once.
     This static CUDA int32 plan must be refreshed when row occupancy changes.
     The output is zero-initialized before writing the selected rows.
+    Optionally pass the complementary empty_rows CUDA int32 list to initialize
+    only those rows. Lists must be disjoint and cover all output rows.
     Split rows use nondeterministic FP32 atomics. Deterministic mode uses row tiles.
     """
     if (offsets.ndim != 1 or columns.ndim != 1 or columns.shape != values.shape or dense.ndim != 2
@@ -99,13 +113,25 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
         or active_rows.device != dense.device or not active_rows.is_contiguous()
     ):
         raise ValueError("Expected contiguous CUDA int32 active rows for unsegmented SpMM")
+    if empty_rows is not None and (
+        active_rows is None or empty_rows.shape != (rows - active_rows.numel(),)
+        or empty_rows.dtype != torch.int32 or empty_rows.device != dense.device
+        or not empty_rows.is_contiguous()
+    ):
+        raise ValueError("Expected contiguous CUDA int32 empty rows that complement active rows")
     if segment_size and torch.are_deterministic_algorithms_enabled():
         segments, segment_size = None, 0
     if active_rows is not None:
         row_order = active_rows
-    out = (dense.new_zeros((rows, width)) if segment_size or active_rows is not None
+    full_fill = segment_size or (active_rows is not None and empty_rows is None)
+    out = (dense.new_zeros((rows, width)) if full_fill
            else dense.new_empty((rows, width)))
     programs = segments.shape[0] if segment_size else row_order.numel() if row_order is not None else rows
+    if empty_rows is not None and empty_rows.numel() and width:
+        with torch.cuda.device(dense.device):
+            _zero_spmm_rows[(triton.cdiv(empty_rows.numel(), 16) * triton.cdiv(width, 128),)](
+                out, empty_rows, empty_rows.numel(), width, 16, 128, num_warps=4,
+            )
     if programs and width:
         with torch.cuda.device(dense.device):
             _csr_spmm[(programs * triton.cdiv(width, 64),)](
