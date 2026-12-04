@@ -55,7 +55,7 @@ def _gemm_tile(a_ptr, b_ptr, c_ptr, expert, row_start, row_end, pid_n, N, K,
                combine_assignments=None, combine_weights=None, TOP_K: tl.constexpr = 1,
                weight_scales=None, INT4_GROUP: tl.constexpr = 0, scale_expert_stride=0, scale_group_stride=0,
                activation_scales=None, INT4_SCALE_AFTER_DOT: tl.constexpr = False,
-               SWIGLU_IEEE: tl.constexpr = False):
+               SWIGLU_IEEE: tl.constexpr = False, output_weights=None):
     rows = row_start + tl.arange(0, BLOCK_M)
     cols = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
     rk = tl.arange(0, BLOCK_K)
@@ -135,7 +135,11 @@ def _gemm_tile(a_ptr, b_ptr, c_ptr, expert, row_start, row_end, pid_n, N, K,
         tl.atomic_add(dst, rounded * probability[:, None].to(tl.float32),
                       mask=valid[:, None] & mask_n[None, :], sem="relaxed")
     else:
-        tl.store(c_ptrs, acc.to(c_ptr.dtype.element_ty), mask=(rows[:, None] < row_end) & mask_n[None, :])
+        rounded = acc.to(c_ptr.dtype.element_ty)
+        if output_weights is not None:
+            probability = tl.load(output_weights + rows, rows < row_end, 0)
+            rounded = rounded.to(tl.float32) * probability[:, None].to(tl.float32)
+        tl.store(c_ptrs, rounded, mask=(rows[:, None] < row_end) & mask_n[None, :])
 
 
 @triton.jit

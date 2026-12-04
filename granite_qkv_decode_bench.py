@@ -87,10 +87,15 @@ def check_cache(model, tokens, length, layout, steps, *, decode=decode_logits):
     return output
 
 
-def paired_experts(model, ids, out, decode, select, *, gate=False):
-    modes = ("direct", "direct-fused-gate") if gate else ("batched_mm", "grouped_mm", "direct")
+def paired_experts(model, ids, out, decode, select, *, gate=False, down=False):
+    if down:
+        modes = ("direct-fused-gate", "direct-fused-down")
+    elif gate:
+        modes = ("direct", "direct-fused-gate")
+    else:
+        modes = ("batched_mm", "grouped_mm", "direct")
     orders = tuple(permutations(modes))
-    if gate:
+    if gate or down:
         orders *= 3
     with (out / "latency.csv").open("w", newline="") as timing, (out / "comparison.csv").open("w", newline="") as quality:
         timings, checks = csv.writer(timing, lineterminator="\n"), csv.writer(quality, lineterminator="\n")
@@ -140,13 +145,19 @@ def main():
     parser.add_argument("--direct-experts", action="store_true")
     parser.add_argument("--paired-experts", action="store_true")
     parser.add_argument("--paired-gate", action="store_true")
+    parser.add_argument("--paired-down", action="store_true")
+    parser.add_argument("--fuse-expert-down-weight", action="store_true")
     parser.add_argument("--fuse-expert-gate", action="store_true")
     parser.add_argument("--expert-backend", choices=("batched_mm",))
     parser.add_argument("--dump-logits", action="store_true")
     parser.add_argument("--interlayer", choices=("off", "control", "fused"), default="off")
     args = parser.parse_args()
-    if args.paired_gate and not args.paired_experts:
-        parser.error("Paired gate timing requires --paired-experts")
+    if (args.paired_gate or args.paired_down) and not args.paired_experts:
+        parser.error("Paired gate or down timing requires --paired-experts")
+    if args.paired_gate and args.paired_down:
+        parser.error("Select only one paired fusion comparison")
+    if args.fuse_expert_down_weight and not args.direct_experts:
+        parser.error("Expert down-weight fusion requires --direct-experts")
     if args.fuse_expert_gate and not args.direct_experts:
         parser.error("Expert gate fusion requires --direct-experts")
     if args.paired_experts and (not args.direct_experts or args.profile):
@@ -207,10 +218,10 @@ def main():
         install_decode_rms_norm(model, fuse_residual=args.fuse_residual_norm)
     if args.direct_experts:
         install_direct_experts(model)
-        if args.fuse_expert_gate:
-            for expert in model.modules():
-                if isinstance(expert, DirectExperts):
-                    expert.fuse_gate = True
+        for expert in model.modules():
+            if isinstance(expert, DirectExperts):
+                expert.fuse_gate = args.fuse_expert_gate
+                expert.fuse_down_weight = args.fuse_expert_down_weight
     torch.cuda.empty_cache()
     args.out.mkdir(parents=True, exist_ok=True)
     reference_layout = "dynamic" if "dynamic" in args.layouts or "prefix" not in args.layouts else "prefix"
@@ -223,8 +234,8 @@ def main():
                fuse_residual_norm=args.fuse_residual_norm, interlayer=args.interlayer, direct_experts=args.direct_experts,
                prefill_expert_backend=model.config._experts_implementation,
                decode_expert_backend=args.expert_backend or model.config._experts_implementation,
-               paired_experts=args.paired_experts, paired_gate=args.paired_gate,
-               fuse_expert_gate=args.fuse_expert_gate, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               paired_experts=args.paired_experts, paired_gate=args.paired_gate, paired_down=args.paired_down,
+               fuse_expert_gate=args.fuse_expert_gate, fuse_expert_down_weight=args.fuse_expert_down_weight, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
     if args.paired_experts:
@@ -234,10 +245,11 @@ def main():
             nonlocal decode_backend
             decode_backend = "grouped_mm" if mode == "grouped_mm" else "batched_mm"
             for expert in experts:
-                expert.enabled = mode in ("direct", "direct-fused-gate")
-                expert.fuse_gate = mode == "direct-fused-gate"
+                expert.enabled = mode in ("direct", "direct-fused-gate", "direct-fused-down")
+                expert.fuse_gate = mode in ("direct-fused-gate", "direct-fused-down")
+                expert.fuse_down_weight = mode == "direct-fused-down"
 
-        paired_experts(model, ids, args.out, decode, select, gate=args.paired_gate)
+        paired_experts(model, ids, args.out, decode, select, gate=args.paired_gate, down=args.paired_down)
         return
     if args.profile:
         x = ids[HELD_OUT[0]:HELD_OUT[0] + 512 + STEPS].unsqueeze(0)
