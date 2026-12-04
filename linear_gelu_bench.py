@@ -42,6 +42,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--dtype", choices=("float16", "bfloat16"), default="float16")
     parser.add_argument("--approximate", choices=("none", "tanh"), default="none")
+    parser.add_argument("--compile-mode", choices=("default", "max-autotune-no-cudagraphs"), default="default")
+    parser.add_argument("--static-compile", action="store_true")
     parser.add_argument("--batches", type=int, nargs="+", default=(1, 8, 32, 128))
     parser.add_argument("--widths", type=int, nargs="+", default=(512, 1024, 4096))
     args = parser.parse_args()
@@ -55,14 +57,16 @@ def main():
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     check()
     dtype = getattr(torch, args.dtype)
-    # Compile each shape once without relying on the global Dynamo recompile limit.
-    compiled = torch.compile(eager, fullgraph=True, dynamic=True)
+    if args.static_compile:
+        torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit,
+                                                   len(args.widths) * len(args.batches) + 1)
+    compiled = torch.compile(eager, fullgraph=True, dynamic=not args.static_compile, mode=args.compile_mode)
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
     source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
                                      text=True).strip()
     with (args.out / "latency.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
-        writer.writerow(("source_commit", "dtype", "approximate", "m", "k", "n",
+        writer.writerow(("source_commit", "dtype", "approximate", "compile_mode", "static_compile", "m", "k", "n",
                          "clock", "repeat", "method", "microseconds", "max_abs_error"))
         for k in args.widths:
             for m in args.batches:
@@ -90,7 +94,7 @@ def main():
                         for name in names[shift:] + names[:shift]:
                             fn = graphs[name].replay if clock == "graph-gpu" else methods[name]
                             us = sample(fn, clock, 20, start, end)
-                            writer.writerow((source, args.dtype, args.approximate, m, k, n,
+                            writer.writerow((source, args.dtype, args.approximate, args.compile_mode, args.static_compile, m, k, n,
                                              clock, repeat + 1, name, round(us, 4), errors[name]))
                 file.flush()
                 print(args.dtype, m, k, n, "complete", flush=True)
