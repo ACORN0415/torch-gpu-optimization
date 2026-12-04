@@ -19,6 +19,8 @@ METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
 
 
 def expected_probabilities(a, b, rows, cols, degrees):
+    if not cols.numel():
+        return torch.empty_like(cols, dtype=torch.float32)
     logits = reference(a, b, rows, cols).double() * a.shape[1]**-0.5
     maxima = torch.segment_reduce(logits, "max", lengths=degrees, initial=-float("inf"))
     numerators = (logits - maxima[rows]).exp()
