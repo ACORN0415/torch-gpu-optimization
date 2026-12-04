@@ -2,6 +2,7 @@
 
 from typing import NamedTuple
 
+import numpy as np
 import torch
 import triton
 import triton.language as tl
@@ -31,66 +32,60 @@ class TilePlan(NamedTuple):
 def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_order=None):
     """Partition a valid CPU CSR pattern into dense 16×16 tiles and sampled edges."""
     m, n = shape
-    if (min(m, n) < 0 or not 1 <= minimum <= 256 or offsets.shape != (m + 1,)
+    if (min(m, n) < 0 or max(m, n) > np.iinfo(np.int32).max or not 1 <= minimum <= 256 or offsets.shape != (m + 1,)
             or cols.ndim != 1 or offsets.device.type != "cpu" or cols.device.type != "cpu"
             or offsets.dtype != torch.int32 or cols.dtype != torch.int32):
         raise ValueError("Expected CPU CSR int32 indices, dimensions and a tile threshold")
-    bounds, indices = offsets.tolist(), cols.tolist()
-    if bounds[0] != 0 or bounds[-1] != len(indices) or any(b < a for a, b in zip(bounds, bounds[1:])):
+    bounds, indices = offsets.numpy(), cols.numpy()
+    if bounds[0] != 0 or bounds[-1] != len(indices) or np.any(bounds[1:] < bounds[:-1]):
         raise ValueError("Invalid CSR offsets")
+    rows = np.repeat(np.arange(m, dtype=np.int32), np.diff(bounds))
+    if (np.any(indices < 0) or np.any(indices >= n)
+            or np.any((rows[1:] == rows[:-1]) & (indices[1:] <= indices[:-1]))):
+        raise ValueError("CSR columns must be sorted and distinct within each row")
+
     def inverse_order(order, count):
         if order is None:
             return None
         if order.shape != (count,) or order.device.type != "cpu" or order.dtype != torch.int32:
             raise ValueError("Expected CPU int32 feature row permutations")
-        permutation = order.tolist()
-        if sorted(permutation) != list(range(count)):
+        permutation = order.numpy()
+        positions = np.arange(count, dtype=np.int32)
+        if not np.array_equal(np.sort(permutation), positions):
             raise ValueError("Invalid feature row permutation")
-        inverse = [0] * count
-        for position, original in enumerate(permutation):
-            inverse[original] = position
+        inverse = np.empty_like(positions)
+        inverse[permutation] = positions
         return inverse
 
     row_inverse = inverse_order(row_order, m)
     col_inverse = inverse_order(col_order, n)
-    groups = {}
-    for row, (lo, hi) in enumerate(zip(bounds, bounds[1:])):
-        previous = -1
-        r = row if row_inverse is None else row_inverse[row]
-        for dest in range(lo, hi):
-            col = indices[dest]
-            if not previous < col < n:
-                raise ValueError("CSR columns must be sorted and distinct within each row")
-            previous = col
-            c = col if col_inverse is None else col_inverse[col]
-            block = r // 16, c // 16
-            groups.setdefault(block, []).append((r, c, dest))
-    if not any(len(edges) >= minimum for edges in groups.values()):
-        empty = torch.empty(0, dtype=torch.int32)
-        rows = torch.arange(m, dtype=torch.int32).repeat_interleave(offsets.diff())
+    logical_rows = rows if row_inverse is None else row_inverse[rows]
+    logical_cols = indices if col_inverse is None else col_inverse[indices]
+    col_tiles = (n + 15) // 16
+    keys = (logical_rows.astype(np.int64) // 16) * col_tiles + logical_cols // 16
+    tiles, first, groups, counts = np.unique(keys, return_index=True, return_inverse=True, return_counts=True)
+    dense = np.flatnonzero(counts >= minimum)
+    empty = torch.empty(0, dtype=torch.int32)
+    if not dense.size:
         return TilePlan((m, n), len(indices), empty.view(0, 2), empty.view(0, 256),
-                        rows, cols.clone(memory_format=torch.contiguous_format), empty, empty, empty)
-    blocks, maps, rows, columns, dests = [], [], [], [], []
-    physical_rows = row_order.tolist() if row_order is not None else None
-    physical_cols = col_order.tolist() if col_order is not None else None
-    for block, edges in groups.items():
-        if len(edges) >= minimum:
-            mapping = [-1] * 256
-            for r, c, dest in edges:
-                mapping[(r % 16) * 16 + c % 16] = dest
-            blocks.append(block)
-            maps.append(mapping)
-        else:
-            for r, c, dest in edges:
-                rows.append(r if row_order is None else physical_rows[r])
-                columns.append(c if col_order is None else physical_cols[c])
-                dests.append(dest)
-    def ints(items):
-        return torch.tensor(items, dtype=torch.int32)
-    return TilePlan((m, n), len(indices), ints(blocks).reshape(-1, 2), ints(maps).reshape(-1, 256),
-                    ints(rows), ints(columns), ints(dests),
-                    row_order.contiguous().clone() if row_order is not None else ints([]),
-                    col_order.contiguous().clone() if col_order is not None else ints([]))
+                        torch.from_numpy(rows), cols.contiguous().clone(), empty, empty, empty)
+
+    # Preserve the previous planner's first-seen tile and within-tile edge order.
+    dense = dense[np.argsort(first[dense])]
+    blocks = np.column_stack((tiles[dense] // col_tiles, tiles[dense] % col_tiles)).astype(np.int32)
+    slots = np.full(len(tiles), -1, dtype=np.int32)
+    slots[dense] = np.arange(len(dense), dtype=np.int32)
+    edge_slots = slots[groups]
+    destinations = np.flatnonzero(edge_slots >= 0).astype(np.int32)
+    lanes = (logical_rows[destinations] % 16) * 16 + logical_cols[destinations] % 16
+    mapping = np.full((len(dense), 256), -1, dtype=np.int32)
+    mapping[edge_slots[destinations], lanes] = destinations
+    tail = np.flatnonzero(edge_slots < 0).astype(np.int32)
+    tail = tail[np.argsort(first[groups[tail]], kind="stable")]
+    return TilePlan((m, n), len(indices), torch.from_numpy(blocks), torch.from_numpy(mapping),
+                    torch.from_numpy(rows[tail]), torch.from_numpy(indices[tail]), torch.from_numpy(tail),
+                    row_order.contiguous().clone() if row_order is not None else empty,
+                    col_order.contiguous().clone() if col_order is not None else empty)
 
 
 @triton.jit
