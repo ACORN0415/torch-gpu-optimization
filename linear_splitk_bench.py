@@ -117,7 +117,7 @@ def main():
                     error = result.float() - reference.float()
                     quality.writerow((m, n, k, str(dtype), name, error.abs().max().item(),
                                       error.square().mean().sqrt().item(), (error != 0).sum().item()))
-                    if name != "torch":
+                    if not name.startswith("torch"):
                         expected = result.clone() if name in ("triton-out", "triton-bound", "triton-prepared") else result
                         torch.testing.assert_close(run(), expected, atol=0, rtol=0)
                 if args.profile:

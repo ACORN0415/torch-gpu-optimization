@@ -91,9 +91,10 @@ def prepare_linear(a, weight, *, tile_n=32, tile_k=64, out=None):
     """Bind CUDA tensors for repeated inference with one GEMM launch.
 
     Update input values in place between calls. The binding uses fixed shapes
-    and storage, which must stay allocated and must not be resized. Each call
-    overwrites the same output; serialize calls and output accesses when using
-    multiple streams. One-time preparation does not include JIT warmup.
+    and storage; do not resize or rebind the tensors. Each call overwrites the
+    same output. Retain the binding and its buffers until GPU work completes.
+    On multiple streams, order input producers, calls and output consumers
+    with stream dependencies. One-time preparation does not include JIT warmup.
     """
     m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
     if not m or not n:
