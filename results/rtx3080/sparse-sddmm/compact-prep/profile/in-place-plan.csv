@@ -1,0 +1,3 @@
+method,tiles,tail_nnz,plan_bytes,prepare_us,max_abs
+edge,0,2032536,8130144,0,5.7220458984375e-06
+compact32-w2,0,2032536,2286604,10231.92,5.7220458984375e-06

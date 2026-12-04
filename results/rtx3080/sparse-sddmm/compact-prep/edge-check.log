@@ -1,0 +1,5 @@
+gap 255 encoding torch.uint8 bitwise replay passed
+gap 256 encoding torch.uint16 bitwise replay passed
+gap 32768 encoding torch.uint16 bitwise replay passed
+gap 65535 encoding torch.uint16 bitwise replay passed
+gap 65536 encoding torch.int32 bitwise replay passed
