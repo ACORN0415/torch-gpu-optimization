@@ -1,0 +1,3 @@
+N=73, K=79: exact BF16 weighted rows, including zero probability
+N=1024, K=512: exact BF16 weighted rows, including zero probability
+N=1, K=1: exact BF16 weighted rows, including zero probability

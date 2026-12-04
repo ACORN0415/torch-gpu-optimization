@@ -19,3 +19,5 @@ Nsight Systems recorded 768 indexed projections across the 16-token decode block
 Run `granite_qkv_decode_bench.py --mode fused --layouts dynamic --prefixes 512 --check-steps 16 --fuse-projection --fuse-rope --fuse-rms-norm --fuse-residual-norm --interlayer fused --expert-backend batched_mm --direct-experts --paired-experts` with the pinned Granite checkpoint and WikiText corpus.
 
 [Fused expert gate/up and BF16 SwiGLU on the direct path](fused-swiglu/)
+
+[Routing-weight multiplication fused into the down projection](fused-down-weight/)
