@@ -24,6 +24,8 @@ def _sampled_dot_csr(a, b, offsets, cols, out, plan, K: tl.constexpr, E: tl.cons
     if TILED:
         row = tl.load(plan + pid * 2).to(tl.int64)
         start = tl.load(plan + pid * 2 + 1).to(tl.int64)
+        if start == -1:
+            start = tl.load(offsets + row).to(tl.int64)
         stop = tl.minimum(tl.load(offsets + row + 1).to(tl.int64), start + E)
     else:
         row = pid
@@ -70,8 +72,10 @@ def sampled_dot(a, b, rows, cols):
 def sampled_dot_csr(a, b, offsets, cols, *, plan=None):
     """Compute sampled dots from valid CUDA CSR offsets and column IDs.
 
-    An optional plan must contain the (row, start) tiles for these offsets
-    and a segment size of 16. Rebuild the plan when the offsets change.
+    Offsets start at zero, are nondecreasing, and end at cols.numel().
+    Column IDs must index b. An optional plan must come from
+    make_segment_plan for these offsets and a segment size of 16. Rebuild
+    the plan when the offsets change.
     """
     _validate(a, b, offsets, cols)
     if offsets.numel() != a.shape[0] + 1:
@@ -79,6 +83,7 @@ def sampled_dot_csr(a, b, offsets, cols, *, plan=None):
     if plan is not None and (
         plan.ndim != 2 or plan.shape[1] != 2 or plan.dtype != torch.int32
         or plan.device != a.device or not plan.is_contiguous()
+        or (cols.numel() > 0 and plan.shape[0] == 0)
     ):
         raise ValueError("Expected a contiguous CUDA int32 (row, start) tile plan")
     out = torch.empty(cols.shape, device=a.device, dtype=a.dtype)

@@ -65,6 +65,20 @@ def check_edges():
     plan = make_segment_plan(torch.tensor([0, 0, 2, 3], dtype=torch.int32), 16).cuda()
     torch.testing.assert_close(sampled_dot_csr(a, b, offsets_gpu, cols, plan=plan), output)
     assert sampled_dot_csr(a, b, torch.zeros_like(offsets_gpu), cols[:0]).numel() == 0
+    counts = torch.tensor([0, 15, 16, 17, 65], dtype=torch.int32)
+    boundaries = torch.cat((counts.new_zeros(1), counts.cumsum(0, dtype=torch.int32)))
+    boundary_offsets = boundaries.cuda()
+    boundary_cols = torch.cat([torch.arange(n, dtype=torch.int32) for n in counts.tolist()]).cuda()
+    boundary_rows = edge_rows(boundaries, a.device)
+    plans = [None, make_segment_plan(boundaries, 16).cuda(),
+             make_segment_plan(boundaries, 16, long_rows_only=True).cuda()]
+    for width in (1, 73, 1024):
+        x = torch.randn((counts.numel(), width), device=a.device)
+        y = torch.randn((65, width), device=a.device)
+        ref = (x[boundary_rows].double() * y[boundary_cols].double()).sum(1).float()
+        for plan in plans:
+            actual = sampled_dot_csr(x, y, boundary_offsets, boundary_cols, plan=plan)
+            torch.testing.assert_close(actual, ref, atol=2e-5, rtol=2e-5)
 
 
 @torch.inference_mode()
