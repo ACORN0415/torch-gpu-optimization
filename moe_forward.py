@@ -128,6 +128,21 @@ def _combine_kernel(source, inverse, probabilities, output, total,
     tl.store(output + token.to(tl.int64) * output_stride + column, acc, index < total)
 
 
+@triton.jit
+def _combine_token_kernel(source, inverse, probabilities, output, source_stride, output_stride,
+                          hidden: tl.constexpr, top_k: tl.constexpr, block: tl.constexpr):
+    token = tl.program_id(0)
+    columns = tl.program_id(1) * block + tl.arange(0, block)
+    acc = tl.full((block,), 0, tl.float32)
+    for i in tl.static_range(top_k):
+        assignment = token * top_k + i
+        row = assignment if inverse is None else tl.load(inverse + assignment)
+        value = tl.load(source + row.to(tl.int64) * source_stride + columns, columns < hidden, 0)
+        prob = tl.load(probabilities + assignment)
+        acc += value.to(tl.float32) * prob.to(tl.float32)
+    tl.store(output + token.to(tl.int64) * output_stride + columns, acc, columns < hidden)
+
+
 def swiglu(source):
     rows, doubled = source.shape
     width = doubled // 2
@@ -137,13 +152,17 @@ def swiglu(source):
     return out
 
 
-def combine(source, inverse, probabilities, out=None):
+def combine(source, inverse, probabilities, out=None, *, token_tiles=False):
     """Sum expert rows in assignment order; omit inverse for already ordered rows."""
     tokens, top_k = probabilities.shape
     hidden = source.shape[1]
     if out is None:
         out = torch.empty((tokens, hidden), device=source.device, dtype=source.dtype)
-    if out.numel():
+    if out.numel() and token_tiles:
+        _combine_token_kernel[(tokens, triton.cdiv(hidden, 256))](
+            source, inverse, probabilities, out, source.stride(0), out.stride(0), hidden, top_k, 256,
+        )
+    elif out.numel():
         _combine_kernel[(triton.cdiv(out.numel(), 256),)](
             source, inverse, probabilities, out, out.numel(), source.stride(0), out.stride(0),
             hidden, top_k, 256,
@@ -151,7 +170,7 @@ def combine(source, inverse, probabilities, out=None):
     return out
 
 
-def _chunked_down(activated, down, route, probabilities, width, config, scales, int4_group):
+def _chunked_down(activated, down, route, probabilities, width, config, scales, int4_group, *, token_tiles=False):
     hidden = down.shape[2]
     out = activated.new_empty((probabilities.shape[0], hidden))
     scratch = activated.new_empty((activated.shape[0], min(width, hidden)))
@@ -161,7 +180,7 @@ def _chunked_down(activated, down, route, probabilities, width, config, scales, 
         grouped_gemm_direct(activated, down[..., start:end], route.offsets, out=pending, config=config,
                             weight_scales=None if scales is None else scales[..., start:end],
                             int4_group=int4_group)
-        combine(pending, route.inverse, probabilities, out=out[:, start:end])
+        combine(pending, route.inverse, probabilities, out=out[:, start:end], token_tiles=token_tiles)
     return out
 
 

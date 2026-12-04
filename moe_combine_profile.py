@@ -17,10 +17,13 @@ def main():
     parser.add_argument("--hidden", type=int, default=1024)
     parser.add_argument("--iterations", type=int, default=32)
     parser.add_argument("--skewed", action="store_true")
+    parser.add_argument("--token-tiles", action="store_true")
     args = parser.parse_args()
     if min(args.tokens, args.top_k, args.hidden, args.iterations) < 1 or args.top_k > 16:
         parser.error("positive sizes and top-k at most 16 are required")
 
+    if args.mode != "ordered" and int(args.mode.split("-")[1]) >= args.hidden:
+        parser.error("the stripe width must be smaller than hidden for the chunked path")
     torch.manual_seed(424)
     tokens, top_k, hidden = args.tokens, args.top_k, args.hidden
     experts, intermediate = 32, 256
@@ -32,15 +35,16 @@ def main():
     weights = torch.randn(experts, hidden, intermediate, device="cuda", dtype=torch.float16).transpose(-1, -2)
     probabilities = torch.randn(tokens, top_k, device="cuda").softmax(1)
 
-    def ordered():
+    def ordered(token_tiles=False):
         projected = grouped_gemm_direct(projections, weights, route.offsets)
-        return combine(projected, route.inverse, probabilities)
+        return combine(projected, route.inverse, probabilities, token_tiles=token_tiles)
 
     def selected():
         if args.mode == "ordered":
-            return ordered()
+            return ordered(args.token_tiles)
         width = int(args.mode.split("-")[1])
-        return _chunked_down(projections, weights, route, probabilities, width, None, None, 0)
+        return _chunked_down(projections, weights, route, probabilities, width, None, None, 0,
+                             token_tiles=args.token_tiles)
 
     torch.testing.assert_close(selected(), ordered(), atol=0, rtol=0)
     for _ in range(5):
