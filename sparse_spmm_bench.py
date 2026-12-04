@@ -53,13 +53,17 @@ def check_edges():
             torch.testing.assert_close(run(), csr_spmm(offsets, cols, values, dense), atol=0, rtol=0)
         finally:
             torch.use_deterministic_algorithms(was_enabled)
+    reference = torch.sparse.mm(csr, dense)
+    for k, warps in ROW_TILES.values():
+        actual = csr_spmm(offsets, cols, values, dense, block_k=k, num_warps=warps)
+        torch.testing.assert_close(actual, reference, atol=0.0002, rtol=0.0002)
     empty = torch.zeros(4, device="cuda", dtype=torch.int32)
     out = csr_spmm(empty, cols[:0], values[:0], dense)
     torch.testing.assert_close(out, torch.zeros_like(out), atol=0, rtol=0)
     print("Empty rows, segment boundaries, odd width, replay and deterministic fallback passed.", flush=True)
 
 
-ROW_TILES = ((8, 1), (8, 2), (16, 2), (16, 4), (32, 4))
+ROW_TILES = {f"row-k{k}-w{w}": (k, w) for k, w in ((8, 1), (8, 2), (16, 2), (16, 4), (32, 4))}
 
 
 @torch.inference_mode()
@@ -68,7 +72,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--dimension", type=int, default=4096)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile-method", choices=("torch-csr", "triton-row", "triton-segment", "triton-hybrid"))
+    parser.add_argument("--profile-method", choices=("torch-csr", "triton-row", "triton-segment", "triton-hybrid", *ROW_TILES))
+    parser.add_argument("--profile-pattern", choices=("uniform", "skewed"), default="skewed")
     parser.add_argument("--sweep-row-tiles", action="store_true")
     args = parser.parse_args()
     if args.dimension < 1:
@@ -88,7 +93,7 @@ def main():
     with (args.out / "latency.csv").open("w", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(("pattern", "width", "nnz", "method", "clock", "repeat", "us", "metadata_bytes", "prepare_us"))
-        for pattern in (("skewed",) if args.profile_method else ("uniform", "skewed")):
+        for pattern in ((args.profile_pattern,) if args.profile_method else ("uniform", "skewed")):
             cpu_offsets, indices, values = matrix(size, size, pattern, 102 + args.phase)
             offsets = cpu_offsets.cuda()
             csr = torch.sparse_csr_tensor(offsets, indices, values, size=(size, size), check_invariants=True)
@@ -109,11 +114,11 @@ def main():
                                                      segments=plan, segment_size=64)
                     for name, (plan, _) in plans.items()
                 })
-                if args.sweep_row_tiles:
+                if args.sweep_row_tiles or args.profile_method in ROW_TILES:
                     methods.update({
-                        f"row-k{k}-w{warps}": lambda k=k, warps=warps: csr_spmm(
+                        name: lambda k=k, warps=warps: csr_spmm(
                             offsets, indices, values, dense, block_k=k, num_warps=warps)
-                        for k, warps in ROW_TILES
+                        for name, (k, warps) in ROW_TILES.items()
                     })
                 ref = methods["torch-csr"]()
                 for callback in methods.values():

@@ -77,7 +77,9 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
                                         or segments.dtype != torch.int32 or segments.device != dense.device
                                         or not segments.is_contiguous() or segment_size < 1))):
         raise ValueError("Incompatible CUDA CSR SpMM tensors or segment plan")
-    if block_k not in (4, 8, 16, 32) or num_warps not in (1, 2, 4):
+    if (type(block_k) is not int or block_k not in (8, 16, 32)
+            or type(num_warps) is not int or num_warps not in (1, 2, 4)
+            or (segment_size and (block_k, num_warps) != (8, 4))):
         raise ValueError("Unsupported SpMM tile or warp count")
     if segment_size and torch.are_deterministic_algorithms_enabled():
         segments, segment_size = None, 0
