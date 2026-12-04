@@ -1,0 +1,6 @@
+{
+  "mode": "gemv",
+  "decode_steps": 16,
+  "calls": 0,
+  "summed_cpu_us": 0.0
+}

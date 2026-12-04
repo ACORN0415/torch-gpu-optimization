@@ -15,6 +15,7 @@ from torch.nn import functional as F
 from torch.profiler import ProfilerActivity, profile, record_function
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+from granite_decode_gemv import single_token
 from granite_model_bench import ProjectExperts
 from granite_prepare import CORPUS_REV, MODEL_REV
 from moe_quantization import quantize_activation_rows
@@ -26,8 +27,20 @@ NEW_TOKENS = 12
 MODES = ("int8", "w8a8", "w8a8-prefill")
 
 
+class DecodeExperts(ProjectExperts):
+    def forward(self, hidden_states, expert_ids, probabilities):
+        if self.mode == "gemv":
+            if hidden_states.shape[0] != 1:
+                raise ValueError("The experimental GEMV expects a single decode token")
+            return single_token(hidden_states, self.up, self.down, (self.up_scale, self.down_scale),
+                                expert_ids, probabilities)
+        return super().forward(hidden_states, expert_ids, probabilities)
+
+
 def set_phase(experts, mode, prefill):
     expert_mode = "w8a8" if mode == "w8a8" or (mode == "w8a8-prefill" and prefill) else "int8"
+    if mode == "gemv" and not prefill:
+        expert_mode = "gemv"
     for expert in experts:
         expert.mode = expert_mode
 
@@ -71,7 +84,7 @@ def evaluate(model, experts, mode, prompt, targets):
         logits.append(out.logits)
     logits = torch.cat(logits, dim=1).float()
     nll = F.cross_entropy(logits.flatten(0, 1), targets.flatten()).item()
-    return nll, logits.argmax(dim=-1).flatten().tolist()
+    return nll, logits
 
 
 def profile_decode(model, experts, mode, prompts, out_dir):
@@ -123,6 +136,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--gemv", action="store_true", help="Compare one-token GEMV against W8A16.")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be positive")
@@ -137,7 +151,7 @@ def main():
     experts = []
     for layer in model.model.layers:
         moe = layer.block_sparse_moe
-        moe.experts = ProjectExperts(moe.experts, "int8")
+        moe.experts = DecodeExperts(moe.experts, "int8")
         experts.append(moe.experts)
     model.cuda()
     texts = pq.read_table(args.corpus, columns=["text"])["text"].to_pylist()
@@ -153,6 +167,7 @@ def main():
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
     profiles = []
     quality = []
+    modes = ("int8", "gemv") if args.gemv else MODES
     with (args.out / "latency.csv").open("w", newline="") as sink:
         writer = csv.writer(sink, lineterminator="\n")
         writer.writerow(("prompt_offset", "prompt_tokens", "repeat", "mode", "first_ms", "decode_ms_per_token"))
@@ -162,15 +177,20 @@ def main():
                 targets = corpus[offset + length:offset + length + NEW_TOKENS].unsqueeze(0)
                 if length == 512:
                     profiles.append((prompt, targets))
-                timings = {mode: [] for mode in MODES}
-                for mode in MODES:
+                timings = {mode: [] for mode in modes}
+                for mode in modes:
                     timed_trial(model, experts, mode, prompt, targets)
-                    nll, predictions = evaluate(model, experts, mode, prompt, targets)
+                    nll, logits = evaluate(model, experts, mode, prompt, targets)
+                    if mode == "int8":
+                        reference = logits
+                    diff = logits - reference
                     quality.append(dict(mode=mode, prompt_offset=offset, prompt_tokens=length,
-                                        nll=nll, argmax=predictions))
+                                        nll=nll, argmax=logits.argmax(dim=-1).flatten().tolist(),
+                                        max_abs_error=diff.abs().max().item(),
+                                        relative_l2_error=(diff.norm() / reference.norm()).item()))
                 for repeat in range(args.repeats):
-                    rotation = repeat % len(MODES)
-                    for mode in MODES[rotation:] + MODES[:rotation]:
+                    rotation = repeat % len(modes)
+                    for mode in modes[rotation:] + modes[:rotation]:
                         first, step = timed_trial(model, experts, mode, prompt, targets)
                         timings[mode].append((first, step))
                         writer.writerow((offset, length, repeat + 1, mode, round(first, 4), round(step, 4)))
@@ -179,7 +199,7 @@ def main():
                 sink.flush()
     (args.out / "quality.json").write_text(json.dumps(quality, indent=2) + "\n")
     if args.profile:
-        for mode in ("int8", "w8a8"):
+        for mode in (("int8", "gemv") if args.gemv else ("int8", "w8a8")):
             profile_decode(model, experts, mode, profiles, args.out)
 
 
