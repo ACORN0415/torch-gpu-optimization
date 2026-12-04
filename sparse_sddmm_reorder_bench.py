@@ -161,6 +161,38 @@ def check_compact_edges():
     assert sampled_dot_compact(a[:3], b, empty, cols[:0]).shape == (0,)
 
 
+def check_compact_columns():
+    offsets = torch.tensor((0, 2, 5), dtype=torch.int32)
+    plan = make_compact_rows(offsets, edges_per_program=4).to("cuda")
+    for limit, dtype in ((255, torch.uint8), (256, torch.uint16), (32768, torch.uint16),
+                         (65535, torch.uint16), (65536, torch.int32)):
+        raw = torch.tensor((0, limit, limit, 0, 1), dtype=torch.int32)
+        packed = compact_columns(raw, limit + 1).cuda()
+        assert packed.dtype == dtype
+        original = raw.cuda()
+        a = torch.randn((2, 7), device="cuda", dtype=torch.float16)
+        b = torch.randn((limit + 1, 7), device="cuda", dtype=a.dtype)
+        sampled_dot_compact(a, b, plan, packed)
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            actual = sampled_dot_compact(a, b, plan, packed)
+        b.mul_(0.5)
+        actual.fill_(float("nan"))
+        graph.replay()
+        expected = sampled_dot_compact(a, b, plan, original)
+        torch.testing.assert_close(actual.view(torch.int32), expected.view(torch.int32), atol=0, rtol=0)
+        print("maximum column", limit, dtype, "bitwise replay passed", flush=True)
+    empty = compact_columns(torch.empty(0, dtype=torch.int32), 0)
+    assert empty.numel() == 0
+    for invalid in (-1, 5):
+        try:
+            compact_columns(torch.tensor([invalid], dtype=torch.int32), 5)
+        except ValueError:
+            continue
+        raise AssertionError("Accepted out-of-range SDDMM column ID")
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
