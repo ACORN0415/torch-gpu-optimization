@@ -138,12 +138,12 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
                             BV: tl.constexpr, GROUPS: tl.constexpr):
     if tl.program_id(0) < WINDOWS:
         for group in tl.static_range(len(GROUPS)):
-            size: tl.constexpr = GROUPS[group][0]
-            count: tl.constexpr = GROUPS[group][1]
-            first: tl.constexpr = GROUPS[group][2]
-            key_base: tl.constexpr = GROUPS[group][3]
-            if (tl.program_id(0) >= first) & (tl.program_id(0) < first + count):
-                _attention_window(q, k, v, starts, columns, masks, out, D, W, BV, size, first, key_base, first)
+            if ((tl.program_id(0) >= GROUPS[group][2])
+                    & (tl.program_id(0) < GROUPS[group][2] + GROUPS[group][1])):
+                _attention_window(
+                    q, k, v, starts, columns, masks, out, D, W, BV, GROUPS[group][0],
+                    GROUPS[group][2], GROUPS[group][3], GROUPS[group][2],
+                )
     else:
         _packed_attention(
             q, k, v, offsets, remaining, out, rows, row_ends, grid_ends,

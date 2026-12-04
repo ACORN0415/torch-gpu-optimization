@@ -350,7 +350,7 @@ def main():
     parser.add_argument("--window-key-tile", type=int, choices=(32, 64, 128), default=32)
     parser.add_argument("--window-launch-sweep", action="store_true")
     parser.add_argument("--attention-windows", action="store_true")
-    parser.add_argument("--window-fixture", choices=("clustered", "mixed"))
+    parser.add_argument("--window-fixture", choices=("clustered", "mixed", "variable-keys"))
     parser.add_argument("--clustered-windows", type=int, choices=range(257), metavar="0..256")
     parser.add_argument("--attention", action="store_true")
     parser.add_argument("--compare-merge", choices=tuple(ATTENTION_COMPACT))
@@ -407,18 +407,28 @@ def main():
         rng = torch.Generator().manual_seed(531 + args.phase)
         row = torch.arange(m)[:, None]
         window = row // 16
-        selected = ((torch.arange(32)[None, :] + row) % 32) < 16
-        clustered = (window // 2) * 32 + torch.arange(32)[None, :]
-        local = clustered.expand(m, -1)[selected].reshape(m, 16)
-        if args.window_fixture == "mixed" or args.clustered_windows is not None:
+        if args.window_fixture == "variable-keys":
+            slots = torch.arange(128)[None, :]
+            sizes = torch.tensor((32, 64, 128, 32))[window % 4]
+            first = (row % 16) * (sizes // 16)
+            selected = (slots < sizes) & ((slots - first).remainder(sizes) < 16)
+            clustered = (window // 8) * 128 + slots
+            local = clustered[selected].reshape(m, 16)
             spread = torch.arange(16)[None, :] * 256 + torch.randint(256, (m, 16), generator=rng)
-            if args.clustered_windows is not None:
-                # The same seeded ranking nests the selected windows across coverage levels.
-                rank = torch.randperm(m // 16, generator=rng)
-                clustered_rows = rank[window] < args.clustered_windows
-            else:
-                clustered_rows = window % 2 == 0
-            local = torch.where(clustered_rows, local, spread)
+            local = torch.where(window % 4 == 3, spread, local)
+        else:
+            selected = ((torch.arange(32)[None, :] + row) % 32) < 16
+            clustered = (window // 2) * 32 + torch.arange(32)[None, :]
+            local = clustered.expand(m, -1)[selected].reshape(m, 16)
+            if args.window_fixture == "mixed" or args.clustered_windows is not None:
+                spread = torch.arange(16)[None, :] * 256 + torch.randint(256, (m, 16), generator=rng)
+                if args.clustered_windows is not None:
+                    # The same seeded ranking nests the selected windows across coverage levels.
+                    rank = torch.randperm(m // 16, generator=rng)
+                    clustered_rows = rank[window] < args.clustered_windows
+                else:
+                    clustered_rows = window % 2 == 0
+                local = torch.where(clustered_rows, local, spread)
         offsets = torch.arange(0, m * 16 + 1, 16, dtype=torch.int32)
         cols = local.reshape(-1).int()
     else:
