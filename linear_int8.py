@@ -61,3 +61,32 @@ def linear_int8(a, w, scale_a, scale_w, bias, *, tile=(32, 64, 64), integer_outp
                 num_warps=4, enable_fp_fusion=False,
             )
     return out
+
+
+@triton.jit
+def _quantize_rows(a, q, scales, K: tl.constexpr, BLOCK: tl.constexpr):
+    row = tl.program_id(0).to(tl.int64)
+    col = tl.arange(0, BLOCK)
+    x = tl.load(a + row * K + col, col < K, 0).to(tl.float32)
+    peak = tl.max(tl.abs(x), 0)
+    scale = tl.where(peak == 0, 1.0, tl.maximum(tl.div_rn(peak, 127.0), 1.1754943508222875e-38))
+    rounded = tl.extra.cuda.libdevice.rint(tl.div_rn(x, scale))
+    qx = tl.minimum(tl.maximum(rounded, -127.0), 127.0).to(tl.int8)
+    tl.store(q + row * K + col, qx, col < K)
+    tl.store(scales + row, scale)
+
+
+def quantize_rows_int8(a):
+    """Quantize finite contiguous CUDA BF16 rows with symmetric nearest-even rounding."""
+    if a.ndim != 2 or not a.is_cuda or not a.is_contiguous() or a.dtype != torch.bfloat16:
+        raise ValueError("Expected a contiguous CUDA BF16 matrix")
+    m, k = a.shape
+    if not 1 <= k <= 65536:
+        raise ValueError("Activation width must be in [1, 65536]")
+    q = torch.empty_like(a, dtype=torch.int8)
+    scales = torch.empty((m,), device=a.device, dtype=torch.float32)
+    if m:
+        with torch.cuda.device(a.device):
+            _quantize_rows[(m,)](a, q, scales, k, triton.next_power_of_2(k),
+                                 num_warps=8 if k > 4096 else 4)
+    return q, scales
