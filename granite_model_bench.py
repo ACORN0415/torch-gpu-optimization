@@ -123,10 +123,13 @@ def main():
     parser.add_argument("--eval-chunks", type=int, default=8)
     parser.add_argument("--eval-offset", type=int, default=0, help="Token offset for the quality sample.")
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--prefill-lengths", type=int, nargs="+", default=(128, 512))
     parser.add_argument("--long-greedy", type=int, help="Also compare fixed WikiText prompts at this generation length.")
     args = parser.parse_args()
     if args.eval_chunks < 1 or args.repeats < 1 or args.eval_offset < 0:
         parser.error("positive evaluation chunks and repeats and a nonnegative evaluation offset are required")
+    if min(args.prefill_lengths) < 1:
+        parser.error("--prefill-lengths must be positive")
     if args.long_greedy is not None and args.long_greedy < 1:
         parser.error("--long-greedy must be positive")
     if args.int4_up_block_k and (args.mode != "int4-up" or args.int4_group % args.int4_up_block_k):
@@ -173,7 +176,7 @@ def main():
     length = 128
     stop = args.eval_offset + args.eval_chunks * length + 1
     greedy_prompts = ((0, 128), (4096, 128), (8192, 512), (12288, 512), (16384, 2048), (20480, 2048))
-    required = max(stop, 768)
+    required = max(stop, 768, max(args.prefill_lengths))
     if args.long_greedy:
         required = max(required, max(offset + size for offset, size in greedy_prompts))
     if len(host_ids) < required:
@@ -201,7 +204,7 @@ def main():
     print("WikiText sample NLL:", result["quality"]["nll"], flush=True)
 
     result["prefill"] = {}
-    for tokens in (128, 512):
+    for tokens in args.prefill_lengths:
         x = ids[:tokens].unsqueeze(0)
         _, perf = measure(lambda: model(input_ids=x, use_cache=True, logits_to_keep=1).logits, args.repeats)
         result["prefill"][str(tokens)] = perf
