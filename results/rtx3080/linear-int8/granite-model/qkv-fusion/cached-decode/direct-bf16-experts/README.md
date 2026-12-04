@@ -21,3 +21,5 @@ Run `granite_qkv_decode_bench.py --mode fused --layouts dynamic --prefixes 512 -
 [Fused expert gate/up and BF16 SwiGLU on the direct path](fused-swiglu/)
 
 [Routing-weight multiplication fused into the down projection](fused-down-weight/)
+
+[Expert sum fused with interlayer residual and RMSNorm](fused-sum-norm/)
