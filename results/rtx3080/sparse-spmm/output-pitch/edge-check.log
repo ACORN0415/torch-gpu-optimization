@@ -1,0 +1,4 @@
+torch.float16 strided output, mixed/all-empty case True replay and padding mask passed
+torch.bfloat16 strided output, mixed/all-empty case True replay and padding mask passed
+torch.float16 strided output, mixed/all-empty case False replay and padding mask passed
+torch.bfloat16 strided output, mixed/all-empty case False replay and padding mask passed

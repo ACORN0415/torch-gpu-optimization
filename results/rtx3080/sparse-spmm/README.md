@@ -46,3 +46,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Aligned dense input row strides](input-pitch/)
 
 [Specialized final channel tiles](final-channel-tile/)
+
+[Aligned output rows and downstream copy cost](output-pitch/)

@@ -1,0 +1,104 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "commit": "9c8b20c37087f8149a72d4054be89ad20e21bb94",
+  "shape": [
+    68746,
+    68746
+  ],
+  "width": 67,
+  "nnz": 51971,
+  "phase": 1,
+  "tc_windows": 0,
+  "residual_rows": 68746,
+  "tc_edges": 0,
+  "max_error": {
+    "hybrid": 4.76837158203125e-06,
+    "cluster": 5.7220458984375e-06,
+    "cluster-low": 5.7220458984375e-06,
+    "cluster-compact": 9.5367431640625e-06,
+    "cluster-prepared": 5.7220458984375e-06,
+    "cluster-prepared-w2": 5.7220458984375e-06,
+    "cluster-compact-w2": 9.5367431640625e-06,
+    "csr-half": 4.76837158203125e-06,
+    "csr4": 4.76837158203125e-06,
+    "csr2": 3.814697265625e-06,
+    "torch-csr": 1.9073486328125e-06,
+    "split-2-1": 9.5367431640625e-06,
+    "split-2-2": 9.5367431640625e-06,
+    "split-4-1": 9.5367431640625e-06,
+    "split-4-2": 9.5367431640625e-06,
+    "fill-csr-half": 3.814697265625e-06,
+    "fill-csr-fp32": 3.814697265625e-06,
+    "fill-2": 9.5367431640625e-06,
+    "fill-4": 9.5367431640625e-06,
+    "fill-split-4-1": 9.5367431640625e-06,
+    "fill-w2-n16": 9.5367431640625e-06,
+    "fill-w2-n32": 9.5367431640625e-06,
+    "fill-w2-n128": 9.5367431640625e-06,
+    "fill-w4-n16": 9.5367431640625e-06,
+    "fill-w4-n32": 9.5367431640625e-06,
+    "fill-w4-n128": 9.5367431640625e-06,
+    "tail-w4-n32": 9.5367431640625e-06,
+    "tail-w2-n64": 9.5367431640625e-06,
+    "tail-w4-n64": 9.5367431640625e-06,
+    "tail-w2-n128": 9.5367431640625e-06,
+    "out16-w4-n64": 9.5367431640625e-06,
+    "out16-w2-n128": 9.5367431640625e-06,
+    "out32-w4-n64": 9.5367431640625e-06,
+    "out32-w2-n128": 9.5367431640625e-06,
+    "out16-copy-w4-n64": 9.5367431640625e-06,
+    "out16-sum-w4-n64": 2.288818359375e-05,
+    "contiguous-sum-w4-n64": 2.288818359375e-05
+  },
+  "plan_bytes": 274984,
+  "prepare_us": 26859.603996854275,
+  "cluster_plans": {
+    "cluster": {
+      "windows": 3,
+      "edges": 1219,
+      "bytes": 288052,
+      "prepare_us": 43440.73700485751
+    },
+    "cluster-low": {
+      "windows": 10,
+      "edges": 2405,
+      "bytes": 318628,
+      "prepare_us": 42185.53099781275
+    },
+    "cluster-compact": {
+      "windows": 10,
+      "edges": 2405,
+      "bytes": 287908,
+      "prepare_us": 49562.92998394929
+    }
+  },
+  "prepared_weights": {
+    "plan_bytes": 298148,
+    "weight_bytes": 20480,
+    "warm_prepare_us": 70.99999984105428
+  },
+  "empty_fill_plan": {
+    "empty_rows": 58869,
+    "active_residual_rows": 9738,
+    "bytes": 287908,
+    "prepare_us": 2017.2960066702217
+  },
+  "dense_pitch": {},
+  "output_storage": {
+    "1": {
+      "stride": 67,
+      "bytes": 18423928
+    },
+    "16": {
+      "stride": 80,
+      "bytes": 21998720
+    },
+    "32": {
+      "stride": 96,
+      "bytes": 26398464
+    }
+  },
+  "profile": null,
+  "graph_profile": false
+}
