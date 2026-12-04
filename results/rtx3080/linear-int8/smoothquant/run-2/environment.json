@@ -1,0 +1,10 @@
+{
+  "device": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 2,
+  "alpha": 0.5,
+  "calibration_rows": 128,
+  "outlier_scale": 32,
+  "source_commit": "35c52d2709f55102008025fd57e05bd03e283a7a"
+}

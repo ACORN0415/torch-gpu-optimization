@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+95.0,13877517,32,433672.4,419706.0,417322,866455,78982.1,_linear_int8
+5.0,735913,32,22997.3,23026.5,22498,23299,146.6,_quantize_rows

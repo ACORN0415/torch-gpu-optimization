@@ -22,3 +22,5 @@ All tested tiles matched the PyTorch INT32 accumulation and BF16 epilogue bitwis
 Run a fresh phase with `.venv/bin/python linear_int8_bench.py --phase 1 --out results/local/linear-int8/run-1`. Use phases 2 and 3 for independent samples. The GPU driver was 610.88.
 
 [Follow-up measurement with runtime activation quantization and output error](dynamic-activation/)
+
+[Follow-up measurement of SmoothQuant fusion and outlier shift](smoothquant/)
