@@ -19,7 +19,7 @@ from granite_visible_cache import prefix_cache
 STEPS = 16
 MODES = ("bf16", "separate", "fused")
 PREFIXES = (128, 512, 2048)
-LAYOUTS = ("dynamic", "static", "prefix")
+LAYOUTS = ("dynamic", "static", "prefix", "prefix-fused")
 
 
 def cache_bytes(cache):
@@ -34,8 +34,8 @@ def cache_bytes(cache):
 def make_cache(model, layout, length):
     if layout == "static":
         return StaticCache(config=model.config, max_cache_len=length + STEPS)
-    if layout == "prefix":
-        return prefix_cache(model.config, length + STEPS)
+    if layout in ("prefix", "prefix-fused"):
+        return prefix_cache(model.config, length + STEPS, fuse_copy=layout == "prefix-fused")
     return DynamicCache(config=model.config)
 
 
@@ -70,9 +70,9 @@ def measure(model, tokens, length, layout, profile=False):
     return prefill_ms, decode_ms, resident, prefill_peak, torch.cuda.max_memory_allocated(), cache_bytes(cache)
 
 
-def check_cache(model, tokens, length, layout):
+def check_cache(model, tokens, length, layout, steps):
     cache = make_cache(model, layout, length)
-    inputs = [tokens[:, :length], *tokens[:, length:length + 2].split(1, dim=-1)]
+    inputs = [tokens[:, :length], *tokens[:, length:length + steps].split(1, dim=-1)]
     return [model(input_ids=x, past_key_values=cache, use_cache=True, logits_to_keep=1).logits.cpu()
             for x in inputs]
 
@@ -88,6 +88,7 @@ def main():
     parser.add_argument("--profile", choices=LAYOUTS)
     parser.add_argument("--layouts", choices=LAYOUTS, nargs="+", default=LAYOUTS[:2])
     parser.add_argument("--prefixes", choices=PREFIXES, type=int, nargs="+", default=PREFIXES)
+    parser.add_argument("--check-steps", type=int, choices=range(1, STEPS + 1), default=2)
     args = parser.parse_args()
     if len(set(args.layouts)) != len(args.layouts):
         parser.error("--layouts must contain distinct values")
@@ -111,7 +112,7 @@ def main():
     env = benchmark_provenance(args.model, args.corpus)
     env.update(mode=args.mode, phase=args.phase, calibration_offsets=CALIBRATION, evaluation_offsets=HELD_OUT,
                token_sha256=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
-               steps=STEPS, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               steps=STEPS, check_steps=args.check_steps, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
     if args.profile:
@@ -127,11 +128,12 @@ def main():
         for length in args.prefixes:
             for offset in HELD_OUT:
                 x = ids[offset:offset + length + STEPS].unsqueeze(0)
-                dynamic = check_cache(model, x, length, "dynamic")
+                reference_layout = "prefix" if "prefix" in args.layouts else "dynamic"
+                dynamic = check_cache(model, x, length, reference_layout, args.check_steps)
                 for layout in args.layouts:
-                    if layout == "dynamic":
+                    if layout == reference_layout:
                         continue
-                    other = check_cache(model, x, length, layout)
+                    other = check_cache(model, x, length, layout, args.check_steps)
                     for step, (ref, actual) in enumerate(zip(dynamic, other)):
                         delta = actual.float() - ref.float()
                         quality.writerow((offset, length, layout, step, delta.abs().max().item(),
