@@ -12,7 +12,7 @@ import triton
 
 from grouped_gemm_schedule_bench import capture, sample
 from sparse_spmm_bench import matrix
-from sparse_sddmm import sampled_dot
+from sparse_sddmm import sampled_dot, sampled_dot_csr
 
 
 def edge_rows(offsets, device):
@@ -42,11 +42,25 @@ def check_edges():
     graph.replay()
     torch.testing.assert_close(output, (a[rows] * b[cols]).sum(1), atol=2e-5, rtol=2e-5)
     assert sampled_dot(a, b, rows[:0], cols[:0]).numel() == 0
-    for width in (1, 1024):
+    offsets_gpu = offsets.cuda()
+    for width in (1, 73, 1024):
         x = torch.randn((3, width), device=a.device)
         y = torch.randn((4, width), device=b.device)
         ref = (x[rows].double() * y[cols].double()).sum(1).float()
         torch.testing.assert_close(sampled_dot(x, y, rows, cols), ref, atol=2e-5, rtol=2e-5)
+    def csr_call():
+        return sampled_dot_csr(a, b, offsets_gpu, cols)
+
+    csr_call()
+    torch.cuda.synchronize()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        output = csr_call()
+    offsets_gpu.copy_(torch.tensor([0, 0, 2, 3], dtype=torch.int32, device="cuda"))
+    graph.replay()
+    new_rows = torch.tensor([1, 1, 2], dtype=torch.int32, device="cuda")
+    torch.testing.assert_close(output, (a[new_rows] * b[cols]).sum(1), atol=2e-5, rtol=2e-5)
+    assert sampled_dot_csr(a, b, torch.zeros_like(offsets_gpu), cols[:0]).numel() == 0
 
 
 @torch.inference_mode()
@@ -54,7 +68,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile-method", choices=("torch-csr", "torch-gather", "triton-edge"))
+    parser.add_argument("--profile-method", choices=("torch-csr", "torch-gather", "triton-edge", "triton-csr"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
@@ -73,7 +87,8 @@ def main():
                          "peak_allocated_delta_bytes", "metadata_bytes", "prepare_us"))
         for pattern in (("skewed",) if args.profile_method else ("uniform", "skewed")):
             offsets, cols, values = matrix(4096, 4096, pattern, 102 + args.phase)
-            mask = torch.sparse_csr_tensor(offsets.cuda(), cols, values, size=(4096, 4096),
+            offsets_gpu = offsets.cuda()
+            mask = torch.sparse_csr_tensor(offsets_gpu, cols, values, size=(4096, 4096),
                                            check_invariants=True)
             torch.cuda.synchronize()
             begin = perf_counter()
@@ -86,6 +101,7 @@ def main():
                     "torch-csr": lambda: torch.sparse.sampled_addmm(mask, a, b.T, beta=0).values(),
                     "torch-gather": lambda: (a[rows] * b[cols]).sum(1),
                     "triton-edge": lambda: sampled_dot(a, b, rows, cols),
+                    "triton-csr": lambda: sampled_dot_csr(a, b, offsets_gpu, cols),
                 }
                 reference = (a[rows].double() * b[cols].double()).sum(1).float()
                 peaks = {}
@@ -116,7 +132,7 @@ def main():
                         for name in names[i:] + names[:i]:
                             call = graphs[name].replay if clock == "graph-gpu" else methods[name]
                             us = sample(call, clock, 12, start, end)
-                            metadata = (rows.numel() * rows.element_size(), prep) if name != "torch-csr" else (0, 0)
+                            metadata = (rows.numel() * rows.element_size(), prep) if name in ("torch-gather", "triton-edge") else (0, 0)
                             writer.writerow((pattern, width, cols.numel(), name, clock, repeat + 1,
                                              round(us, 4), peaks[name], *metadata))
                 f.flush()

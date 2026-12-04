@@ -17,21 +17,58 @@ def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F
     tl.store(out + edge, tl.sum(x * y, axis=1), edge < nnz)
 
 
-def sampled_dot(a, b, rows, cols):
-    """Return one value per supplied pair of valid, precomputed row and column IDs."""
+@triton.jit
+def _sampled_dot_csr(a, b, offsets, cols, out, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr):
+    row = tl.program_id(0).to(tl.int64)
+    start = tl.load(offsets + row).to(tl.int64)
+    stop = tl.load(offsets + row + 1).to(tl.int64)
+    if start < stop:
+        feature = tl.arange(0, F)
+        x = tl.load(a + row * K + feature, feature < K, 0)
+        for base in range(start, stop, E):
+            edge = base + tl.arange(0, E)
+            col = tl.load(cols + edge, edge < stop, 0).to(tl.int64)
+            valid = (edge[:, None] < stop) & (feature[None, :] < K)
+            y = tl.load(b + col[:, None] * K + feature[None, :], valid, 0)
+            tl.store(out + edge, tl.sum(x[None, :] * y, axis=1), edge < stop)
+
+
+def _validate(a, b, index, cols):
     if (a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[1]
             or not 1 <= a.shape[1] <= 1024):
         raise ValueError("Expected two matrices with a common feature width in [1, 1024]")
-    if rows.ndim != 1 or rows.shape != cols.shape:
-        raise ValueError("Expected matching vectors of CSR row and column IDs")
+    if index.ndim != 1 or cols.ndim != 1:
+        raise ValueError("Expected one-dimensional CSR indices")
     for tensor, dtype in ((a, torch.float32), (b, torch.float32),
-                          (rows, torch.int32), (cols, torch.int32)):
+                          (index, torch.int32), (cols, torch.int32)):
         if tensor.dtype != dtype or not tensor.is_cuda or tensor.device != a.device or not tensor.is_contiguous():
             raise ValueError("Expected contiguous FP32 features and int32 IDs on the same CUDA device")
+
+
+def sampled_dot(a, b, rows, cols):
+    """Return one value per supplied pair of valid, precomputed row and column IDs."""
+    _validate(a, b, rows, cols)
+    if rows.shape != cols.shape:
+        raise ValueError("Expected matching vectors of CSR row and column IDs")
     out = torch.empty(rows.shape, device=a.device, dtype=a.dtype)
     if rows.numel():
         with torch.cuda.device(a.device):
             _sampled_dot[(triton.cdiv(rows.numel(), 8),)](
                 a, b, rows, cols, out, rows.numel(), a.shape[1], 8, triton.next_power_of_2(a.shape[1])
+            )
+    return out
+
+
+
+def sampled_dot_csr(a, b, offsets, cols):
+    """Compute sampled dots from valid CUDA CSR offsets and column IDs."""
+    _validate(a, b, offsets, cols)
+    if offsets.numel() != a.shape[0] + 1:
+        raise ValueError("Expected one CSR offset per row plus a terminal offset")
+    out = torch.empty(cols.shape, device=a.device, dtype=a.dtype)
+    if cols.numel():
+        with torch.cuda.device(a.device):
+            _sampled_dot_csr[(a.shape[0],)](
+                a, b, offsets, cols, out, a.shape[1], 16, triton.next_power_of_2(a.shape[1])
             )
     return out
