@@ -19,3 +19,5 @@ The CSV gives eager per-call incremental peaks tracked by the PyTorch allocator.
 Run another independent phase with `.venv/bin/python linear_int8_block_bench.py --phase 1 --out results/local/linear-int8-block/run-1`. These results cover synthetic single-layer inputs on one GPU.
 
 [Group-128 tile sweep and packed weight-scale layout](tile-sweep/)
+
+[Activation-only group scaling and matched scale-placement control](activation-only/)
