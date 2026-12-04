@@ -311,3 +311,5 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 [RTX 3080 ordered GEMV 검증](results/rtx3080/granite-gemv/ordered/README.md)에서 디코드 지연이 8.1–9.5% 줄었고 128토큰 자유 생성은 프롬프트 12개 모두 일치했습니다.
 
 [RTX 3080 장기 디코드 검증](results/rtx3080/granite-gemv/ordered/long-decode/README.md)에서 독립 프로세스 3개로 측정한 64·128스텝 디코드 지연은 기존 grouped 경로보다 9.9–11.5% 낮았습니다.
+
+[RTX 3080 Granite 프리필 타일 실험](results/rtx3080/granite-moe/prefill-tiles/README.md)에서 고정 타일이 일부 프롬프트를 개선했습니다. 새 프롬프트에서 자동 선택 경로의 개선은 재현되지 않아 Granite 크기에는 기존 기본 타일을 유지합니다.
