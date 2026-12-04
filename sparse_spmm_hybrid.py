@@ -15,68 +15,113 @@ class SpMMTiles(NamedTuple):
     neighbors: torch.Tensor
     mapping: torch.Tensor
     residual: torch.Tensor
+    tile_rows: torch.Tensor
 
     def to(self, device):
         return SpMMTiles(*(tensor.to(device) for tensor in self))
 
 
-def make_spmm_tiles(offsets, columns, *, minimum=0.25):
-    """Prepare fixed consecutive 16-row windows with at most 64 neighbors."""
+def _cluster_row_windows(bounds, columns):
+    """Order eligible rows by their most frequent neighbor, then pack locally."""
+    degrees = np.diff(bounds)
+    candidates = np.flatnonzero((degrees > 0) & (degrees <= 64))
+    _, inverse, counts = np.unique(columns, return_inverse=True, return_counts=True)
+    frequency = counts[inverse]
+    anchors = np.empty(candidates.size, dtype=np.int32)
+    for i, row in enumerate(candidates):
+        neighbors = columns[bounds[row]:bounds[row + 1]]
+        anchors[i] = neighbors[np.argmax(frequency[bounds[row]:bounds[row + 1]])]
+    ordered = candidates[np.argsort(anchors, kind="stable")]
+    windows = []
+    current = []
+    union = set()
+    for row in ordered:
+        neighbors = set(columns[bounds[row]:bounds[row + 1]])
+        combined = union | neighbors
+        if len(current) == 16 or len(combined) > 64:
+            windows.append(np.asarray(current, dtype=np.int32))
+            current, union = [row], neighbors
+        else:
+            current.append(row)
+            union = combined
+    if current:
+        windows.append(np.asarray(current, dtype=np.int32))
+    return windows
+
+
+def make_spmm_tiles(offsets, columns, *, minimum=0.25, cluster=False):
+    """Prepare fixed row windows with at most 64 neighbors."""
     if (offsets.device.type != "cpu" or columns.device.type != "cpu"
             or offsets.dtype != torch.int32 or columns.dtype != torch.int32
             or offsets.ndim != 1 or columns.ndim != 1 or not offsets.numel()
             or not 0 < minimum <= 1):
         raise ValueError("Expected CPU CSR arrays and an occupancy threshold")
     bounds, cols = offsets.numpy(), columns.numpy()
-    if bounds[0] != 0 or bounds[-1] != len(cols) or np.any(np.diff(bounds) < 0) or np.any(cols < 0):
+    if bounds[0] != 0 or bounds[-1] != len(cols) or np.any(bounds[1:] < bounds[:-1]) or np.any(cols < 0):
         raise ValueError("Invalid CSR indices")
-    bases, neighbors, maps, residual = [], [], [], []
+    bases, neighbors, maps, tile_rows = [], [], [], []
     rows = len(bounds) - 1
-    for first in range(0, rows, 16):
-        stop = min(first + 16, rows)
-        start_edge, end_edge = bounds[first], bounds[stop]
-        # A full tile is only eligible when the arithmetic occupancy justifies it.
-        if end_edge - start_edge >= minimum * 16 * 64:
-            lengths = np.diff(bounds[first:stop + 1])
-            local_rows = np.repeat(np.arange(stop - first), lengths)
-            tile_cols = cols[start_edge:end_edge]
-            unique, inverse = np.unique(tile_cols, return_inverse=True)
-            if len(unique) <= 64:
-                if np.any((local_rows[1:] == local_rows[:-1]) & (tile_cols[1:] <= tile_cols[:-1])):
-                    raise ValueError("Tiled rows require sorted distinct columns")
-                mapping = np.full((16, 64), -1, dtype=np.int32)
-                mapping[local_rows, inverse] = np.arange(start_edge, end_edge, dtype=np.int32)
-                neighbor = np.full(64, -1, dtype=np.int32)
-                neighbor[:len(unique)] = unique
-                bases.append(first)
-                neighbors.append(neighbor)
-                maps.append(mapping)
-                continue
-        residual.extend(range(first, stop))
+    windows = (_cluster_row_windows(bounds, cols) if cluster else
+               (np.arange(first, min(first + 16, rows), dtype=np.int32) for first in range(0, rows, 16)))
+    tiled = np.zeros(rows, dtype=bool)
+    for group in windows:
+        starts, stops = bounds[group], bounds[group + 1]
+        lengths = stops - starts
+        if lengths.sum() < minimum * 16 * 64:
+            continue
+        if cluster:
+            edge_ids = np.concatenate([np.arange(start, stop, dtype=np.int32)
+                                       for start, stop in zip(starts, stops)])
+        else:
+            edge_ids = np.arange(starts[0], stops[-1], dtype=np.int32)
+        local_rows = np.repeat(np.arange(group.size), lengths)
+        tile_cols = cols[edge_ids]
+        unique, inverse = np.unique(tile_cols, return_inverse=True)
+        if unique.size > 64:
+            continue
+        if np.any((local_rows[1:] == local_rows[:-1]) & (tile_cols[1:] <= tile_cols[:-1])):
+            raise ValueError("Tiled rows require sorted distinct columns")
+        mapping = np.full((16, 64), -1, dtype=np.int32)
+        mapping[local_rows, inverse] = edge_ids
+        neighbor = np.full(64, -1, dtype=np.int32)
+        neighbor[:unique.size] = unique
+        bases.append(group[0])
+        neighbors.append(neighbor)
+        maps.append(mapping)
+        tiled[group] = True
+        if cluster:
+            tile_row = np.full(16, -1, dtype=np.int32)
+            tile_row[:group.size] = group
+            tile_rows.append(tile_row)
+    residual = np.flatnonzero(~tiled).astype(np.int32)
     return SpMMTiles(torch.tensor(bases, dtype=torch.int32),
                      torch.from_numpy(np.asarray(neighbors, dtype=np.int32).reshape(-1, 64)),
                      torch.from_numpy(np.asarray(maps, dtype=np.int32).reshape(-1, 16, 64)),
-                     torch.tensor(residual, dtype=torch.int32))
+                     torch.from_numpy(residual),
+                     torch.from_numpy(np.asarray(tile_rows, dtype=np.int32).reshape(-1, 16)))
 
 
 @triton.jit
 def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
-                  residual, tile_count, M: tl.constexpr, N: tl.constexpr):
+                  residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None):
     pid = tl.program_id(0)
     if pid < tile_count:
         dense_tile = pid.to(tl.int64)
         row = tl.arange(0, 16)
         k = tl.arange(0, 64)
         n = tl.program_id(1) * 64 + tl.arange(0, 64)
-        first = tl.load(bases + dense_tile).to(tl.int64)
+        if tile_rows is None:
+            out_row = tl.load(bases + dense_tile).to(tl.int64) + row
+        else:
+            out_row = tl.load(tile_rows + dense_tile * 16 + row).to(tl.int64)
         edge = tl.load(mapping + dense_tile * 1024 + row[:, None] * 64 + k[None, :])
         col = tl.load(neighbors + dense_tile * 64 + k).to(tl.int64)
         a = tl.load(values + edge, edge >= 0, 0)
         b = tl.load(dense + col[:, None] * N + n[None, :],
                     (col[:, None] >= 0) & (n[None, :] < N), 0)
         result = tl.dot(a, b)
-        tl.store(out + (first + row[:, None]) * N + n[None, :], result,
-                 (first + row[:, None] < M) & (n[None, :] < N))
+        tl.store(out + out_row[:, None] * N + n[None, :], result,
+                 (out_row[:, None] >= 0) & (out_row[:, None] < M) & (n[None, :] < N))
     else:
         tile = (pid - tile_count) * tl.cdiv(N, 64) + tl.program_id(1)
         _compute_spmm_tile(tile, offsets, cols, values, dense, out, None, residual, N,
@@ -100,13 +145,16 @@ def hybrid_spmm(offsets, columns, values, dense, plan):
     windows = plan.bases.numel()
     if (plan.bases.ndim != 1 or plan.residual.ndim != 1
             or plan.neighbors.shape != (windows, 64) or plan.mapping.shape != (windows, 16, 64)
+            or plan.tile_rows.shape not in ((0, 16), (windows, 16))
             or triton.cdiv(width, 64) > 65535):
         raise ValueError("Invalid row tile plan or output width")
     result = torch.empty((rows, width), dtype=torch.float32, device=dense.device)
     if result.numel():
         with torch.cuda.device(dense.device):
             _hybrid_spmm[(plan.bases.numel() + plan.residual.numel(), triton.cdiv(width, 64))](
-                offsets, columns, values, dense, result, *plan, plan.bases.numel(), rows, width,
+                offsets, columns, values, dense, result, plan.bases, plan.neighbors,
+                plan.mapping, plan.residual, windows, rows, width,
+                plan.tile_rows if plan.tile_rows.numel() else None,
                 num_warps=4,
             )
     return result

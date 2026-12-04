@@ -23,7 +23,7 @@ def main():
     parser.add_argument("--phase", type=int, default=1)
     parser.add_argument("--width", type=int, default=64)
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "csr-half", "csr4", "csr2", "torch-csr"))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "csr-half", "csr4", "csr2", "torch-csr"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -49,6 +49,13 @@ def main():
     plan = make_spmm_tiles(offsets, columns).to("cuda")
     torch.cuda.synchronize()
     prepare_us = (perf_counter() - started) * 1e6
+    plans = {}
+    plan_us = {}
+    for name, minimum in (("cluster", 0.25), ("cluster-low", 0.125)):
+        started = perf_counter()
+        plans[name] = make_spmm_tiles(offsets, columns, minimum=minimum, cluster=True).to("cuda")
+        torch.cuda.synchronize()
+        plan_us[name] = (perf_counter() - started) * 1e6
     if args.matrix is None:
         assert plan.bases.numel() and plan.residual.numel()
     offsets, columns = offsets.cuda(), columns.cuda()
@@ -58,6 +65,8 @@ def main():
                              mapping=plan.mapping[:0], residual=torch.arange(rows, device="cuda", dtype=torch.int32))
     methods = {
         "hybrid": lambda: hybrid_spmm(offsets, columns, values, dense, plan),
+        **{name: (lambda candidate=candidate: hybrid_spmm(offsets, columns, values, dense, candidate))
+           for name, candidate in plans.items()},
         "csr-half": lambda: hybrid_spmm(offsets, columns, values, dense, csr_plan),
         "csr4": lambda: csr_spmm(offsets, columns, values32, dense32),
         "csr2": lambda: csr_spmm(offsets, columns, values32, dense32, num_warps=2),
@@ -76,6 +85,11 @@ def main():
         "tc_windows": plan.bases.numel(), "residual_rows": plan.residual.numel(),
         "tc_edges": (plan.mapping >= 0).sum().item(), "max_error": max_error,
         "plan_bytes": sum(t.numel() * t.element_size() for t in plan), "prepare_us": prepare_us,
+        "cluster_plans": {
+            name: {"windows": candidate.bases.numel(), "edges": (candidate.mapping >= 0).sum().item(),
+                   "bytes": sum(t.numel() * t.element_size() for t in candidate), "prepare_us": plan_us[name]}
+            for name, candidate in plans.items()
+        },
         "profile": args.profile, "graph_profile": args.graph_profile,
     }, indent=2) + "\n")
     if args.profile:
@@ -98,7 +112,7 @@ def main():
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(("method", "clock", "repeat", "us"))
         for clock in ("graph-gpu", "eager-wall"):
-            for repeat in range(12):
+            for repeat in range(2 * len(names)):
                 pivot = (args.phase + repeat) % len(names)
                 for name in names[pivot:] + names[:pivot]:
                     run = graphs[name].replay if clock == "graph-gpu" else methods[name]
