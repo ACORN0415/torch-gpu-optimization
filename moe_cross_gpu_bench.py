@@ -29,6 +29,11 @@ CONFIGS = {
     "sm86-small": dict(BLOCK_M=16, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2, GROUP_M=1),
     "medium": dict(BLOCK_M=32, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2, GROUP_M=1),
 }
+SUITES = {
+    "baseline": ((32, 2), (64, 2), (256, 4), (1024, 4)),
+    "transition": ((384, 4), (512, 4), (768, 4)),
+    "held-out": ((48, 2), (128, 4), (320, 4), (640, 4), (896, 4), (1536, 4)),
+}
 
 
 def fingerprint(tensors):
@@ -69,6 +74,7 @@ def collect(args, vllm_experts=None, vllm_config=None):
         "cuda": torch.version.cuda,
         "vllm": importlib.metadata.version("vllm") if args.with_vllm else None,
         "seed": SEED,
+        "suite": args.suite,
         "fixture_hash": weights_hash,
         "tiles": CONFIGS,
     }
@@ -78,7 +84,7 @@ def collect(args, vllm_experts=None, vllm_config=None):
         writer = csv.writer(sink, lineterminator="\n")
         writer.writerow(("repeat", "tokens", "top_k", "routing", "input_hash", "method",
                          "wall_us", "peak_temp_bytes", "graph_gpu_us"))
-        for tokens, top_k in ((32, 2), (64, 2), (256, 4), (1024, 4)):
+        for tokens, top_k in SUITES[args.suite]:
             host_a = torch.randn((tokens, HIDDEN), generator=generator).half()
             host_p = torch.randn((tokens, top_k), generator=generator).softmax(1)
             a, p = host_a.cuda(), host_p.cuda()
@@ -119,6 +125,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--with-vllm", action="store_true")
+    parser.add_argument("--suite", choices=SUITES, default="baseline")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be positive")
