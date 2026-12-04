@@ -1,0 +1,97 @@
+"""Compare two-pass split-K and ordinary linear on small-M CUDA GEMMs."""
+
+import argparse
+import csv
+import json
+import subprocess
+from pathlib import Path
+
+import torch
+import triton
+
+from grouped_gemm_schedule_bench import capture, sample
+from linear_splitk import linear_splitk
+
+SPLITS = (1, 2, 4, 8, 16)
+SHAPES = ((1, 512, 4096), (4, 1024, 8192), (16, 2048, 4096),
+          (16, 4096, 4096), (32, 4096, 4096), (1, 65, 4099))
+
+
+def inputs(shape, dtype):
+    m, n, k = shape
+    a = torch.randn((m, k), device="cuda", dtype=dtype) / max(k, 1)**0.5
+    return a, torch.randn((n, k), device="cuda", dtype=dtype)
+
+
+def check_edges():
+    for dtype in (torch.float16, torch.bfloat16):
+        a, w = inputs((3, 65, 7), dtype)
+        run = lambda: linear_splitk(a, w, splits=16)
+        out = run()
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            out = run()
+        a.add_(0.125)
+        graph.replay()
+        torch.testing.assert_close(out, torch.nn.functional.linear(a, w), atol=0.008, rtol=0.008)
+        torch.testing.assert_close(linear_splitk(a[:, :0].contiguous(), w[:, :0].contiguous(), splits=4),
+                                   torch.zeros_like(out), atol=0, rtol=0)
+        assert linear_splitk(a[:0], w, splits=4).shape == (0, 65)
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--phase", type=int, default=0)
+    parser.add_argument("--profile", choices=("torch", *(f"k{s}" for s in SPLITS)))
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    torch.manual_seed(501 + args.phase)
+    torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
+    torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
+    check_edges()
+    env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
+               phase=args.phase, profile=args.profile, reduced_precision_reduction=False,
+               commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+    (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
+    start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    with (args.out / "latency.csv").open("w", newline="") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(("m", "n", "k", "dtype", "clock", "method", "repeat", "us", "workspace_bytes"))
+        for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
+            for m, n, k in ((SHAPES[1],) if args.profile else SHAPES):
+                a, w = inputs((m, n, k), dtype)
+                methods = {"torch": lambda: torch.nn.functional.linear(a, w)}
+                methods.update({f"k{s}": lambda s=s: linear_splitk(a, w, splits=s) for s in SPLITS})
+                reference = (a.double() @ w.double().T).to(dtype)
+                tol = 0.002 if dtype == torch.float16 else 0.008
+                for run in methods.values():
+                    torch.testing.assert_close(run(), reference, atol=tol, rtol=tol)
+                if args.profile:
+                    torch.cuda.synchronize()
+                    torch.cuda.profiler.start()
+                    try:
+                        for _ in range(32):
+                            methods[args.profile]()
+                        torch.cuda.synchronize()
+                    finally:
+                        torch.cuda.profiler.stop()
+                    return
+                graphs = {label: capture(method) for label, method in methods.items()}
+                names = tuple(methods)
+                for clock in ("graph-gpu", "eager-wall"):
+                    for repeat in range(len(names)):
+                        shift = (repeat + args.phase) % len(names)
+                        for name in names[shift:] + names[:shift]:
+                            run = graphs[name].replay if clock == "graph-gpu" else methods[name]
+                            elapsed = sample(run, clock, 12, start, end)
+                            workspace = 0 if name in ("torch", "k1") else int(name[1:]) * m * n * 4
+                            writer.writerow((m, n, k, str(dtype), clock, name, repeat + 1, round(elapsed, 4), workspace))
+                file.flush()
+                print(m, n, k, dtype, "passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

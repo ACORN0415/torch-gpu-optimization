@@ -1,0 +1,61 @@
+"""Inference-only CUDA linear with optional deterministic split-K reduction."""
+
+import torch
+import triton
+import triton.language as tl
+
+
+@triton.jit
+def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
+             SPLITS: tl.constexpr):
+    rows = tl.program_id(0) * BM + tl.arange(0, BM)
+    cols = tl.program_id(1) * BN + tl.arange(0, BN)
+    split = tl.program_id(2)
+    inner = tl.arange(0, BK)
+    blocks = tl.cdiv(k, BK)
+    chunk = tl.cdiv(blocks, SPLITS)
+    result = tl.full((BM, BN), 0, tl.float32)
+    for block in range(split * chunk, tl.minimum((split + 1) * chunk, blocks)):
+        depth = block * BK + inner
+        x = tl.load(a + rows[:, None].to(tl.int64) * k + depth[None, :],
+                    (rows[:, None] < m) & (depth[None, :] < k), 0)
+        y = tl.load(w + cols[None, :].to(tl.int64) * k + depth[:, None],
+                    (cols[None, :] < n) & (depth[:, None] < k), 0)
+        result = tl.dot(x, y, result)
+    index = (split.to(tl.int64) * m + rows[:, None]) * n + cols[None, :]
+    tl.store(out + index, result, (rows[:, None] < m) & (cols[None, :] < n))
+
+
+@triton.jit
+def _reduce(partial, out, size, SPLITS: tl.constexpr, BLOCK: tl.constexpr):
+    i = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
+    splits = tl.arange(0, SPLITS)
+    values = tl.load(partial + splits[:, None].to(tl.int64) * size + i[None, :],
+                     i[None, :] < size, 0)
+    tl.store(out + i, tl.sum(values, axis=0), i < size)
+
+
+def linear_splitk(a, weight, *, splits=1):
+    """Compute a @ weight.T with FP32 accumulation and input-dtype output."""
+    if (a.ndim != 2 or weight.ndim != 2 or a.shape[1] != weight.shape[1]
+            or not a.is_cuda or a.dtype not in (torch.float16, torch.bfloat16)
+            or weight.device != a.device or weight.dtype != a.dtype
+            or not a.is_contiguous() or not weight.is_contiguous()):
+        raise ValueError("Expected contiguous CUDA FP16/BF16 matrices with shared K")
+    if type(splits) is not int or splits not in (1, 2, 4, 8, 16):
+        raise ValueError("Expected a split count of 1, 2, 4, 8 or 16")
+    m, k = a.shape
+    n = weight.shape[0]
+    output = a.new_empty((m, n))
+    if not m or not n:
+        return output
+    if not k:
+        return output.zero_()
+    with torch.cuda.device(a.device):
+        partial = a.new_empty((splits, m, n), dtype=torch.float32) if splits > 1 else output
+        _partial[(triton.cdiv(m, 16), triton.cdiv(n, 64), splits)](
+            a, weight, partial, m, n, k, 16, 64, 32, splits, num_warps=4,
+        )
+        if splits > 1:
+            _reduce[(triton.cdiv(m * n, 256),)](partial, output, m * n, splits, 256, num_warps=4)
+    return output
