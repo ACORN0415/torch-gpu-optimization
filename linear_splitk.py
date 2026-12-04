@@ -7,7 +7,7 @@ import triton.language as tl
 
 @triton.jit
 def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
-             SPLITS: tl.constexpr):
+             SPLITS: tl.constexpr, bias=None):
     tile = tl.program_id(0)
     n_tiles = tl.cdiv(n, BN)
     rows = tile // n_tiles * BM + tl.arange(0, BM)
@@ -24,6 +24,9 @@ def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.cons
         y = tl.load(w + cols[None, :].to(tl.int64) * k + depth[:, None],
                     (cols[None, :] < n) & (depth[:, None] < k), 0)
         result = tl.dot(x, y, result)
+    if bias is not None:
+        tl.static_assert(SPLITS == 1)
+        result += tl.load(bias + cols, cols < n, 0).to(tl.float32)[None, :]
     index = (split.to(tl.int64) * m + rows[:, None]) * n + cols[None, :]
     tl.store(out + index, result, (rows[:, None] < m) & (cols[None, :] < n))
 
@@ -87,9 +90,10 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
     return output
 
 
-def prepare_linear(a, weight, *, tile_n=32, tile_k=64, out=None):
+def prepare_linear(a, weight, *, bias=None, tile_n=32, tile_k=64, out=None):
     """Bind CUDA tensors for repeated inference with one GEMM launch.
 
+    Bias, if given, is added in FP32 before casting to the output dtype.
     Update input values in place between calls. The binding uses fixed shapes
     and storage; do not resize or rebind the tensors. Each call overwrites the
     same output. Retain the binding and its buffers until GPU work completes.
@@ -97,15 +101,20 @@ def prepare_linear(a, weight, *, tile_n=32, tile_k=64, out=None):
     with stream dependencies. One-time preparation does not include JIT warmup.
     """
     m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
+    if bias is not None:
+        if (bias.shape != (n,) or bias.dtype != a.dtype or bias.device != a.device
+                or not bias.is_contiguous() or _storage_alias(output, bias)):
+            raise ValueError("Expected a contiguous, non-aliasing bias of the same dtype and device")
+        bias = bias.detach()
     if not m or not n:
         return lambda: output
     if not k:
-        return output.zero_
+        return output.zero_ if bias is None else lambda: output.copy_(bias)
 
     # Own the kernel views so metadata changes to the caller's tensor object
     # do not change the bound layout.
     device = a.device
-    args = (a.detach(), weight.detach(), output.detach(), m, n, k, 16, tile_n, tile_k, 1)
+    args = (a.detach(), weight.detach(), output.detach(), m, n, k, 16, tile_n, tile_k, 1, bias)
     launch = _partial[(triton.cdiv(m, 16) * triton.cdiv(n, tile_n), 1)]
 
     def run():

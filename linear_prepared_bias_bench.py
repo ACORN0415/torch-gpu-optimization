@@ -1,0 +1,114 @@
+"""Benchmark prepared linear with fused bias against PyTorch linear and addmm."""
+
+import argparse
+import csv
+import json
+import subprocess
+from pathlib import Path
+
+import torch
+import triton
+
+from grouped_gemm_schedule_bench import capture, sample
+from linear_splitk import prepare_linear
+from linear_splitk_bench import inputs
+
+SHAPES = ((1, 512, 4096), (4, 1024, 8192), (16, 2048, 4096),
+          (16, 4096, 4096), (32, 4096, 4096), (3, 65, 129))
+METHODS = ("torch-linear", "torch-addmm-out", "triton-separate-bias", "triton-fused-bias")
+
+
+def check_edges(dtype):
+    a, weight = inputs((3, 65, 129), dtype)
+    bias = torch.rand((65,), device=a.device, dtype=dtype)
+    out = a.new_empty((3, 65))
+    run = prepare_linear(a, weight, bias=bias, out=out)
+    assert run() is out
+    graph = capture(run)
+    a.mul_(0.5)
+    bias.add_(0.25)
+    out.fill_(float("nan"))
+    graph.replay()
+    expected = (a.double() @ weight.double().T + bias.double()).to(dtype)
+    torch.testing.assert_close(out, expected, atol=0.008, rtol=0.008)
+    run_zero = prepare_linear(a[:, :0].contiguous(), weight[:, :0].contiguous(), bias=bias, out=out)
+    assert run_zero() is out
+    torch.testing.assert_close(out, bias.expand_as(out), atol=0, rtol=0)
+    assert prepare_linear(a[:0], weight, bias=bias)().shape == (0, 65)
+    for invalid_bias in (out[0], bias[:64], bias.float()):
+        try:
+            prepare_linear(a, weight, bias=invalid_bias, out=out)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid bias accepted")
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--phase", type=int, default=0)
+    parser.add_argument("--profile", choices=METHODS)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    torch.manual_seed(741 + args.phase)
+    torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
+    torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
+    meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
+                phase=args.phase, profile=args.profile, reduced_precision_reduction=False,
+                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+    (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
+    start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    with ((args.out / "latency.csv").open("w", newline="") as stream,
+          (args.out / "quality.csv").open("w", newline="") as quality_stream):
+        writer = csv.writer(stream, lineterminator="\n")
+        quality = csv.writer(quality_stream, lineterminator="\n")
+        writer.writerow(("m", "n", "k", "dtype", "clock", "method", "repeat", "us"))
+        quality.writerow(("m", "n", "k", "dtype", "method", "max_abs", "rms"))
+        for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
+            check_edges(dtype)
+            for m, n, k in ((SHAPES[2],) if args.profile else SHAPES):
+                a, weight = inputs((m, n, k), dtype)
+                bias = torch.randn((n,), device=a.device, dtype=dtype)
+                transposed = weight.T
+                torch_out, separate_out, fused_out = (a.new_empty((m, n)) for _ in range(3))
+                gemm = prepare_linear(a, weight, out=separate_out)
+                fused = prepare_linear(a, weight, bias=bias, out=fused_out)
+
+                methods = {
+                    "torch-linear": lambda: torch.nn.functional.linear(a, weight, bias),
+                    "torch-addmm-out": lambda: torch.addmm(bias, a, transposed, out=torch_out),
+                    "triton-separate-bias": lambda: gemm().add_(bias),
+                    "triton-fused-bias": fused,
+                }
+                reference = (a.double() @ weight.double().T + bias.double()).to(dtype)
+                tol = 0.002 if dtype == torch.float16 else 0.016
+                for name, run in methods.items():
+                    result = run()
+                    torch.testing.assert_close(result, reference, atol=tol, rtol=tol)
+                    error = result.float() - reference.float()
+                    quality.writerow((m, n, k, str(dtype), name, error.abs().max().item(),
+                                      error.square().mean().sqrt().item()))
+                if args.profile:
+                    torch.cuda.synchronize()
+                    torch.cuda.profiler.start()
+                    try:
+                        for _ in range(32):
+                            methods[args.profile]()
+                        torch.cuda.synchronize()
+                    finally:
+                        torch.cuda.profiler.stop()
+                    return
+                graphs = {name: capture(run) for name, run in methods.items()}
+                for clock in ("graph-gpu", "eager-wall"):
+                    for repeat in range(2 * len(METHODS)):
+                        shift = (repeat + args.phase) % len(METHODS)
+                        for name in METHODS[shift:] + METHODS[:shift]:
+                            call = graphs[name].replay if clock == "graph-gpu" else methods[name]
+                            elapsed = sample(call, clock, 12, start, end)
+                            writer.writerow((m, n, k, str(dtype), clock, name, repeat + 1, round(elapsed, 4)))
+                print(m, n, k, dtype, "passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()
