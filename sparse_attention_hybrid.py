@@ -1,0 +1,129 @@
+"""Tensor Core attention for compact CSR windows, with a SIMT remainder."""
+
+from typing import NamedTuple
+
+import numpy as np
+import torch
+import triton
+import triton.language as tl
+
+from sparse_row_softmax import RowBuckets, make_row_buckets, sampled_csr_attention
+
+
+class AttentionWindowPlan(NamedTuple):
+    shape: tuple
+    covered_edges: int
+    starts: torch.Tensor
+    columns: torch.Tensor
+    masks: torch.Tensor
+    offsets: torch.Tensor
+    remaining: torch.Tensor
+    buckets: RowBuckets
+
+    def to(self, device):
+        return AttentionWindowPlan(
+            self.shape, self.covered_edges, self.starts.to(device), self.columns.to(device),
+            self.masks.to(device), self.offsets.to(device), self.remaining.to(device),
+            self.buckets.to(device),
+        )
+
+    @property
+    def nbytes(self):
+        tensors = (self.starts, self.columns, self.masks, self.offsets, self.remaining, self.buckets.row_ids)
+        return sum(t.numel() * t.element_size() for t in tensors)
+
+
+def make_attention_window_plan(offsets, columns, shape, *, minimum=128):
+    """Select full 16-row windows with at most 32 distinct keys."""
+    m, n = shape
+    if (offsets.shape != (m + 1,) or columns.ndim != 1 or min(m, n) < 0
+            or any(t.device.type != "cpu" or t.dtype != torch.int32 for t in (offsets, columns))
+            or type(minimum) is not int or not 1 <= minimum <= 512):
+        raise ValueError("Expected CPU int32 CSR and a minimum of 1 to 512 edges")
+    bounds, indices = offsets.numpy(), columns.numpy()
+    if (bounds[0] != 0 or bounds[-1] != len(indices) or np.any(np.diff(bounds) < 0)
+            or np.any(indices < 0) or np.any(indices >= n)):
+        raise ValueError("Invalid CSR structure")
+    degree = np.diff(bounds)
+    rows = np.repeat(np.arange(m, dtype=np.int32), degree)
+    if np.any((rows[1:] == rows[:-1]) & (indices[1:] <= indices[:-1])):
+        raise ValueError("Expected sorted distinct columns in each row")
+    keep = np.ones(len(indices), dtype=bool)
+    starts, keys, masks = [], [], []
+    for start in range(0, m - 15, 16):
+        begin, end = bounds[start], bounds[start + 16]
+        if end - begin < minimum:
+            continue
+        unique, inverse = np.unique(indices[begin:end], return_inverse=True)
+        if len(unique) > 32:
+            continue
+        col = np.full(32, -1, dtype=np.int32)
+        col[:len(unique)] = unique
+        bits = np.zeros(16, dtype=np.uint32)
+        np.bitwise_or.at(bits, rows[begin:end] - start, np.left_shift(np.uint32(1), inverse.astype(np.uint32)))
+        starts.append(start)
+        keys.append(col)
+        masks.append(bits.view(np.int32))
+        degree[start:start + 16] = 0
+        keep[begin:end] = False
+    remaining_offsets = torch.from_numpy(np.concatenate(([0], np.cumsum(degree))).astype(np.int32))
+    return AttentionWindowPlan(
+        shape, int((~keep).sum()), torch.tensor(starts, dtype=torch.int32),
+        torch.from_numpy(np.asarray(keys, dtype=np.int32).reshape(-1, 32)),
+        torch.from_numpy(np.asarray(masks, dtype=np.int32).reshape(-1, 16)),
+        remaining_offsets, torch.from_numpy(indices[keep]), make_row_buckets(remaining_offsets),
+    )
+
+
+@triton.jit
+def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: tl.constexpr,
+                      BV: tl.constexpr):
+    tile = tl.program_id(0).to(tl.int64)
+    row = tl.load(starts + tile).to(tl.int64) + tl.arange(0, 16)
+    slot = tl.arange(0, 32)
+    col = tl.load(columns + tile * 32 + slot).to(tl.int64)
+    bits = tl.load(masks + tile * 16 + tl.arange(0, 16)).to(tl.uint32)
+    valid = ((bits[:, None] >> slot[None, :]) & 1) != 0
+    qk = tl.zeros((16, 32), tl.float32)
+    for block in range(tl.cdiv(D, 32)):
+        d = block * 32 + slot
+        query = tl.load(q + row[:, None] * D + d[None, :], d[None, :] < D, 0)
+        key = tl.load(k + col[:, None] * D + d[None, :], (col[:, None] >= 0) & (d[None, :] < D), 0)
+        qk = tl.dot(query, tl.trans(key), qk)
+    score = tl.where(valid, qk * (D ** -0.5), -float("inf"))
+    maximum = tl.max(score, axis=1)
+    weight = tl.exp(score - tl.where(bits != 0, maximum, 0.0)[:, None])
+    mass = tl.sum(weight, axis=1)
+    probability = weight / tl.where(bits != 0, mass, 1.0)[:, None]
+    # Retain the BF16 rounding residual for the second Tensor Core product.
+    hi = probability.to(tl.bfloat16)
+    lo = (probability - hi.to(tl.float32)).to(tl.bfloat16)
+    channel = tl.arange(0, BV)
+    value = tl.load(v + col[:, None] * W + channel[None, :], (col[:, None] >= 0) & (channel[None, :] < W), 0)
+    result = tl.dot(lo, value)
+    result = tl.dot(hi, value, result)
+    tl.store(out + row[:, None] * W + channel[None, :], result, channel[None, :] < W)
+
+
+def sampled_csr_attention_hybrid(q, k, v, plan):
+    """Run a static plan with BF16 finite features and FP32 output."""
+    if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
+            or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
+            or v.shape[0] != k.shape[0] or not 1 <= v.shape[1] <= 128
+            or not q.is_cuda
+            or any(t.dtype != torch.bfloat16 or t.device != q.device or not t.is_contiguous() for t in (q, k, v))
+            or any(t.device != q.device for t in (plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining))):
+        raise ValueError("Expected contiguous CUDA BF16 features and a matching window plan")
+    if plan.remaining.numel():
+        result = sampled_csr_attention(q, k, v, plan.offsets, plan.remaining, plan.buckets)
+    elif plan.starts.numel() * 16 == q.shape[0]:
+        result = torch.empty((q.shape[0], v.shape[1]), device=q.device, dtype=torch.float32)
+    else:
+        result = torch.zeros((q.shape[0], v.shape[1]), device=q.device, dtype=torch.float32)
+    if plan.starts.numel():
+        with torch.cuda.device(q.device):
+            _attention_window[(plan.starts.numel(),)](
+                q, k, v, plan.starts, plan.columns, plan.masks, result, q.shape[1], v.shape[1],
+                max(16, triton.next_power_of_2(v.shape[1])), num_warps=4,
+            )
+    return result

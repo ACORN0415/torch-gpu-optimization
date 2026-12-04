@@ -14,6 +14,7 @@ from grouped_gemm_schedule_bench import capture, sample
 from sparse_row_softmax import csr_row_softmax, make_row_buckets, sampled_csr_softmax, sampled_csr_softmax_bucketed
 from sparse_row_softmax import make_attention_edge_slots, sampled_csr_attention
 from sparse_spmm import csr_spmm
+from sparse_attention_hybrid import make_attention_window_plan, sampled_csr_attention_hybrid
 from sparse_sddmm import sampled_dot, sampled_dot_csr
 from sparse_sddmm_reorder_bench import reference, synthetic
 from sparse_spmm_locality_bench import load_matrix
@@ -22,7 +23,8 @@ METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
 MERGE_METHODS = {f"merge-w{warps}": warps for warps in (1, 2, 4)}
 WORKSPACE_METHODS = ("interleaved-workspace", "aligned-workspace")
 OUTPUT_METHODS = ("direct-bf16-output", "cast-bf16-output")
-ATTENTION_METHODS = ("dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
+WINDOW_METHOD = "hybrid-window-attention"
+ATTENTION_METHODS = (WINDOW_METHOD, "dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
 
@@ -307,6 +309,8 @@ def main():
     parser.add_argument("--attention-pack-sweep", action="store_true")
     parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
+    parser.add_argument("--attention-windows", action="store_true")
+    parser.add_argument("--window-fixture", choices=("clustered", "mixed"))
     parser.add_argument("--attention", action="store_true")
     parser.add_argument("--compare-merge", choices=tuple(ATTENTION_COMPACT))
     parser.add_argument("--compare-workspace", choices=tuple(ATTENTION_COMPACT))
@@ -329,7 +333,10 @@ def main():
     packs = {**ATTENTION_PACKS, **ATTENTION_PACK_LIMITS} if pack_limits else ATTENTION_PACKS
     if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
-    attention = args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
+    windows = args.attention_windows or args.profile == WINDOW_METHOD or args.window_fixture is not None
+    if args.window_fixture and args.matrix:
+        parser.error("Choose a matrix or a window fixture")
+    attention = windows or args.attention or tile_sweep or split_sweep or pack_sweep or qk_sweep or args.profile in ATTENTION_METHODS
     if sum(map(bool, (args.compare_workspace, args.compare_output, args.compare_merge))) > 1:
         parser.error("Choose one attention comparison")
     if args.profile in MERGE_METHODS and not args.compare_merge:
@@ -352,6 +359,19 @@ def main():
     torch.manual_seed(1162 + args.phase)
     if args.matrix:
         offsets, cols, _, (m, n) = load_matrix(args.matrix)
+    elif args.window_fixture:
+        m = n = 4096
+        rng = torch.Generator().manual_seed(531 + args.phase)
+        row = torch.arange(m)[:, None]
+        window = row // 16
+        selected = ((torch.arange(32)[None, :] + row) % 32) < 16
+        clustered = (window // 2) * 32 + torch.arange(32)[None, :]
+        local = clustered.expand(m, -1)[selected].reshape(m, 16)
+        if args.window_fixture == "mixed":
+            spread = torch.arange(16)[None, :] * 256 + torch.randint(256, (m, 16), generator=rng)
+            local = torch.where(window % 2 == 0, local, spread)
+        offsets = torch.arange(0, m * 16 + 1, 16, dtype=torch.int32)
+        cols = local.reshape(-1).int()
     else:
         m = n = 4096
         mask = synthetic(m, 531 + args.phase, varying_density=True)
@@ -390,6 +410,14 @@ def main():
                 compact_plans[name] = make_attention_edge_slots(offsets, cpu_buckets, edges, cutoff).to("cuda")
                 torch.cuda.synchronize()
                 compact_prepare_us[name] = (perf_counter() - started) * 1e6
+    window_plan = None
+    window_prepare_us = None
+    if windows:
+        torch.cuda.synchronize()
+        started = perf_counter()
+        window_plan = make_attention_window_plan(offsets, cols, (m, n)).to("cuda")
+        torch.cuda.synchronize()
+        window_prepare_us = (perf_counter() - started) * 1e6
     offsets, cols, degrees = offsets.cuda(), cols.cuda(), degrees.cuda()
     a, b = (torch.randn((count, 64), dtype=torch.bfloat16, device="cuda") for count in (m, n))
     scale = a.shape[1]**-0.5
@@ -423,6 +451,10 @@ def main():
             ),
             "fused-attention": lambda: sampled_csr_attention(a, b, values, offsets, cols, buckets),
         }
+        if windows:
+            if values.dtype != torch.bfloat16:
+                parser.error("Window attention requires --value-dtype bf16")
+            methods[WINDOW_METHOD] = lambda: sampled_csr_attention_hybrid(a, b, values, window_plan)
         if tile_sweep:
             for name, (warps, tile) in ATTENTION_TILES.items():
                 methods[name] = lambda warps=warps, tile=tile: sampled_csr_attention(
@@ -532,7 +564,9 @@ def main():
                 output_comparison=args.compare_output, workspace_comparison=args.compare_workspace,
                 merge_comparison=args.compare_merge,
                 value_bytes=values.numel() * values.element_size() if attention else 0,
-                phase=args.phase, matrix=args.matrix.name if args.matrix else "mixed-density",
+                phase=args.phase, matrix=args.matrix.name if args.matrix else args.window_fixture or "mixed-density",
+                window_plan=dict(windows=window_plan.starts.numel(), covered_edges=window_plan.covered_edges,
+                                 bytes=window_plan.nbytes, prepare_us=window_prepare_us) if windows else None,
                 profile=args.profile, profile_clock=args.profile_clock if args.profile else None, attention_tiles={
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
                     for name, (warps, tile) in ATTENTION_TILES.items()
@@ -614,7 +648,9 @@ def main():
                 assert output.dtype == torch.bfloat16
             else:
                 assert output.dtype == torch.float32
-                torch.testing.assert_close(output, expected, atol=4e-6 if attention else 2e-6, rtol=2e-5)
+                torch.testing.assert_close(output, expected,
+                                           atol=4e-5 if name == WINDOW_METHOD else 4e-6 if attention else 2e-6,
+                                           rtol=2e-5)
             max_abs = (output - expected).abs().max().item() if output.numel() else 0
             del output
             torch.cuda.synchronize()
