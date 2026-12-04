@@ -42,6 +42,9 @@ class DirectExperts(torch.nn.Module):
         if (torch.is_grad_enabled() or hidden_states.shape[0] != 1 or not hidden_states.is_cuda
                 or hidden_states.dtype != torch.bfloat16 or e.is_transposed or not e.has_gate
                 or not e.is_concatenated or e.has_bias or e.has_post_expert_norm or e._is_expert_parallel
+                or top_k_index.dtype not in (torch.int32, torch.int64)
+                or top_k_index.device != hidden_states.device or top_k_weights.device != hidden_states.device
+                or top_k_weights.dtype != hidden_states.dtype or top_k_weights.shape != top_k_index.shape
                 or not 1 <= top_k_index.numel() <= 16):
             return e(hidden_states, top_k_index, top_k_weights)
         up, down = e.gate_up_proj, e.down_proj
@@ -54,7 +57,7 @@ class DirectExperts(torch.nn.Module):
             activated = e._apply_gate(first).contiguous()
             projected = _project(activated, down, ids, False)
         weighted = projected * top_k_weights.reshape(-1, 1)
-        return weighted.sum(dim=0, keepdim=True)
+        return weighted.sum(dim=0, keepdim=True).to(hidden_states.dtype)
 
 
 def install_direct_experts(model):

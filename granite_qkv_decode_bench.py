@@ -123,6 +123,17 @@ def main():
     if args.interlayer != "off":
         def decode(model, step, cache):
             return interlayer_logits(model, step, cache, fuse=args.interlayer == "fused")
+    if args.expert_backend:
+        step_implementation = decode
+
+        def decode(model, step, cache):
+            previous = model.config._experts_implementation
+            model.config._experts_implementation = args.expert_backend
+            try:
+                return step_implementation(model, step, cache)
+            finally:
+                model.config._experts_implementation = previous
+
     torch.set_num_threads(2)
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
@@ -131,9 +142,8 @@ def main():
     if len(tokens) < max(HELD_OUT) + max(PREFIXES) + STEPS:
         raise ValueError("Corpus is shorter than the requested test windows")
     ids = torch.tensor(tokens, device="cuda")
-    backend = {"experts_implementation": args.expert_backend} if args.expert_backend else {}
     model = AutoModelForCausalLM.from_pretrained(
-        args.model, dtype=torch.bfloat16, local_files_only=True, attn_implementation="sdpa", **backend
+        args.model, dtype=torch.bfloat16, local_files_only=True, attn_implementation="sdpa"
     ).eval().cuda()
     if args.mode != "bf16":
         targets = projections(model)
@@ -162,7 +172,8 @@ def main():
                measured_layouts=args.layouts, fuse_projection=args.fuse_projection,
                fuse_rope=args.fuse_rope, fuse_rms_norm=args.fuse_rms_norm,
                fuse_residual_norm=args.fuse_residual_norm, interlayer=args.interlayer, direct_experts=args.direct_experts,
-               expert_backend=model.config._experts_implementation, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               prefill_expert_backend=model.config._experts_implementation,
+               decode_expert_backend=args.expert_backend or model.config._experts_implementation, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
     if args.profile:
