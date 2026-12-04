@@ -331,3 +331,4 @@ The [RTX 3080 Granite prefill tile study](results/rtx3080/granite-moe/prefill-ti
 
 - [FP32 CSR SpMM on RTX 3080](results/rtx3080/sparse-spmm/) compares row scheduling and splitting with PyTorch CUDA CSR.
 - [FP32 SDDMM on RTX 3080](results/rtx3080/sparse-sddmm/) compares fused sampled dots, direct CSR offsets and compact tile plans.
+- [FP16 and BF16 Split-K linear on RTX 3080](results/rtx3080/linear-splitk/) compares small-batch GEMM against PyTorch.
