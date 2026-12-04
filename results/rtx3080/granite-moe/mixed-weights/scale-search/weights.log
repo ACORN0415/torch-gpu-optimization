@@ -1,0 +1,10 @@
+torch.float16 32 0.009275 0.008184
+torch.float16 64 0.011538 0.009964
+torch.float16 128 0.013349 0.01085
+torch.bfloat16 32 0.009164 0.008061
+torch.bfloat16 64 0.011202 0.009678
+torch.bfloat16 128 0.013046 0.010795
+torch.float32 32 0.00919 0.008114
+torch.float32 64 0.011253 0.009743
+torch.float32 128 0.012815 0.010586
+Packed and mixed INT4/INT8, odd K, zero channels, combine variants and changed-route replay passed.
