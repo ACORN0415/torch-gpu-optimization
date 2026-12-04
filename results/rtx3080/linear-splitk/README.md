@@ -34,3 +34,5 @@ done
 [Single-launch output and K tile sweep](single-tiles/)
 
 [Output reuse and fixed-argument eager launch](output-reuse/)
+
+[Prepared linear API with validated fixed buffers](prepared/)

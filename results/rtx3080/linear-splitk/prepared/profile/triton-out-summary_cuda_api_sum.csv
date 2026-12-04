@@ -1,0 +1,4 @@
+Time (%),Total Time (ns),Num Calls,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+93.5,513973,32,16061.7,13325.5,11612,66838,9910.7,cuLaunchKernelEx
+5.4,29527,1,29527.0,29527.0,29527,29527,0.0,cudaDeviceSynchronize
+1.1,6092,1,6092.0,6092.0,6092,6092,0.0,cuProfilerStart
