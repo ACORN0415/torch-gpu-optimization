@@ -1,0 +1,9 @@
+experts=1, top_k=1: matches distinct-score reference
+experts=17, top_k=5: matches distinct-score reference
+experts=32, top_k=8: matches distinct-score reference
+experts=256, top_k=11: matches distinct-score reference
+Equal scores, including signed zeros, select the lowest IDs.
+Nonzero cutoff ties select the lower ID even with a padded expert tile.
+Projection E=17, D=73, K=5: selected experts match
+Projection E=32, D=1024, K=8: selected experts match
+Projection E=64, D=2048, K=8: selected experts match
