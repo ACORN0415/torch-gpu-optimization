@@ -11,3 +11,5 @@ The experiment used the pinned Granite checkpoint and WikiText input, PyTorch 2.
 All 12 greedy continuations matched for all 12 generated tokens per prompt. Separately, all 144 next-token choices matched on the shared teacher-forced continuation. Maximum relative L2 logit error was 1.479%, and maximum absolute logit error was 0.7070. The multi-token fallback, FP16/BF16 GEMV references, changed-route CUDA Graph replay, grouped GEMM, and W8A8 regression checks passed.
 
 [Timing samples](latency.csv) · [Greedy output](greedy.json) · [Logit comparisons](quality.json) · [Environment](environment.json)
+
+A follow-up on the same 12 prompts extended greedy generation to 64 tokens using `--gemv --greedy --greedy-tokens 64`. All 768 generated tokens matched. [Greedy continuations](greedy64/greedy.json) · [Run settings](greedy64/environment.json)

@@ -76,13 +76,13 @@ def evaluate(model, experts, mode, prompt, targets):
     return nll, logits
 
 
-def greedy_tokens(model, experts, mode, prompt):
+def greedy_tokens(model, experts, mode, prompt, count):
     set_phase(experts, mode, prefill=True)
     out = prefill(model, prompt)
     cache = out.past_key_values
     tokens = [out.logits[:, -1].argmax(dim=-1, keepdim=True)]
     set_phase(experts, mode, prefill=False)
-    for _ in range(NEW_TOKENS - 1):
+    for _ in range(count - 1):
         out = decode(model, tokens[-1], cache)
         tokens.append(out.logits[:, -1].argmax(dim=-1, keepdim=True))
     return torch.cat(tokens, dim=1).flatten().tolist()
@@ -139,7 +139,11 @@ def main():
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--gemv", action="store_true", help="Compare one-token GEMV against W8A16.")
     parser.add_argument("--greedy", action="store_true", help="Also record free-running greedy continuations.")
+    parser.add_argument("--greedy-tokens", type=int, default=NEW_TOKENS,
+                        help="Number of free-running tokens per prompt with --greedy.")
     args = parser.parse_args()
+    if args.greedy_tokens < 1:
+        parser.error("--greedy-tokens must be positive")
     if args.repeats < 1:
         parser.error("--repeats must be positive")
     torch.set_num_threads(2)
@@ -166,6 +170,8 @@ def main():
                     model_revision=MODEL_REV, corpus_revision=CORPUS_REV,
                     corpus_token_hash=hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest(),
                     offsets=OFFSETS, lengths=LENGTHS, new_tokens=NEW_TOKENS, repeats=args.repeats)
+    if args.greedy:
+        metadata["greedy_tokens"] = args.greedy_tokens
     (args.out / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
     profiles = []
     quality = []
@@ -185,7 +191,7 @@ def main():
                     timed_trial(model, experts, mode, prompt, targets)
                     if args.greedy:
                         greedy.append(dict(mode=mode, prompt_offset=offset, prompt_tokens=length,
-                                           tokens=greedy_tokens(model, experts, mode, prompt)))
+                                           tokens=greedy_tokens(model, experts, mode, prompt, args.greedy_tokens)))
                     nll, logits = evaluate(model, experts, mode, prompt, targets)
                     if mode == "int8":
                         reference = logits
