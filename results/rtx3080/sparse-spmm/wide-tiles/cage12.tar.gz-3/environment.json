@@ -1,0 +1,13 @@
+{
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "device": "NVIDIA GeForce RTX 3080",
+  "phase": 3,
+  "commit": "76e408cc581fe902a898ae68d3e03d28ded9f40d",
+  "matrix_sha256": "43c457b54e7f3a431099911bf64f3dd108df9e9936e4f7d887e0f85e8a2bd012",
+  "matrix": "cage12.tar.gz",
+  "nnz": 2032536,
+  "empty_rows": 0,
+  "max_degree": 33,
+  "empty_sweep": false
+}
