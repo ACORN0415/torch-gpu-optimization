@@ -21,7 +21,7 @@ from linear_int8_dynamic_bench import torch_quantize
 WINDOW = 512
 CALIBRATION = (0, 4096)
 HELD_OUT = (16384, 32768, 49152)
-METHODS = ("bf16", "rowwise", "activation-group", "both-grouped", "smooth")
+METHODS = ("bf16", "rowwise", "activation-group", "both-grouped", "both-grouped-packed", "smooth")
 
 
 def record_inputs(model, tokens):
@@ -49,12 +49,15 @@ def record_inputs(model, tokens):
     finally:
         for hook in hooks:
             hook.remove()
+    if any(len(rows) != len(CALIBRATION) + len(HELD_OUT) for rows in inputs.values()):
+        raise RuntimeError("Each projection must be observed exactly once per token window")
     return weights, inputs
 
 
 def prepare(w, calibration, tile):
     qw, sw = torch_quantize(w)
     gw, gs = quantize_groups(w, 128)
+    packed = gs.T.contiguous()
     w32 = w.float()
     amax = calibration.float().abs().amax(0).clamp_min(1e-5)
     wmax = w32.abs().amax(0).clamp_min(1e-5)
@@ -75,12 +78,17 @@ def prepare(w, calibration, tile):
         q, s = quantize_groups(x, 128)
         return block_linear(q, gw, s, gs, tile=tile[:2])
 
+    def both_group_packed(x):
+        q, s = quantize_groups(x, 128)
+        return block_linear(q, gw, s, packed, tile=tile[:2], transposed_scales=True)
+
     def smooth(x):
         q, s = quantize_rows_int8(x, inverse_channel_scale=inverse)
         return linear_int8(q, sqw, s, ssw, bias, tile=tile)
 
     return {"bf16": lambda x: torch.nn.functional.linear(x, w), "rowwise": rowwise,
-            "activation-group": activation_group, "both-grouped": both_group, "smooth": smooth}
+            "activation-group": activation_group, "both-grouped": both_group,
+            "both-grouped-packed": both_group_packed, "smooth": smooth}
 
 
 @torch.inference_mode()
@@ -114,7 +122,7 @@ def main():
     with (cli.out / "accuracy.csv").open("w", newline="") as f, (cli.out / "latency.csv").open("w", newline="") as g:
         errors, timings = csv.writer(f, lineterminator="\n"), csv.writer(g, lineterminator="\n")
         errors.writerow(("layer", "offset", "method", "relative_l2_bf16", "max_abs_bf16"))
-        timings.writerow(("layer", "rows", "method", "repeat", "graph_us"))
+        timings.writerow(("layer", "rows", "method", "clock", "repeat", "us"))
         for name, w in weights.items():
             activations = inputs[name]
             calibration = torch.cat(activations[:len(CALIBRATION)])
@@ -142,11 +150,13 @@ def main():
             for m in (16, WINDOW):
                 x = held_out[cli.phase % len(held_out)][:m].contiguous()
                 graphs = {mode: capture(lambda fn=fn: fn(x)) for mode, fn in methods.items()}
-                for repeat in range(len(METHODS)):
-                    i = (repeat + cli.phase) % len(METHODS)
-                    for mode in METHODS[i:] + METHODS[:i]:
-                        us = sample(graphs[mode].replay, "graph-gpu", 12, start, end)
-                        timings.writerow((name, m, mode, repeat + 1, round(us, 4)))
+                for clock in ("graph-gpu", "eager-wall"):
+                    for repeat in range(len(METHODS)):
+                        i = (repeat + cli.phase) % len(METHODS)
+                        for mode in METHODS[i:] + METHODS[:i]:
+                            call = graphs[mode].replay if clock == "graph-gpu" else lambda: methods[mode](x)
+                            us = sample(call, clock, 12, start, end)
+                            timings.writerow((name, m, mode, clock, repeat + 1, round(us, 4)))
             f.flush()
             g.flush()
             print(name, "passed", flush=True)
