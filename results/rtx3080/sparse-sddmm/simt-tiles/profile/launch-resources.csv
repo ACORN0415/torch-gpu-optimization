@@ -1,0 +1,4 @@
+method,grid_x,block_x,registers_per_thread,local_memory_per_thread
+edge,254067,128,24,0
+edge32-w2,63517,64,64,0
+edge32-w4,63517,128,40,0

@@ -1,0 +1,4 @@
+SIMT extremes passed for FP16, BF16 and FP32 at widths 1, 73 and 1024
+torch.float16 mutated-feature and column replay passed
+torch.bfloat16 mutated-feature and column replay passed
+torch.float32 mutated-feature and column replay passed
