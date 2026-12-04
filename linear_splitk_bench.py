@@ -10,13 +10,13 @@ import torch
 import triton
 
 from grouped_gemm_schedule_bench import capture, sample
-from linear_splitk import _partial, linear_splitk
+from linear_splitk import _partial, linear_splitk, prepare_linear
 
 SPLITS = (1, 2, 4, 8, 16)
 SINGLE_TILES = {
     f"n{n}-d{k}": (n, k) for n, k in ((16, 32), (16, 64), (32, 32), (32, 64), (64, 64))
 }
-BUFFER_METHODS = ("torch-mm", "torch-out", "triton-out", "triton-bound")
+BUFFER_METHODS = ("torch-mm", "torch-out", "triton-out", "triton-bound", "triton-prepared")
 SHAPES = ((1, 512, 4096), (4, 1024, 8192), (16, 2048, 4096),
           (16, 4096, 4096), (32, 4096, 4096), (1, 65, 4099))
 
@@ -42,6 +42,20 @@ def check_edges():
         torch.testing.assert_close(linear_splitk(a[:, :0].contiguous(), w[:, :0].contiguous(), splits=4),
                                    torch.zeros_like(out), atol=0, rtol=0)
         assert linear_splitk(a[:0], w, splits=4).shape == (0, 65)
+        out = torch.empty_like(out)
+        prepared = prepare_linear(a, w, out=out)
+        assert prepared() is out
+        torch.cuda.synchronize()
+        prepared_graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(prepared_graph):
+            prepared()
+        a.mul_(0.5)
+        out.fill_(float("nan"))
+        prepared_graph.replay()
+        torch.testing.assert_close(out, torch.nn.functional.linear(a, w), atol=0.008, rtol=0.008)
+        empty = prepare_linear(a[:, :0].contiguous(), w[:, :0].contiguous(), out=out)
+        assert empty() is out
+        torch.testing.assert_close(out, torch.zeros_like(out), atol=0, rtol=0)
 
 
 @torch.inference_mode()
@@ -87,7 +101,9 @@ def main():
                         launcher(*args_bound, num_warps=4)
                         return bound_out
 
+                    prepared = prepare_linear(a, w)
                     methods.update({
+                        "triton-prepared": prepared,
                         "torch-mm": lambda: torch.mm(a, transposed),
                         "torch-out": lambda: torch.mm(a, transposed, out=torch_out),
                         "triton-out": lambda: linear_splitk(a, w, tile_n=32, tile_k=64, out=triton_out),
@@ -102,7 +118,7 @@ def main():
                     quality.writerow((m, n, k, str(dtype), name, error.abs().max().item(),
                                       error.square().mean().sqrt().item(), (error != 0).sum().item()))
                     if name != "torch":
-                        expected = result.clone() if name in ("triton-out", "triton-bound") else result
+                        expected = result.clone() if name in ("triton-out", "triton-bound", "triton-prepared") else result
                         torch.testing.assert_close(run(), expected, atol=0, rtol=0)
                 if args.profile:
                     torch.cuda.synchronize()

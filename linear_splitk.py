@@ -44,18 +44,12 @@ def _storage_alias(a, b):
             and b_start < a_start + a_storage.nbytes())
 
 
-def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
-    """Compute a @ weight.T with FP32 accumulation and input-dtype output.
-
-    Optional out must be contiguous and must not share storage with the inputs.
-    """
+def _validate(a, weight, tile_n, tile_k, out):
     if (a.ndim != 2 or weight.ndim != 2 or a.shape[1] != weight.shape[1]
             or not a.is_cuda or a.dtype not in (torch.float16, torch.bfloat16)
             or weight.device != a.device or weight.dtype != a.dtype
             or not a.is_contiguous() or not weight.is_contiguous()):
         raise ValueError("Expected contiguous CUDA FP16/BF16 matrices with shared K")
-    if type(splits) is not int or splits not in (1, 2, 4, 8, 16):
-        raise ValueError("Expected a split count of 1, 2, 4, 8 or 16")
     if (type(tile_n) is not int or tile_n not in (16, 32, 64)
             or type(tile_k) is not int or tile_k not in (32, 64)):
         raise ValueError("Unsupported output or reduction tile size")
@@ -68,6 +62,17 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
                 or not out.is_contiguous() or _storage_alias(out, a) or _storage_alias(out, weight)):
             raise ValueError("Expected a contiguous, non-aliasing output of the same dtype and device")
         output = out
+    return m, n, k, output
+
+
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
+    """Compute a @ weight.T with FP32 accumulation and input-dtype output.
+
+    Optional out must be contiguous and must not share storage with the inputs.
+    """
+    if type(splits) is not int or splits not in (1, 2, 4, 8, 16):
+        raise ValueError("Expected a split count of 1, 2, 4, 8 or 16")
+    m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
     if not m or not n:
         return output
     if not k:
@@ -80,3 +85,34 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
         if splits > 1:
             _reduce[(triton.cdiv(m * n, 256),)](partial, output, m * n, splits, 256, num_warps=4)
     return output
+
+
+def prepare_linear(a, weight, *, tile_n=32, tile_k=64, out=None):
+    """Bind CUDA tensors for repeated inference with one GEMM launch.
+
+    Update input values in place between calls. The binding uses fixed shapes
+    and storage, which must stay allocated and must not be resized. Each call
+    overwrites the same output; serialize calls and output accesses when using
+    multiple streams. One-time preparation does not include JIT warmup.
+    """
+    m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
+    if not m or not n:
+        return lambda: output
+    if not k:
+        return output.zero_
+
+    # Own the kernel views so metadata changes to the caller's tensor object
+    # do not change the bound layout.
+    device = a.device
+    args = (a.detach(), weight.detach(), output.detach(), m, n, k, 16, tile_n, tile_k, 1)
+    launch = _partial[(triton.cdiv(m, 16) * triton.cdiv(n, tile_n), 1)]
+
+    def run():
+        if torch.cuda.current_device() == device.index:
+            launch(*args, num_warps=4)
+        else:
+            with torch.cuda.device(device):
+                launch(*args, num_warps=4)
+        return output
+
+    return run
