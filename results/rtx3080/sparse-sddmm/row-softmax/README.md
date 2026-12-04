@@ -50,3 +50,5 @@ python sparse_row_softmax_bench.py --matrix cage12.tar.gz --phase 1 --out result
 [QK feature chunks for large-degree CSR attention](attention-qk-chunks/)
 
 [Online softmax for high-degree attention rows](attention-online/)
+
+[Parallel edge tiles and softmax merge](attention-parallel/)
