@@ -1,0 +1,4 @@
+Rounding discriminator: [127, 64]
+K=65535: matches PyTorch exactly
+K=65536: matches PyTorch exactly
+K=65537: rejected before launch
