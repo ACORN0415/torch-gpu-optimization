@@ -129,7 +129,7 @@ def _write_online_row(a, b, v, cols, out, row, start, stop,
     lanes = tl.arange(0, V)
     maximum = tl.full((), -float("inf"), tl.float32)
     denominator = tl.full((), 0, tl.float32)
-    numerator = tl.full((V,), 0, tl.float32)
+    result = tl.full((V,), 0, tl.float32)
     for first in tl.range(start, stop, E, loop_unroll_factor=1):
         edge = first + offsets
         valid = edge < stop
@@ -147,10 +147,14 @@ def _write_online_row(a, b, v, cols, out, row, start, stop,
         weights = tl.exp(score - next_maximum)
         values = tl.load(v + col[:, None] * N + lanes[None, :],
                          valid[:, None] & (lanes[None, :] < N), 0)
-        numerator = correction * numerator + tl.sum(weights[:, None] * values, axis=0)
-        denominator = correction * denominator + tl.sum(weights, axis=0)
+        previous_weight = correction * denominator
+        denominator = previous_weight + tl.sum(weights, axis=0)
+        # Normalize each contribution before multiplying by V to avoid
+        # overflowing on finite V whose row average is representable.
+        probabilities = weights / denominator
+        result = (previous_weight / denominator) * result + tl.sum(probabilities[:, None] * values, axis=0)
         maximum = next_maximum
-    tl.store(out + row * N + lanes, numerator / denominator, lanes < N)
+    tl.store(out + row * N + lanes, result, lanes < N)
 
 
 @triton.jit

@@ -240,7 +240,12 @@ def check_online_attention():
     expected = torch.segment_reduce(weights.double()[:, None] * values.double(),
                                     "sum", lengths=offsets.diff()).float()
     torch.testing.assert_close(actual, expected, atol=5e-6, rtol=2e-5)
-    print("Online attention replay, long and partial rows, odd widths and empty fill passed", flush=True)
+    a.zero_()
+    values.fill_(2e38)
+    graph.replay()
+    expected[rows.unique()] = 2e38
+    torch.testing.assert_close(actual, expected, atol=0, rtol=2e-5)
+    print("Online attention replay, partial and empty rows, odd widths and large finite values passed", flush=True)
 
 
 @torch.inference_mode()
