@@ -15,6 +15,7 @@ from granite_dense_int8_model import (
     CALIBRATION, HELD_OUT, Int8Projection, PackedInt8Attention, calibrate, install_int8, projections,
 )
 from granite_prepare import benchmark_provenance
+from granite_rms_norm import install_decode_rms_norm
 from granite_visible_cache import prefix_cache
 
 
@@ -93,6 +94,7 @@ def main():
     parser.add_argument("--check-steps", type=int, choices=range(1, STEPS + 1), default=2)
     parser.add_argument("--fuse-projection", action="store_true")
     parser.add_argument("--fuse-rope", action="store_true")
+    parser.add_argument("--fuse-rms-norm", action="store_true")
     args = parser.parse_args()
     if args.fuse_rope and args.mode != "fused":
         parser.error("RoPE fusion requires packed INT8 attention")
@@ -123,6 +125,8 @@ def main():
         for module in model.modules():
             if isinstance(module, PackedInt8Attention):
                 module.fuse_rope = True
+    if args.fuse_rms_norm:
+        install_decode_rms_norm(model)
     torch.cuda.empty_cache()
     args.out.mkdir(parents=True, exist_ok=True)
     reference_layout = "dynamic" if "dynamic" in args.layouts or "prefix" not in args.layouts else "prefix"
@@ -131,7 +135,7 @@ def main():
                token_sha256=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
                steps=STEPS, check_steps=args.check_steps, reference_layout=reference_layout,
                measured_layouts=args.layouts, fuse_projection=args.fuse_projection,
-               fuse_rope=args.fuse_rope, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               fuse_rope=args.fuse_rope, fuse_rms_norm=args.fuse_rms_norm, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
     if args.profile:
