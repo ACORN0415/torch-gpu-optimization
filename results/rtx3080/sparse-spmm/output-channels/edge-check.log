@@ -1,0 +1,6 @@
+torch.float16 width 137 split replay passed, tile 16
+torch.float16 width 137 split replay passed, tile 32
+torch.float16 width 137 split replay passed, tile 128
+torch.bfloat16 width 137 split replay passed, tile 16
+torch.bfloat16 width 137 split replay passed, tile 32
+torch.bfloat16 width 137 split replay passed, tile 128
