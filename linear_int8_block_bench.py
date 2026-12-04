@@ -50,7 +50,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("int8", "group-128", "group-128-packed", "activation-group-128"))
+    parser.add_argument("--profile", choices=("int8", "group-128", "group-128-packed", "activation-group-128", "activation-group-128-loop"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(1844 + args.phase)
@@ -73,6 +73,7 @@ def main():
             qw, sw = torch_quantize(w)
             weights = {g: quantize_groups(w, g) for g in (64, 128, 256)}
             packed_scales = weights[128][1].T.contiguous()
+            repeated_scales = sw.repeat(k // 128, 1)
 
             def int8(x):
                 q, s = quantize_rows_int8(x)
@@ -92,6 +93,11 @@ def main():
                 q, s = quantize_groups(x, 128)
                 return block_linear(q, qw, s, sw, group=128, tile=tile[:2], rowwise_weights=True)
 
+            def activation_group_loop(x):
+                q, s = quantize_groups(x, 128)
+                return block_linear(q, qw, s, repeated_scales, group=128,
+                                    tile=tile[:2], transposed_scales=True)
+
             normal = torch.randn((m, k), device="cuda", dtype=torch.bfloat16)
             fixed, shifted, spread = normal.clone(), normal.clone(), normal.clone()
             fixed[:, :4] *= 32
@@ -99,9 +105,12 @@ def main():
             spread[:, :1024:256] *= 32
             functions = {"bf16": lambda x: torch.nn.functional.linear(x, w), "int8": int8}
             functions.update({f"group-{g}": lambda x, group=g: grouped(x, group) for g in weights})
-            functions.update({"group-128-packed": packed, "activation-group-128": activation_group})
+            functions.update({"group-128-packed": packed, "activation-group-128": activation_group,
+                              "activation-group-128-loop": activation_group_loop})
             for distribution, x in (("normal", normal), ("fixed", fixed), ("shifted", shifted), ("spread", spread)):
                 torch.testing.assert_close(packed(x), grouped(x, 128), atol=0, rtol=0)
+                torch.testing.assert_close(activation_group(x), activation_group_loop(x),
+                                           atol=0.008, rtol=0.008)
                 ref = functions["bf16"](x).float()
                 norm = ref.norm()
                 for name, call in functions.items():
@@ -132,7 +141,7 @@ def main():
             graphs = {name: capture(call) for name, call in methods.items()}
             names = tuple(methods)
             for clock in ("graph-gpu", "eager-wall"):
-                for repeat in range(5):
+                for repeat in range(len(names)):
                     i = (repeat + args.phase) % len(names)
                     for name in names[i:] + names[:i]:
                         call = graphs[name].replay if clock == "graph-gpu" else methods[name]
