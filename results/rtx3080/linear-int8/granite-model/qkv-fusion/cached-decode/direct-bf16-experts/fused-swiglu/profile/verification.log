@@ -1,0 +1,3 @@
+K=79, intermediate=73, silu: exact BF16 output
+K=1024, intermediate=512, silu: exact BF16 output
+K=79, intermediate=73, relu: exact BF16 output
