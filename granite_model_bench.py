@@ -98,12 +98,16 @@ def main():
     parser.add_argument("--mode", choices=("upstream", "ordered", "chunked", "atomic", "int8", "w8a8", *INT4_MODES), required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--int4-group", type=int, choices=(32, 64, 128), default=64)
+    parser.add_argument("--int4-layers", type=int, nargs="+",
+                        help="Zero-based layers using INT4; other expert layers use INT8.")
     parser.add_argument("--eval-chunks", type=int, default=8)
     parser.add_argument("--eval-offset", type=int, default=0, help="Token offset for the quality sample.")
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
     if args.eval_chunks < 1 or args.repeats < 1 or args.eval_offset < 0:
         parser.error("positive evaluation chunks and repeats and a nonnegative evaluation offset are required")
+    if args.int4_layers is not None and args.mode not in INT4_MODES:
+        parser.error("--int4-layers requires an INT4 mode")
     torch.set_num_threads(2)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
@@ -113,10 +117,17 @@ def main():
                                                  attn_implementation="sdpa").eval()
     if model.config.model_type != "granitemoe" or model.config.hidden_act != "silu":
         raise ValueError("Expected a Granite SwiGLU MoE checkpoint")
+    layers = model.model.layers
+    int4_layers = set()
+    if args.mode in INT4_MODES:
+        int4_layers = set(range(len(layers)) if args.int4_layers is None else args.int4_layers)
+        if not int4_layers.issubset(range(len(layers))):
+            parser.error("--int4-layers contains a layer outside this checkpoint")
     if args.mode != "upstream":
-        for layer in model.model.layers:
+        for index, layer in enumerate(layers):
             moe = layer.block_sparse_moe
-            moe.experts = ProjectExperts(moe.experts, args.mode, int4_group=args.int4_group)
+            mode = "int8" if args.mode in INT4_MODES and index not in int4_layers else args.mode
+            moe.experts = ProjectExperts(moe.experts, mode, int4_group=args.int4_group)
     model.cuda()
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
@@ -143,6 +154,7 @@ def main():
     }
     if args.mode in INT4_MODES:
         result["int4_group"] = args.int4_group
+        result["int4_layers"] = sorted(int4_layers)
     result["quality"] = evaluate(model, ids[args.eval_offset:stop], args.eval_chunks, length)
     print("WikiText sample NLL:", result["quality"]["nll"], flush=True)
 
