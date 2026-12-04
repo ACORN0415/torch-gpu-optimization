@@ -5,16 +5,16 @@ from time import perf_counter
 
 import torch
 
-from original import make_attention_window_plan
 from sparse_spmm_locality_bench import load_matrix
-from sparse_attention_hybrid import make_attention_window_plan as vector_plan
+from sparse_attention_hybrid import make_attention_window_plan as new_plan
 
 
 
 def original_builder():
     source = check_output(["git", "show", "03c337b:sparse_attention_hybrid.py"], text=True)
     namespace = {"__name__": "original_hybrid_attention"}
-    exec(compile(source, "03c337b:sparse_attention_hybrid.py", "exec"), namespace)
+    cpu_source = source.split("\n\n@triton.jit", 1)[0]
+    exec(compile(cpu_source, "03c337b:sparse_attention_hybrid.py", "exec"), namespace)
     return namespace["make_attention_window_plan"]
 
 
