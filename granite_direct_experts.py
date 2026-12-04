@@ -1,0 +1,64 @@
+"""Index resident BF16 expert matrices directly for one-token Granite decode."""
+
+import torch
+import triton
+import triton.language as tl
+
+from experiments.claude_grouped_gemm.grouped_gemm import _gemm_tile
+
+
+@triton.jit
+def _indexed_projection(a, w, ids, out, N: tl.constexpr, K: tl.constexpr,
+                        E: tl.constexpr, SHARED: tl.constexpr):
+    row = tl.program_id(0)
+    expert = tl.load(ids + row)
+    if expert >= 0 and expert < E:
+        _gemm_tile(a, w, out, expert, row, row + 1, tl.program_id(1), N, K,
+                   0 if SHARED else K, 1, N * K, 1, K, N, 1, 16, 64, 32)
+    else:
+        c = tl.program_id(1) * 64 + tl.arange(0, 64)
+        tl.store(out + row.to(tl.int64) * N + c, 0, c < N)
+
+
+def _project(a, weight, ids, shared):
+    experts, n, k = weight.shape
+    out = a.new_empty((ids.numel(), n))
+    _indexed_projection[(ids.numel(), triton.cdiv(n, 64))](
+        a, weight, ids, out, n, k, experts, shared, num_warps=4, num_stages=3,
+    )
+    return out
+
+
+class DirectExperts(torch.nn.Module):
+    """Retain the original expert API and weights for the prefill fallback."""
+
+    def __init__(self, original):
+        super().__init__()
+        self.original = original
+        self.train(original.training)
+
+    def forward(self, hidden_states, top_k_index, top_k_weights):
+        e = self.original
+        if (torch.is_grad_enabled() or hidden_states.shape[0] != 1 or not hidden_states.is_cuda
+                or hidden_states.dtype != torch.bfloat16 or e.is_transposed or not e.has_gate
+                or not e.is_concatenated or e.has_bias or e.has_post_expert_norm or e._is_expert_parallel
+                or not 1 <= top_k_index.numel() <= 16):
+            return e(hidden_states, top_k_index, top_k_weights)
+        up, down = e.gate_up_proj, e.down_proj
+        if any(t.device != hidden_states.device or t.dtype != hidden_states.dtype
+               or not t.is_contiguous() for t in (up, down)):
+            return e(hidden_states, top_k_index, top_k_weights)
+        ids = top_k_index.reshape(-1).contiguous()
+        with torch.cuda.device(hidden_states.device):
+            first = _project(hidden_states.contiguous(), up, ids, True)
+            activated = e._apply_gate(first).contiguous()
+            projected = _project(activated, down, ids, False)
+        weighted = projected * top_k_weights.reshape(-1, 1)
+        return weighted.sum(dim=0, keepdim=True)
+
+
+def install_direct_experts(model):
+    """Select indexed BF16 weight loads only for one-row expert calls."""
+    for layer in model.model.layers:
+        moe = layer.block_sparse_moe
+        moe.experts = DirectExperts(moe.experts)

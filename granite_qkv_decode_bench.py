@@ -14,6 +14,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, DynamicCache, Stat
 from granite_dense_int8_model import (
     CALIBRATION, HELD_OUT, Int8Projection, PackedInt8Attention, calibrate, install_int8, projections,
 )
+from granite_direct_experts import install_direct_experts
 from granite_interlayer_decode import interlayer_logits
 from granite_prepare import benchmark_provenance
 from granite_rms_norm import install_decode_rms_norm
@@ -101,8 +102,13 @@ def main():
     parser.add_argument("--fuse-rope", action="store_true")
     parser.add_argument("--fuse-rms-norm", action="store_true")
     parser.add_argument("--fuse-residual-norm", action="store_true")
+    parser.add_argument("--direct-experts", action="store_true")
+    parser.add_argument("--expert-backend", choices=("batched_mm",))
+    parser.add_argument("--dump-logits", action="store_true")
     parser.add_argument("--interlayer", choices=("off", "control", "fused"), default="off")
     args = parser.parse_args()
+    if args.direct_experts and args.expert_backend != "batched_mm":
+        parser.error("Direct expert comparison requires --expert-backend batched_mm")
     if args.interlayer != "off" and not args.fuse_residual_norm:
         parser.error("The interlayer loop requires --fuse-residual-norm")
     if args.fuse_residual_norm and not args.fuse_rms_norm:
@@ -125,8 +131,10 @@ def main():
     if len(tokens) < max(HELD_OUT) + max(PREFIXES) + STEPS:
         raise ValueError("Corpus is shorter than the requested test windows")
     ids = torch.tensor(tokens, device="cuda")
+    backend = {"experts_implementation": args.expert_backend} if args.expert_backend else {}
     model = AutoModelForCausalLM.from_pretrained(
-        args.model, dtype=torch.bfloat16, local_files_only=True, attn_implementation="sdpa").eval().cuda()
+        args.model, dtype=torch.bfloat16, local_files_only=True, attn_implementation="sdpa", **backend
+    ).eval().cuda()
     if args.mode != "bf16":
         targets = projections(model)
         maxima = calibrate(model, ids, targets)
@@ -142,6 +150,8 @@ def main():
                 module.fuse_rope = True
     if args.fuse_rms_norm:
         install_decode_rms_norm(model, fuse_residual=args.fuse_residual_norm)
+    if args.direct_experts:
+        install_direct_experts(model)
     torch.cuda.empty_cache()
     args.out.mkdir(parents=True, exist_ok=True)
     reference_layout = "dynamic" if "dynamic" in args.layouts or "prefix" not in args.layouts else "prefix"
@@ -151,7 +161,8 @@ def main():
                steps=STEPS, check_steps=args.check_steps, reference_layout=reference_layout,
                measured_layouts=args.layouts, fuse_projection=args.fuse_projection,
                fuse_rope=args.fuse_rope, fuse_rms_norm=args.fuse_rms_norm,
-               fuse_residual_norm=args.fuse_residual_norm, interlayer=args.interlayer, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               fuse_residual_norm=args.fuse_residual_norm, interlayer=args.interlayer, direct_experts=args.direct_experts,
+               expert_backend=model.config._experts_implementation, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
     if args.profile:
@@ -164,7 +175,7 @@ def main():
         timing.writerow(("offset", "prefix", "cache", "repeat", "prefill_ms", "decode_ms_per_token",
                          "resident_bytes", "prefill_peak_bytes", "decode_peak_bytes", "final_cache_bytes"))
         quality.writerow(("offset", "prefix", "cache", "step", "max_abs_logit_delta", "relative_l2", "argmax_match"))
-        hashes = {}
+        hashes, logits = {}, {}
         for length in args.prefixes:
             for offset in HELD_OUT:
                 x = ids[offset:offset + length + STEPS].unsqueeze(0)
@@ -173,6 +184,8 @@ def main():
                     hashlib.sha256(tensor.contiguous().view(torch.uint8).numpy().tobytes()).hexdigest()
                     for tensor in reference
                 ]
+                if args.dump_logits:
+                    logits[f"{offset}/{length}"] = torch.cat(reference)
                 for layout in args.layouts:
                     if layout == reference_layout:
                         continue
@@ -191,6 +204,8 @@ def main():
                 g.flush()
             print(args.mode, length, "timed", flush=True)
         (args.out / "logit-hashes.json").write_text(json.dumps(hashes, indent=2) + "\n")
+        if args.dump_logits:
+            torch.save(logits, args.out / "logits.pt")
 
 
 if __name__ == "__main__":
