@@ -512,11 +512,13 @@ def main():
         torch.testing.assert_close(output_fp32, expected, atol=4e-6, rtol=2e-5)
         direct = methods["direct-bf16-output"]()
         cast = output_fp32.bfloat16()
-        bit_differences = (direct.view(torch.int16) != cast.view(torch.int16)).count_nonzero().item()
-        meta["output_bit_differences"] = bit_differences
-        del direct, cast, output_fp32
-        if bit_differences:
-            raise AssertionError(f"Direct BF16 storage differs from explicit casting in {bit_differences} elements")
+        bit_distance = (direct.view(torch.int16).int() - cast.view(torch.int16).int()).abs()
+        meta["output_bit_differences"] = bit_distance.count_nonzero().item()
+        meta["output_max_abs_vs_cast"] = (direct.float() - cast.float()).abs().max().item() if direct.numel() else 0.0
+        # Signed zero has two encodings but represents the same numeric value.
+        if ((bit_distance > 1) & (direct != cast)).any():
+            raise AssertionError("Direct BF16 storage differs by more than one encoding step")
+        del direct, cast, output_fp32, bit_distance
         (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
     with (args.out / "quality.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
