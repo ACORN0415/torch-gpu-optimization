@@ -1,0 +1,35 @@
+{
+  "device": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 1,
+  "reduced_precision_bf16": false,
+  "tiles": [
+    [
+      16,
+      64,
+      64
+    ],
+    [
+      32,
+      64,
+      64
+    ],
+    [
+      32,
+      128,
+      64
+    ],
+    [
+      64,
+      64,
+      64
+    ],
+    [
+      64,
+      128,
+      64
+    ]
+  ],
+  "source_commit": "0ab7d4857b321bf16458c404e81111aa55596cbc"
+}
