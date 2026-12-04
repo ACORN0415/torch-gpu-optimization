@@ -1,0 +1,4 @@
+B=1, H=8, D=64: strided KV writes match exactly
+B=2, H=3, D=33: strided KV writes match exactly
+B=1, H=1, D=1: strided KV writes match exactly
+Mixed device and dtype inputs use the separate-copy fallback.
