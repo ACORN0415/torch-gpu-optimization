@@ -1,0 +1,25 @@
+{
+  "out": "/home/devel/Projects/torch-gpu-optimization/results/rtx4090/coverage/schedule/run-2",
+  "rows": [
+    64,
+    256,
+    1024,
+    4096,
+    8192
+  ],
+  "experts": [
+    8,
+    32,
+    128
+  ],
+  "k": 256,
+  "n": 512,
+  "repeats": 3,
+  "iterations": 4,
+  "phase": 2,
+  "reuse_counts": null,
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "device": "NVIDIA GeForce RTX 4090",
+  "source_commit": "0d05c765a3d6dce4268e7ac280c6a26f19cac11e"
+}

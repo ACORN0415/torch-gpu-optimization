@@ -1,0 +1,29 @@
+{
+  "out": "/home/devel/Projects/torch-gpu-optimization/results/rtx4090/coverage/reuse/run-1",
+  "rows": [
+    256,
+    1024,
+    4096
+  ],
+  "experts": [
+    8,
+    32
+  ],
+  "k": 320,
+  "n": 384,
+  "repeats": 3,
+  "iterations": 4,
+  "phase": 1,
+  "reuse_counts": [
+    1,
+    2,
+    4,
+    8,
+    16,
+    32
+  ],
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "device": "NVIDIA GeForce RTX 4090",
+  "source_commit": "0d05c765a3d6dce4268e7ac280c6a26f19cac11e"
+}
