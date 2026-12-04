@@ -11,6 +11,22 @@ from linear_splitk import _storage_alias
 
 
 @triton.jit
+def _combine_tile(val, skip, combined, index, valid, SCALE: tl.constexpr):
+    scaled = (val * SCALE).to(combined.dtype.element_ty).to(tl.float32)
+    rounded = (skip + scaled).to(combined.dtype.element_ty)
+    tl.store(combined + index, rounded, valid)
+    return rounded.to(tl.float32)
+
+
+@triton.jit
+def _normalize_tile(val, weight, out, index, valid, D: tl.constexpr,
+                    EPS: tl.constexpr, AXIS: tl.constexpr):
+    inv = tl.rsqrt(tl.sum(val * val, AXIS) * (1.0 / D) + EPS)
+    rounded = (val * tl.expand_dims(inv, AXIS)).to(out.dtype.element_ty).to(tl.float32)
+    tl.store(out + index, weight * rounded, valid)
+
+
+@triton.jit
 def _rms_norm(x, w, out, residual, combined, D: tl.constexpr, BLOCK: tl.constexpr,
               EPS: tl.constexpr, ADD_RESIDUAL: tl.constexpr = False, SCALE: tl.constexpr = 1.0,
               EXPERTS: tl.constexpr = 0, EXPERT_TILE: tl.constexpr = 1):
@@ -24,19 +40,28 @@ def _rms_norm(x, w, out, residual, combined, D: tl.constexpr, BLOCK: tl.constexp
     else:
         val = tl.load(x + index, lane < D, 0).to(tl.float32)
     if ADD_RESIDUAL:
-        val = (val * SCALE).to(out.dtype.element_ty).to(tl.float32)
         skip = tl.load(residual + index, lane < D, 0).to(tl.float32)
-        cast = (skip + val).to(out.dtype.element_ty)
-        tl.store(combined + index, cast, lane < D)
-        val = cast.to(tl.float32)
+        val = _combine_tile(val, skip, combined, index, lane < D, SCALE)
     weight = tl.load(w + lane, lane < D, 0).to(tl.float32)
-    inv = tl.rsqrt(tl.sum(val * val, 0) * (1.0 / D) + EPS)
-    rounded = (val * inv).to(out.dtype.element_ty).to(tl.float32)
-    tl.store(out + index, weight * rounded, lane < D)
+    _normalize_tile(val, weight, out, index, lane < D, D, EPS, 0)
+
+
+@triton.jit
+def _rms_norm_group(x, w, out, residual, combined, rows, D: tl.constexpr,
+                    BLOCK: tl.constexpr, R: tl.constexpr, EPS: tl.constexpr, SCALE: tl.constexpr):
+    row = tl.program_id(0).to(tl.int64) * R + tl.arange(0, R)
+    lane = tl.arange(0, BLOCK)
+    index = row[:, None] * D + lane[None, :]
+    valid = (row[:, None] < rows) & (lane[None, :] < D)
+    val = tl.load(x + index, valid, 0).to(tl.float32)
+    skip = tl.load(residual + index, valid, 0).to(tl.float32)
+    val = _combine_tile(val, skip, combined, index, valid, SCALE)
+    weight = tl.load(w + lane, lane < D, 0).to(tl.float32)
+    _normalize_tile(val, weight[None, :], out, index, valid, D, EPS, 1)
 
 
 def prepare_residual_rms_norm(update, residual, weight, *, eps=1e-6, scale=1.0,
-                              combined=None, out=None):
+                              combined=None, out=None, rows_per_program=1):
     """Bind 2D CUDA inputs and return a reusable callable producing both outputs.
 
     Update, residual and weight may change values in place. Keep the binding
@@ -48,6 +73,8 @@ def prepare_residual_rms_norm(update, residual, weight, *, eps=1e-6, scale=1.0,
             or not 1 <= update.shape[1] <= 8192 or not math.isfinite(eps) or eps <= 0
             or not math.isfinite(scale)):
         raise ValueError("Expected matching CUDA residual RMSNorm operands, finite scale and positive epsilon")
+    if type(rows_per_program) is not int or rows_per_program not in (1, 2, 4):
+        raise ValueError("Expected 1, 2 or 4 rows per program")
     if combined is None:
         combined = torch.empty_like(update)
     if out is None:
@@ -63,9 +90,14 @@ def prepare_residual_rms_norm(update, residual, weight, *, eps=1e-6, scale=1.0,
     if not rows:
         return lambda: result
     device = update.device
-    args = (update.detach(), weight.detach(), out.detach(), residual.detach(), combined.detach(),
-            width, triton.next_power_of_2(width), eps, True, scale)
-    launch = _rms_norm[(rows,)]
+    tensors = (update.detach(), weight.detach(), out.detach(), residual.detach(), combined.detach())
+    block = triton.next_power_of_2(width)
+    if rows_per_program == 1:
+        args = (*tensors, width, block, eps, True, scale)
+        launch = _rms_norm[(rows,)]
+    else:
+        args = (*tensors, rows, width, block, rows_per_program, eps, scale)
+        launch = _rms_norm_group[(triton.cdiv(rows, rows_per_program),)]
 
     def run():
         if torch.cuda.current_device() == device.index:

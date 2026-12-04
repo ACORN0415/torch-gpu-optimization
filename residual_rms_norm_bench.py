@@ -14,8 +14,9 @@ from residual_rms_norm import prepare_residual_rms_norm
 
 EPS = 1e-6
 SCALE = 0.22
-SHAPES = ((1, 2048), (16, 4096), (128, 4096), (512, 2048), (3, 73))
-METHODS = ("torch-eager", "torch-compiled", "torch-out", "triton-prepared")
+SHAPES = ((1, 2048), (16, 4096), (128, 4096), (512, 2048), (3, 73), (512, 73), (2048, 256))
+GROUPS = {"triton-rows2": 2, "triton-rows4": 4}
+METHODS = ("torch-eager", "torch-compiled", "torch-out", "triton-prepared", *GROUPS)
 
 
 def eager(update, residual, weight):
@@ -33,7 +34,7 @@ def operands(shape, dtype):
 
 
 def check_edges(dtype):
-    update, residual, weight = operands(SHAPES[-1], dtype)
+    update, residual, weight = operands(SHAPES[4], dtype)
     combined, out = torch.empty_like(update), torch.empty_like(update)
     run = prepare_residual_rms_norm(update, residual, weight, scale=SCALE, combined=combined, out=out)
     g = capture(run)
@@ -68,6 +69,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--profile", choices=METHODS)
+    parser.add_argument("--profile-case", type=int, choices=range(len(SHAPES)), default=1)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(962 + args.phase)
@@ -77,6 +79,7 @@ def main():
                 if args.profile in (None, "torch-compiled") else None)
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 phase=args.phase, profile=args.profile, scale=SCALE, epsilon=EPS,
+                profile_shape=SHAPES[args.profile_case] if args.profile else None,
                 compiled_emulates_precision_casts=True,
                 commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -89,7 +92,7 @@ def main():
         quality.writerow(("rows", "width", "dtype", "method", "sum_bit_differences", "max_abs_norm"))
         for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
             check_edges(dtype)
-            for rows, width in ((SHAPES[1],) if args.profile else SHAPES):
+            for rows, width in ((SHAPES[args.profile_case],) if args.profile else SHAPES):
                 update, residual, weight = inputs = operands((rows, width), dtype)
                 combined, out = torch.empty_like(update), torch.empty_like(update)
                 staged = torch.empty_like(update)
@@ -113,6 +116,8 @@ def main():
                     "torch-out": torch_out,
                     "triton-prepared": prepare_residual_rms_norm(*inputs, scale=SCALE),
                 }
+                for name, count in GROUPS.items():
+                    methods[name] = prepare_residual_rms_norm(*inputs, scale=SCALE, rows_per_program=count)
                 if compiled is not None:
                     methods["torch-compiled"] = lambda: compiled(*inputs)
                 expected_sum, expected_norm = eager(*inputs)
