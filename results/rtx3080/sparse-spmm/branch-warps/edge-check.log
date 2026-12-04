@@ -1,0 +1,2 @@
+torch.float16 split Graph replay at width 67 passed
+torch.bfloat16 split Graph replay at width 67 passed

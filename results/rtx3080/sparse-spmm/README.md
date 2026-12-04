@@ -36,3 +36,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Row-relative byte gather maps](byte-gather-map/)
 
 [Prepared fixed CSR weights and warp comparison](prepared-weights/)
+
+[Independent Tensor Core and residual warp counts](branch-warps/)
