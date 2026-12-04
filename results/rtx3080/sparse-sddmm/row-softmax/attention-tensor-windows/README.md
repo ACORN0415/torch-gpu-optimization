@@ -32,3 +32,5 @@ done
 ```
 
 [Selective zero fill for the SIMT remainder](selective-fill/)
+
+[One-grid Tensor Core and SIMT dispatch](one-grid/)

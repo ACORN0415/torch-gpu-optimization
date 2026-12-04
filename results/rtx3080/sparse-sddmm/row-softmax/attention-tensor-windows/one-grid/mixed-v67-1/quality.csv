@@ -1,0 +1,11 @@
+method,max_abs,peak_tensor_bytes
+dispatch-spmm,3.5762786865234375e-07,1359872
+dispatch-active-spmm,4.76837158203125e-07,1359872
+fused-attention-fill,4.76837158203125e-07,1097728
+fused-attention,4.76837158203125e-07,1097728
+hybrid-window-attention,1.1444091796875e-05,1097728
+hybrid-window-full-zero,1.1444091796875e-05,1097728
+hybrid-window-one-w4,1.1444091796875e-05,1097728
+hybrid-window-two-w4,1.1444091796875e-05,1097728
+hybrid-window-one-w2,1.1444091796875e-05,1097728
+window-simt-control,4.76837158203125e-07,1097728
