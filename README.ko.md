@@ -37,6 +37,8 @@ bash run.sh results/local
 
 ## 그룹 행렬곱
 
+[RTX 3080 스케줄·맵 재사용 실험](results/rtx3080/grouped-gemm-schedule/README.md)에서 같은 타일로 직접 탐색과 타일 맵을 비교했습니다. 맵 생성 및 선택 비용을 포함한 다중 GEMM 측정에서는 재사용이 가능한 일부 일반 실행에서만 이득이 재현됐습니다.
+
 한 텐서에 모아 둔 입력 행을 그룹마다 다른 가중치 행렬과 곱합니다. 호출마다 그룹별 입력 행 수를 바꿀 수 있습니다. Triton 구현은 그룹 경계를 GPU에서 읽습니다. RTX 3080에서 PyTorch 2.14.1+cu126의 기본 FP16 그룹 행렬곱은 경계를 CPU로 복사하고 그룹별로 커널을 실행했습니다. CUDA Graph 캡처도 그 복사에서 실패했습니다.
 
 GPU 경계 직접 탐색, GPU 타일 맵 생성, 고정 CTA 스케줄링을 비교했습니다. 세 구현은 같은 행렬곱 타일 코드를 사용합니다. 고정 CTA 스케줄링은 [Triton 공식 예제](https://triton-lang.org/main/getting-started/tutorials/08-grouped-gemm.html)를 참고해 다른 구현과 동일한 입력 텐서와 GPU 경계를 받도록 맞췄습니다.

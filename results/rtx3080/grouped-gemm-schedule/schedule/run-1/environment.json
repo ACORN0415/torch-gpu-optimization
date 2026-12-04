@@ -1,0 +1,23 @@
+{
+  "out": "results/local/grouped-gemm-schedule-3080/run-1",
+  "rows": [
+    64,
+    256,
+    1024,
+    4096,
+    8192
+  ],
+  "experts": [
+    8,
+    32,
+    128
+  ],
+  "k": 256,
+  "n": 512,
+  "repeats": 5,
+  "iterations": 12,
+  "phase": 1,
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "device": "NVIDIA GeForce RTX 3080"
+}

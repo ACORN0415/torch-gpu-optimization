@@ -50,6 +50,8 @@ We compared direct lookup, a GPU-built tile map, and a persistent scheduler adap
 
 These timings are medians of CUDA-event measurements across batches of graph replays. All three variants matched the reference after changing the GPU offsets. Direct lookup and the persistent variant had the same peak PyTorch allocated bytes in the eight eager benchmark cases. The GPU-built map used 1,024 additional bytes in those cases. The fastest scheduler depends on shape and tile size. Measurements cover one RTX 3080, synthetic inputs, and the forward pass.
 
+[RTX 3080 scheduling and map reuse](results/rtx3080/grouped-gemm-schedule/README.md) compares fresh and prebuilt maps at matched tiles and includes map creation and dispatch in the bundle measurements.
+
 Run the tests and benchmarks from the repository root with the environment above.
 
 ```bash

@@ -1,0 +1,28 @@
+{
+  "out": "results/local/grouped-gemm-reuse-3080/run-2",
+  "rows": [
+    256,
+    1024,
+    4096
+  ],
+  "experts": [
+    8,
+    32
+  ],
+  "k": 320,
+  "n": 384,
+  "repeats": 3,
+  "iterations": 4,
+  "phase": 2,
+  "reuse_counts": [
+    1,
+    2,
+    4,
+    8,
+    16
+  ],
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "device": "NVIDIA GeForce RTX 3080",
+  "source_commit": "bd2f5256ef69db7354988445001207ed76a18c6e"
+}
