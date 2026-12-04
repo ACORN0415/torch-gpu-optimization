@@ -1,0 +1,2 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+100.0,418973,32,13092.9,12993.0,12928,16161,561.4,_sampled_dot

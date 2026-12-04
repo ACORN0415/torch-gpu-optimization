@@ -16,3 +16,5 @@ The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the
 [Follow-up comparison of direct CSR offsets and compact tile plans](offset-scheduling/)
 
 [Tensor Core tiles and SIMT tails with matched BF16 inputs](tensor-core-hybrid/)
+
+[Bipartite reordering before Tensor Core tile selection](reordered-tiles/)

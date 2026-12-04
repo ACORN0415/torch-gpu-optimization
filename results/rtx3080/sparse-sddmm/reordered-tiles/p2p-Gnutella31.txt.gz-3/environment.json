@@ -1,0 +1,13 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 3,
+  "profile": null,
+  "rows": 62586,
+  "columns": 62586,
+  "nnz": 147892,
+  "matrix": "p2p-Gnutella31.txt.gz",
+  "sha256": "20cf3b0642718e7628c7aa15a41b21e663aea872946878d5b9abc80ee360f869",
+  "commit": "7ef8139912cc2b71134585ca8e06dc5db981dd45"
+}
