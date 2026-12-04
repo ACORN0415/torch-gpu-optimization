@@ -306,7 +306,7 @@ def main():
     parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
     parser.add_argument("--attention", action="store_true")
-    parser.add_argument("--compare-output", choices=tuple(ATTENTION_QK_TILES))
+    parser.add_argument("--compare-output", choices=(*ATTENTION_QK_TILES, *ATTENTION_COMPACT))
     parser.add_argument("--value-dtype", choices=("fp32", "bf16", "widened-bf16"), default="fp32")
     parser.add_argument("--value-width", type=int, default=64)
     parser.add_argument("--bucket-sweep", action="store_true")
@@ -315,7 +315,8 @@ def main():
         parser.error("--value-width must be positive")
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
     split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
-    compact_sweep = args.attention_compact_sweep or args.profile in ATTENTION_COMPACT
+    compact_sweep = (args.attention_compact_sweep or args.profile in ATTENTION_COMPACT
+                     or args.compare_output in ATTENTION_COMPACT)
     parallel_sweep = compact_sweep or args.attention_parallel_sweep or args.profile in ATTENTION_PARALLEL
     online_sweep = parallel_sweep or args.attention_online_sweep or args.profile in ATTENTION_ONLINE
     qk_sweep = online_sweep or args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES or bool(args.compare_output)
@@ -463,23 +464,31 @@ def main():
                         num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64,
                         block_qk=32, online_edges=edges, parallel_edges=True, split_above=cutoff,
                     )
-        for name, slots in compact_plans.items():
-            methods[name] = lambda slots=slots: sampled_csr_attention(
+        def compact_attention(slots, output_dtype=torch.float32):
+            return sampled_csr_attention(
                 a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
                 num_warps=4, block_v=16, rows_per_cta=4, pack_degree=64, block_qk=32,
-                online_edges=slots.edge_tile, parallel_edges=True, split_above=slots.cutoff, edge_slots=slots,
+                online_edges=slots.edge_tile, parallel_edges=True, split_above=slots.cutoff,
+                edge_slots=slots, output_dtype=output_dtype,
             )
-        if args.compare_output:
-            if args.compare_output not in qk_tiles:
-                parser.error("The selected comparison exceeds the fused attention tile limit")
-            k, warps, tile, degree = qk_tiles[args.compare_output]
 
-            def attention_output(dtype):
-                return sampled_csr_attention(
-                    a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
-                    num_warps=warps, block_v=tile, rows_per_cta=4, pack_degree=degree,
-                    block_qk=k, output_dtype=dtype,
-                )
+        for name, slots in compact_plans.items():
+            methods[name] = lambda slots=slots: compact_attention(slots)
+        if args.compare_output:
+            if args.compare_output in compact_plans:
+                def attention_output(dtype):
+                    return compact_attention(compact_plans[args.compare_output], dtype)
+            elif args.compare_output in qk_tiles:
+                k, warps, tile, degree = qk_tiles[args.compare_output]
+
+                def attention_output(dtype):
+                    return sampled_csr_attention(
+                        a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+                        num_warps=warps, block_v=tile, rows_per_cta=4, pack_degree=degree,
+                        block_qk=k, output_dtype=dtype,
+                    )
+            else:
+                parser.error("The selected output comparison is inapplicable to this mask")
 
             methods = {
                 "direct-bf16-output": lambda: attention_output(torch.bfloat16),
