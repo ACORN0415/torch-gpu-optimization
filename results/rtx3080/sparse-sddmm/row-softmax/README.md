@@ -30,3 +30,5 @@ python sparse_row_softmax_bench.py --matrix cage12.tar.gz --phase 1 --out result
 ```
 
 [Degree-bucketed fused row softmax](degree-buckets/)
+
+[Single-launch degree dispatch](single-launch/)
