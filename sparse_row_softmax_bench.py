@@ -345,6 +345,7 @@ def main():
     parser.add_argument("--attention-pack-sweep", action="store_true")
     parser.add_argument("--attention-split-sweep", action="store_true")
     parser.add_argument("--attention-tile-sweep", action="store_true")
+    parser.add_argument("--window-compact-keys", action="store_true")
     parser.add_argument("--window-adaptive-keys", action="store_true")
     parser.add_argument("--window-min-edges", type=int, default=128)
     parser.add_argument("--window-key-tile", type=int, choices=(32, 64, 128), default=32)
@@ -476,11 +477,19 @@ def main():
         started = perf_counter()
         window_plan = make_attention_window_plan(
             offsets, cols, (m, n), key_tile=args.window_key_tile, minimum=args.window_min_edges,
-            adaptive_keys=args.window_adaptive_keys,
+            adaptive_keys=args.window_adaptive_keys, compact_keys=args.window_compact_keys,
         ).to("cuda")
         torch.cuda.synchronize()
         window_prepare_us = (perf_counter() - started) * 1e6
-    offsets, cols, degrees = offsets.cuda(), cols.cuda(), degrees.cuda()
+    csr_upload_us = None
+    if windows:
+        torch.cuda.synchronize()
+        started = perf_counter()
+    offsets, cols = offsets.cuda(), cols.cuda()
+    if windows:
+        torch.cuda.synchronize()
+        csr_upload_us = (perf_counter() - started) * 1e6
+    degrees = degrees.cuda()
     a, b = (torch.randn((count, 64), dtype=torch.bfloat16, device="cuda") for count in (m, n))
     scale = a.shape[1]**-0.5
     methods = {
@@ -654,8 +663,11 @@ def main():
                 window_plan=dict(windows=window_plan.starts.numel(), covered_edges=window_plan.covered_edges,
                                  key_tile=args.window_key_tile, minimum=args.window_min_edges,
                                  adaptive=args.window_adaptive_keys,
+                                 compact_requested=args.window_compact_keys,
+                                 key_dtype=str(window_plan.columns.dtype),
                                  groups=[(size, count) for size, count, _, _ in window_plan.tile_groups],
                                  bytes=window_plan.nbytes, prepare_us=window_prepare_us) if windows else None,
+                original_csr_upload_us=csr_upload_us,
                 profile=args.profile, profile_clock=args.profile_clock if args.profile else None, attention_tiles={
                     name: (warps, min(tile, triton.next_power_of_2(args.value_width)))
                     for name, (warps, tile) in ATTENTION_TILES.items()

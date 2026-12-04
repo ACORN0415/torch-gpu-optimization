@@ -35,12 +35,16 @@ class AttentionWindowPlan(NamedTuple):
         return sum(t.numel() * t.element_size() for t in tensors)
 
 
-def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile=32, adaptive_keys=False):
-    """Select 16-row windows and optionally group them by the smallest key tile."""
+def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile=32, adaptive_keys=False, compact_keys=False):
+    """Select 16-row windows and optionally compress eligible key IDs.
+
+    Compact key buffers use signed int16 when the selected IDs fit. Padding
+    uses -1 in either representation. Residual CSR indices stay int32.
+    """
     m, n = shape
     if (offsets.shape != (m + 1,) or columns.ndim != 1 or min(m, n) < 0
             or any(t.device.type != "cpu" or t.dtype != torch.int32 for t in (offsets, columns))
-            or type(adaptive_keys) is not bool
+            or type(adaptive_keys) is not bool or type(compact_keys) is not bool
             or type(key_tile) is not int or key_tile not in (32, 64, 128)
             or type(minimum) is not int or not 1 <= minimum <= 16 * key_tile):
         raise ValueError("Expected CPU int32 CSR, a supported key tile and a valid edge minimum")
@@ -89,6 +93,8 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile
             keys.extend(group_keys)
             masks.extend(group_masks)
     flat_keys = np.concatenate(keys) if keys else np.empty(0, dtype=np.int32)
+    if compact_keys and flat_keys.max(initial=-1) <= np.iinfo(np.int16).max:
+        flat_keys = flat_keys.astype(np.int16)
     flat_masks = np.concatenate([bits.ravel() for bits in masks]) if masks else np.empty(0, dtype=np.int32)
     return AttentionWindowPlan(
         shape, int((~keep).sum()), tuple(tile_groups), torch.tensor(starts, dtype=torch.int32),
