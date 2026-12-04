@@ -1,0 +1,89 @@
+{
+  "mode": "int4-up",
+  "model_file_sha256": {
+    "added_tokens.json": "081bdeaf76fc5463cc2e20fbadf17ad9eb569bb5343b120cc64b98840754f96c",
+    "config.json": "ca4bb3a5c1bdef988ab413e0d731640446da65316e4ed16de3666cd96ecc3a0b",
+    "generation_config.json": "cb482de67fcafdef681b085a24ce8004d906f8990c849be2c75b3c4a5a4f7804",
+    "merges.txt": "303127a244b0078878156c17229f36d11b7a3a3f8e47b7cfdbb304ff46be5030",
+    "model.safetensors": "f7ae1cee56a9ea6c5360437b1c0407f8d84816b2cc75470f4e7e5236fa2a07dc",
+    "special_tokens_map.json": "596d752bf46f5cace1f6826b52ed7d913347a4eea0ecce8ab2f869471ca40369",
+    "tokenizer.json": "ed944c0b3d71e2d651a5ba0f8e7b350faff30031c8e3353de70b12b9c1bf5654",
+    "tokenizer_config.json": "9aab47148a9468bacde5b86b69af3cc2e0d7e1fe55c23c0d07d3179f37e2b69b",
+    "vocab.json": "80ab859339a2525fdfbda14bc39df02dffb824aefdaf86426217bbb146d17e01"
+  },
+  "corpus_file_sha256": "5f1bea067869d04849c0f975a2b29c4ff47d867f484f5010ea5e861eab246d91",
+  "source_commit": "17fb246d16aedc1d1f38644060b4b724d36fda47",
+  "source_dirty": false,
+  "cuda_device_index": 0,
+  "gpu_uuid": "GPU-d3bb1c9e-aa04-d21e-59bc-b78821e73e9f",
+  "driver": "610.88",
+  "triton": "3.8.0",
+  "transformers": "5.20.0",
+  "torch": "2.14.1+cu126",
+  "device": "NVIDIA GeForce RTX 3080",
+  "corpus_token_hash": "aff1c17dc1cd2384221162b3aeb7408a987186688cd0b5ad84b70f8018b3ba68",
+  "eval_token_offset": 8192,
+  "expert_backend": "grouped_mm",
+  "model_resident_bytes": 1112253952,
+  "int4_group": 64,
+  "quality": {
+    "tokens": 8192,
+    "nll": 2.913182806223631,
+    "perplexity": 18.415317777996215
+  },
+  "prefill": {
+    "128": {
+      "median_ms": 41.60828498424962,
+      "samples_ms": [
+        41.60828498424962,
+        44.479194009909406,
+        39.047027996275574,
+        38.347296009305865,
+        42.561048991046846
+      ],
+      "resident_bytes": 1120773632,
+      "peak_bytes": 1131328512,
+      "extra_peak_bytes": 10554880
+    },
+    "512": {
+      "median_ms": 56.88812700100243,
+      "samples_ms": [
+        57.25131099461578,
+        56.88812700100243,
+        56.12449502223171,
+        55.622696003410965,
+        64.73917901166715
+      ],
+      "resident_bytes": 1120872448,
+      "peak_bytes": 1163090432,
+      "extra_peak_bytes": 42217984
+    }
+  },
+  "generation": {
+    "median_ms": 432.6499199960381,
+    "samples_ms": [
+      436.9491089892108,
+      414.7423889953643,
+      434.4615709851496,
+      432.28412899770774,
+      432.6499199960381
+    ],
+    "resident_bytes": 1120872448,
+    "peak_bytes": 1131431424,
+    "extra_peak_bytes": 10558976,
+    "tokens": [
+      11786,
+      31214,
+      26016,
+      102,
+      886,
+      269,
+      268,
+      638,
+      4389,
+      2329,
+      12887,
+      1092
+    ]
+  }
+}

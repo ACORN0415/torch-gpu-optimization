@@ -319,3 +319,5 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 [작은 배치 Linear + GELU 검증](results/rtx3080/linear-gelu/README.md)에서는 Triton 융합과 PyTorch eager·고정 shape autotune을 비교했습니다. FP16 한 조건에서 CUDA Graph 지연 개선이 반복됐고, 프로파일링한 조건에서는 컴파일러도 Triton과 동일하게 커널 하나와 출력 버퍼 하나를 사용했습니다.
 
 [RTX 3080 MoE 가중치 양자화와 torchao 비교](results/rtx3080/granite-moe/torchao/README.md)에서 같은 Granite 가중치와 라우팅으로 grouped 경로와 전문가별 경로를 비교했습니다. 전체 모델의 packed INT4는 상주 할당량을 890–962 MiB로 줄였고, W8A16 대비 512토큰 프리필 지연과 WikiText perplexity가 높았습니다.
+
+[Granite 전문가 투영별 INT8·INT4 혼합](results/rtx3080/granite-moe/mixed-weights/README.md)에서 gate/up을 INT4 그룹 64로 저장하면 전체 INT8 대비 상주 메모리가 339 MiB 줄었습니다. WikiText 두 구간에서 프리필 지연과 품질 변화도 확인했습니다.
