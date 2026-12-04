@@ -19,7 +19,7 @@ from sparse_sddmm_reorder_bench import reference, synthetic
 from sparse_spmm_locality_bench import load_matrix
 
 METHODS = ("edge-then-softmax", "csr-then-softmax", "fused")
-ATTENTION_METHODS = ("dispatch-spmm", "fused-attention")
+ATTENTION_METHODS = ("dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
 
@@ -113,7 +113,7 @@ def check_dispatch_limits():
 
 
 def check_attention():
-    for lengths, width in (((0, 1, 5, 0), 19), ((0, 0), 19), ((513,), 65)):
+    for lengths, width in (((0, 1, 5, 0), 19), ((0,) * 37, 137), ((513,), 65)):
         offsets_cpu = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
         plan = make_row_buckets(offsets_cpu).to("cuda")
         offsets = offsets_cpu.cuda()
@@ -122,8 +122,10 @@ def check_attention():
         b = torch.randn((7, 17), device="cuda", dtype=torch.float16)
         values = torch.randn((7, width), device="cuda")
 
+        empty_rows = torch.nonzero(offsets_cpu.diff() == 0).flatten().int().cuda()
+
         def run():
-            return sampled_csr_attention(a, b, values, offsets, cols, plan)
+            return sampled_csr_attention(a, b, values, offsets, cols, plan, empty_rows=empty_rows)
 
         assert sampled_csr_attention(a, b, values[:, :0].contiguous(), offsets, cols, plan).shape == (len(lengths), 0)
         run()
@@ -176,11 +178,14 @@ def main():
     if attention and triton.next_power_of_2(max(1, maximum)) * triton.next_power_of_2(args.value_width) > 32768:
         parser.error("The value width and maximum degree exceed the fused attention tile limit")
     buckets = None
+    empty_rows = None
     bucket_prepare_us = 0
     if bucket_sweep:
         torch.cuda.synchronize()
         started = perf_counter()
         buckets = make_row_buckets(offsets).to("cuda")
+        if attention:
+            empty_rows = torch.nonzero(degrees == 0).flatten().int().cuda()
         torch.cuda.synchronize()
         bucket_prepare_us = (perf_counter() - started) * 1e6
     offsets, cols, degrees = offsets.cuda(), cols.cuda(), degrees.cuda()
@@ -204,6 +209,13 @@ def main():
         probabilities = methods["dispatch"]
         methods = {
             "dispatch-spmm": lambda: csr_spmm(offsets, cols, probabilities(), values),
+            "dispatch-active-spmm": lambda: csr_spmm(
+                offsets, cols, probabilities(), values, active_rows=buckets.row_ids,
+                empty_rows=empty_rows, fuse_empty=True, num_warps=2,
+            ),
+            "fused-attention-fill": lambda: sampled_csr_attention(
+                a, b, values, offsets, cols, buckets, empty_rows=empty_rows,
+            ),
             "fused-attention": lambda: sampled_csr_attention(a, b, values, offsets, cols, buckets),
         }
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
@@ -213,6 +225,7 @@ def main():
                 bands=buckets.bands if bucket_sweep else (),
                 active_rows=buckets.row_ids.numel() if bucket_sweep else None,
                 row_plan_bytes=buckets.row_ids.numel() * buckets.row_ids.element_size() if bucket_sweep else 0,
+                empty_plan_bytes=empty_rows.numel() * empty_rows.element_size() if attention else 0,
                 bucket_prepare_us=bucket_prepare_us,
                 commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")

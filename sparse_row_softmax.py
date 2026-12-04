@@ -9,6 +9,7 @@ import triton
 import triton.language as tl
 
 from sparse_sddmm import _validate, sampled_dot_csr
+from sparse_spmm import _store_spmm_zeros, csr_spmm
 
 
 @triton.jit
@@ -54,7 +55,22 @@ def _row_probabilities(a, b, logits, offsets, cols, out, E: tl.constexpr, K: tl.
 @triton.jit
 def _dispatch_bands(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr,
                     K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr,
-                    v=None, N: tl.constexpr = 0, V: tl.constexpr = 0):
+                    v=None, N: tl.constexpr = 0, V: tl.constexpr = 0,
+                    empty_rows=None, active_count=0, empty_count=0):
+    pid = tl.program_id(0)
+    if empty_rows is not None:
+        if pid >= active_count:
+            _store_spmm_zeros(pid - active_count, out, empty_rows, empty_count, N, 16, 128)
+        else:
+            _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V)
+    else:
+        _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V)
+
+
+@triton.jit
+def _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr,
+                     K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr, v,
+                     N: tl.constexpr, V: tl.constexpr):
     pid = tl.program_id(0)
     row = tl.load(row_ids + pid).to(tl.int64)
     first = tl.load(offsets + row).to(tl.int64)
@@ -202,11 +218,13 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
     return result
 
 
-def sampled_csr_attention(a, b, values, offsets, cols, plan):
+def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None):
     """Return FP32 softmax(QK) @ V for the fixed CSR mask in plan.
 
     Empty rows produce zeros. Values must be contiguous FP32 and use the
-    same key ordering as b. This is a forward-only operator.
+    same key ordering as b. Optional CUDA int32 empty_rows must enumerate
+    each empty row exactly once for the same fixed mask. This fuses zero fill
+    into the attention launch. This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True)
     _validate_row_buckets(a, offsets, cols, plan)
@@ -214,6 +232,13 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan):
             or values.dtype != torch.float32 or values.device != a.device
             or not values.is_contiguous()):
         raise ValueError("Expected contiguous FP32 values on the feature device")
+    active_count = plan.row_ids.numel()
+    if empty_rows is not None and (
+        empty_rows.shape != (a.shape[0] - active_count,)
+        or empty_rows.device != a.device or empty_rows.dtype != torch.int32
+        or not empty_rows.is_contiguous()
+    ):
+        raise ValueError("Expected matching contiguous CUDA int32 empty row IDs")
     width = values.shape[1]
     shape = (a.shape[0], width)
     if not width:
@@ -221,18 +246,20 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan):
     feature_tile = triton.next_power_of_2(a.shape[1])
     value_tile = triton.next_power_of_2(width)
     if _row_tile(plan.max_degree, plan.nnz) * max(feature_tile, value_tile) > 32768:
-        from sparse_spmm import csr_spmm
-
         probabilities = sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, single_launch=True)
         return csr_spmm(offsets, cols, probabilities, values)
-    allocate = torch.empty if plan.row_ids.numel() == a.shape[0] else torch.zeros
+    separate_fill = empty_rows is None and active_count != a.shape[0]
+    allocate = torch.zeros if separate_fill else torch.empty
     out = allocate(shape, device=a.device, dtype=torch.float32)
-    if plan.nnz:
+    empty_count = empty_rows.numel() if empty_rows is not None else 0
+    zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
+    if active_count or zero_tiles:
         tiles = tuple(size for size, _, _ in plan.bands)
         ends = tuple(begin + count for _, begin, count in plan.bands)
         with torch.cuda.device(a.device):
-            _dispatch_bands[(plan.row_ids.numel(),)](
+            _dispatch_bands[(active_count + zero_tiles,)](
                 a, b, offsets, cols, out, plan.row_ids, ends, tiles, a.shape[1],
-                feature_tile, a.shape[1]**-0.5, values, width, value_tile, num_warps=4,
+                feature_tile, a.shape[1]**-0.5, values, width, value_tile,
+                empty_rows if zero_tiles else None, active_count, empty_count, num_warps=4,
             )
     return out
