@@ -87,8 +87,11 @@ def check_cache(model, tokens, length, layout, steps, *, decode=decode_logits):
     return output
 
 
-def paired_experts(model, ids, out, decode, select):
-    modes = ("grouped_mm", "batched_mm", "direct")
+def paired_experts(model, ids, out, decode, select, *, gate=False):
+    modes = ("direct", "direct-fused-gate") if gate else ("batched_mm", "grouped_mm", "direct")
+    orders = tuple(permutations(modes))
+    if gate:
+        orders *= 3
     with (out / "latency.csv").open("w", newline="") as timing, (out / "comparison.csv").open("w", newline="") as quality:
         timings, checks = csv.writer(timing, lineterminator="\n"), csv.writer(quality, lineterminator="\n")
         timings.writerow(("offset", "expert_mode", "repeat", "prefill_ms", "decode_ms_per_token",
@@ -97,9 +100,9 @@ def paired_experts(model, ids, out, decode, select):
                          "argmax_match", "exact_bits"))
         for offset in HELD_OUT:
             x = ids[offset:offset + 512 + STEPS].unsqueeze(0)
-            select("batched_mm")
+            select(modes[0])
             reference = check_cache(model, x, 512, "dynamic", STEPS, decode=decode)
-            for mode in ("direct", "grouped_mm"):
+            for mode in modes[1:]:
                 select(mode)
                 candidate = check_cache(model, x, 512, "dynamic", STEPS, decode=decode)
                 for step, (ref, actual) in enumerate(zip(reference, candidate)):
@@ -108,7 +111,7 @@ def paired_experts(model, ids, out, decode, select):
                                      (delta.norm() / ref.float().norm()).item(),
                                      int(ref.argmax() == actual.argmax()),
                                      int(torch.equal(ref.view(torch.int16), actual.view(torch.int16)))))
-            for repeat, order in enumerate(permutations(modes), 1):
+            for repeat, order in enumerate(orders, 1):
                 for mode in order:
                     select(mode)
                     timings.writerow((offset, mode, repeat, *measure(model, x, 512, "dynamic", decode=decode)))
@@ -136,10 +139,16 @@ def main():
     parser.add_argument("--fuse-residual-norm", action="store_true")
     parser.add_argument("--direct-experts", action="store_true")
     parser.add_argument("--paired-experts", action="store_true")
+    parser.add_argument("--paired-gate", action="store_true")
+    parser.add_argument("--fuse-expert-gate", action="store_true")
     parser.add_argument("--expert-backend", choices=("batched_mm",))
     parser.add_argument("--dump-logits", action="store_true")
     parser.add_argument("--interlayer", choices=("off", "control", "fused"), default="off")
     args = parser.parse_args()
+    if args.paired_gate and not args.paired_experts:
+        parser.error("Paired gate timing requires --paired-experts")
+    if args.fuse_expert_gate and not args.direct_experts:
+        parser.error("Expert gate fusion requires --direct-experts")
     if args.paired_experts and (not args.direct_experts or args.profile):
         parser.error("Paired expert timing requires --direct-experts outside profiler mode")
     if args.direct_experts and args.expert_backend != "batched_mm":
@@ -198,6 +207,10 @@ def main():
         install_decode_rms_norm(model, fuse_residual=args.fuse_residual_norm)
     if args.direct_experts:
         install_direct_experts(model)
+        if args.fuse_expert_gate:
+            for expert in model.modules():
+                if isinstance(expert, DirectExperts):
+                    expert.fuse_gate = True
     torch.cuda.empty_cache()
     args.out.mkdir(parents=True, exist_ok=True)
     reference_layout = "dynamic" if "dynamic" in args.layouts or "prefix" not in args.layouts else "prefix"
@@ -210,7 +223,8 @@ def main():
                fuse_residual_norm=args.fuse_residual_norm, interlayer=args.interlayer, direct_experts=args.direct_experts,
                prefill_expert_backend=model.config._experts_implementation,
                decode_expert_backend=args.expert_backend or model.config._experts_implementation,
-               paired_experts=args.paired_experts, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
+               paired_experts=args.paired_experts, paired_gate=args.paired_gate,
+               fuse_expert_gate=args.fuse_expert_gate, torch=str(torch.__version__), dtype="bfloat16", attention="sdpa")
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 
     if args.paired_experts:
@@ -220,9 +234,10 @@ def main():
             nonlocal decode_backend
             decode_backend = "grouped_mm" if mode == "grouped_mm" else "batched_mm"
             for expert in experts:
-                expert.enabled = mode == "direct"
+                expert.enabled = mode in ("direct", "direct-fused-gate")
+                expert.fuse_gate = mode == "direct-fused-gate"
 
-        paired_experts(model, ids, args.out, decode, select)
+        paired_experts(model, ids, args.out, decode, select, gate=args.paired_gate)
         return
     if args.profile:
         x = ids[HELD_OUT[0]:HELD_OUT[0] + 512 + STEPS].unsqueeze(0)

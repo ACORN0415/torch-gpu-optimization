@@ -54,7 +54,8 @@ def _gemm_tile(a_ptr, b_ptr, c_ptr, expert, row_start, row_end, pid_n, N, K,
                token_ids=None, input_rows=0, SWIGLU: tl.constexpr = False,
                combine_assignments=None, combine_weights=None, TOP_K: tl.constexpr = 1,
                weight_scales=None, INT4_GROUP: tl.constexpr = 0, scale_expert_stride=0, scale_group_stride=0,
-               activation_scales=None, INT4_SCALE_AFTER_DOT: tl.constexpr = False):
+               activation_scales=None, INT4_SCALE_AFTER_DOT: tl.constexpr = False,
+               SWIGLU_IEEE: tl.constexpr = False):
     rows = row_start + tl.arange(0, BLOCK_M)
     cols = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
     rk = tl.arange(0, BLOCK_K)
@@ -118,7 +119,11 @@ def _gemm_tile(a_ptr, b_ptr, c_ptr, expert, row_start, row_end, pid_n, N, K,
             up_acc *= a_scale[:, None]
     if SWIGLU:
         gate = acc.to(c_ptr.dtype.element_ty).to(tl.float32)
-        activated = (gate / (1.0 + tl.exp(-gate))).to(c_ptr.dtype.element_ty).to(tl.float32)
+        if SWIGLU_IEEE:
+            activated = tl.div_rn(gate, 1.0 + tl.extra.cuda.libdevice.exp(-gate))
+        else:
+            activated = gate / (1.0 + tl.exp(-gate))
+        activated = activated.to(c_ptr.dtype.element_ty).to(tl.float32)
         acc = activated * up_acc.to(c_ptr.dtype.element_ty).to(tl.float32)
     if combine_assignments is not None:
         assignment = tl.load(combine_assignments + rows, mask=rows < row_end, other=0)
