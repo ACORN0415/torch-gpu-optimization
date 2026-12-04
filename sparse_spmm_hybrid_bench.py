@@ -27,11 +27,16 @@ def main():
     fill_controls = ("fill-csr-half", "fill-csr-fp32")
     channel_configs = {f"fill-w{warps}-n{tile}": (warps, tile)
                        for warps in (2, 4) for tile in (16, 32, 128)}
+    pitch_configs = {
+        f"pitch{pitch}-w{warps}-n{tile}": (pitch, warps, tile)
+        for pitch in (16, 32) for warps, tile in ((4, 32), (2, 64), (2, 128))
+    }
+    parser.add_argument("--pitch-sweep", action="store_true")
     parser.add_argument("--channel-sweep", action="store_true")
     parser.add_argument("--fill-sweep", action="store_true")
     parser.add_argument("--split-sweep", action="store_true")
     parser.add_argument("--graph-profile", action="store_true")
-    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs))
+    parser.add_argument("--profile", choices=("hybrid", "cluster", "cluster-low", "cluster-compact", "cluster-prepared", "cluster-prepared-w2", "cluster-compact-w2", "csr-half", "csr4", "csr2", "torch-csr", *split_configs, *fill_configs, *fill_controls, *channel_configs, *pitch_configs, "pitch16-copy-w4-n32"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(451 + args.phase)
@@ -69,7 +74,8 @@ def main():
         plan_us[name] = (perf_counter() - started) * 1e6
     if args.matrix is None:
         assert plan.bases.numel() and plan.residual.numel()
-    channel_sweep = args.channel_sweep or args.profile in channel_configs
+    pitch_sweep = args.pitch_sweep or args.profile in (*pitch_configs, "pitch16-copy-w4-n32")
+    channel_sweep = pitch_sweep or args.channel_sweep or args.profile in channel_configs
     fill_plan = None
     fill_prepare_us = None
     if channel_sweep or args.fill_sweep or args.profile in (*fill_configs, *fill_controls):
@@ -129,6 +135,32 @@ def main():
             methods[name] = lambda warps=warps, tile=tile: hybrid_spmm(
                 offsets, columns, values, dense, fill_plan, num_warps=warps, block_n=tile,
             )
+    pitched = {}
+    copy_us = {}
+    if pitch_sweep:
+        def make_pitched(alignment):
+            rounded = (args.width + alignment - 1) // alignment * alignment
+            view = dense.new_empty((cols, rounded))[:, :args.width]
+            view.copy_(dense)
+            return view
+
+        for alignment in (16, 32):
+            pitched[alignment] = make_pitched(alignment)
+            start_copy, end_copy = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+            torch.cuda.synchronize()
+            start_copy.record()
+            for _ in range(12):
+                make_pitched(alignment)
+            end_copy.record()
+            end_copy.synchronize()
+            copy_us[alignment] = start_copy.elapsed_time(end_copy) * 1000 / 12
+        for name, (pitch, warps, tile) in pitch_configs.items():
+            methods[name] = lambda pitch=pitch, warps=warps, tile=tile: hybrid_spmm(
+                offsets, columns, values, pitched[pitch], fill_plan, num_warps=warps, block_n=tile,
+            )
+        methods["pitch16-copy-w4-n32"] = lambda: hybrid_spmm(
+            offsets, columns, values, make_pitched(16), fill_plan, num_warps=4, block_n=32,
+        )
     expected = methods["torch-csr"]()
     max_error = {}
     for name, method in methods.items():
@@ -156,6 +188,11 @@ def main():
             "empty_rows": fill_plan.empty_rows.numel(), "active_residual_rows": fill_plan.residual.numel(),
             "bytes": sum(t.numel() * t.element_size() for t in fill_plan), "prepare_us": fill_prepare_us,
         } if fill_plan is not None else None,
+        "dense_pitch": {
+            alignment: {"stride": tensor.stride(0), "bytes": tensor.untyped_storage().nbytes(),
+                        "copy_batch_us_per_call": copy_us[alignment]}
+            for alignment, tensor in pitched.items()
+        },
         "profile": args.profile, "graph_profile": args.graph_profile,
     }, indent=2) + "\n")
     if args.profile:

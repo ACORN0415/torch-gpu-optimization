@@ -165,7 +165,7 @@ def prepare_spmm_weights(offsets, values, plan):
 def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                   residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None, COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False,
                   ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False,
-                  empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64):
+                  empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64, DENSE_STRIDE: tl.constexpr = 0):
     pid = tl.program_id(0)
     if ONLY_TILES or (not ONLY_RESIDUAL and pid < tile_count):
         dense_tile = pid.to(tl.int64)
@@ -187,7 +187,7 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                 row_start = tl.load(offsets + out_row, (out_row >= 0) & (out_row < M), 0).to(tl.int64)
                 edge = row_start[:, None] + edge
             a = tl.load(values + edge, valid, 0)
-        b = tl.load(dense + col[:, None] * N + n[None, :],
+        b = tl.load(dense + col[:, None] * DENSE_STRIDE + n[None, :],
                     (col[:, None] >= 0) & (n[None, :] < N), 0)
         result = tl.dot(a, b)
         tl.store(out + out_row[:, None] * N + n[None, :], result,
@@ -199,7 +199,7 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
             _store_spmm_zeros(fill, out, empty_rows, empty_count, N, 16, BLOCK_N)
         else:
             tile = index * tl.cdiv(N, BLOCK_N) + tl.program_id(1)
-            _compute_spmm_tile(tile, offsets, cols, values, dense, out, None, residual, N,
+            _compute_spmm_tile(tile, offsets, cols, values, dense, out, None, residual, DENSE_STRIDE,
                                N, BLOCK_N, 8, 0, True)
 
 
@@ -211,13 +211,15 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     prepared plan, values and the prepared weights must represent the same
     fixed CSR values. Supplying residual_warps uses independent launches
     and warp counts for the two disjoint row groups. block_n controls
-    the output channel tile for all branches.
+    the output channel tile for all branches. Dense rows may have padding
+    between them, with contiguous channels. The result is contiguous.
     """
     if (dense.ndim != 2 or values.shape != columns.shape or columns.ndim != 1
             or offsets.ndim != 1 or not offsets.numel() or not dense.is_cuda
             or offsets.dtype != torch.int32 or columns.dtype != torch.int32
             or dense.dtype not in (torch.float16, torch.bfloat16) or values.dtype != dense.dtype
-            or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values, dense, *plan))
+            or dense.stride(1) != 1 or dense.stride(0) < dense.shape[1]
+            or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values, *plan))
             or plan.mapping.dtype not in (torch.int32, torch.int8, values.dtype)
             or any(t.dtype != torch.int32 for t in (plan.bases, plan.neighbors, plan.residual, plan.tile_rows, plan.empty_rows))):
         raise ValueError("Expected contiguous CUDA CSR inputs, low-precision operands and a matching plan")
@@ -249,16 +251,16 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
             if residual_warps is None:
                 _hybrid_spmm[(windows + residual + fill, channels)](
                     *operands, windows, *layout, empty_rows=empty_rows,
-                    empty_count=empty, residual_count=residual, BLOCK_N=block_n, num_warps=num_warps,
+                    empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), num_warps=num_warps,
                 )
             else:
                 if windows:
                     _hybrid_spmm[(windows, channels)](
-                        *operands, windows, *layout, ONLY_TILES=True, BLOCK_N=block_n, num_warps=num_warps,
+                        *operands, windows, *layout, ONLY_TILES=True, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), num_warps=num_warps,
                     )
                 if residual or fill:
                     _hybrid_spmm[(residual + fill, channels)](
                         *operands, 0, *layout, ONLY_RESIDUAL=True, empty_rows=empty_rows,
-                        empty_count=empty, residual_count=residual, BLOCK_N=block_n, num_warps=residual_warps,
+                        empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), num_warps=residual_warps,
                     )
     return result
