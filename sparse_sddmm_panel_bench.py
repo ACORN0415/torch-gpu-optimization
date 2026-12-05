@@ -103,6 +103,7 @@ def main():
     parser.add_argument("--minimum", type=int, default=128)
     parser.add_argument("--width", type=int, default=128)
     parser.add_argument("--out")
+    parser.add_argument("--methods", nargs="+")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--tail-sweep", action="store_true")
     mode.add_argument("--tail-geometry", action="store_true")
@@ -123,6 +124,8 @@ def main():
     names = launch_methods or (TAIL_METHODS if args.tail_sweep else METHODS)
     if args.profile and args.profile not in names:
         parser.error("select a profile method available in the chosen sweep")
+    if args.methods and (args.profile or not set(args.methods) <= set(names).union(("edge", "compact-edge"))):
+        parser.error("select timing methods available in the chosen sweep")
     if not 1 <= args.width <= 1024:
         parser.error("select a feature width between 1 and 1024")
     row_sweep = args.tail_rows or args.tail_selective
@@ -220,6 +223,8 @@ def main():
             torch.cuda.synchronize()
             profile(run, True)
             return
+        if args.methods:
+            calls = {method: calls[method] for method in args.methods}
 
         expected = reference(a, b, row_ids_gpu, cols_gpu)
         graphs, outputs, errors = {}, {}, {}
