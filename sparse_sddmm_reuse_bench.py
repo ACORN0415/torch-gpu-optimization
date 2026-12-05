@@ -9,7 +9,8 @@ from time import perf_counter
 import torch
 import triton
 
-from sparse_sddmm_hybrid import make_hybrid_plan, make_row_pairs, sampled_dot_hybrid
+from sparse_sddmm_hybrid import (make_column_groups, make_hybrid_plan, make_row_pairs,
+                                 sampled_dot_hybrid)
 from sparse_weight_residual_tune import capture, measure
 
 
@@ -20,6 +21,17 @@ def make_mask(size, pattern, seed):
     for block in range(groups):
         if pattern == "singleton":
             active = torch.tensor([block])
+        elif pattern == "query-stripe":
+            active = torch.arange(block, min(block + 8, groups)) if block % 8 == 0 else torch.empty(0, dtype=torch.long)
+        elif pattern == "key-stripe":
+            active = torch.tensor([block // 8 * 8])
+        elif pattern in ("query-rectangle", "key-rectangle"):
+            start = block // 16 * 16
+            if pattern == "key-rectangle":
+                active = torch.arange(start, min(start + 3, groups))
+            else:
+                stop = min(start + 16, groups) if block - start < 3 else start
+                active = torch.arange(start, stop)
         elif pattern == "band":
             active = (torch.arange(min(8, groups)) + block - 4) % groups
         else:
@@ -95,6 +107,30 @@ def check_edges():
             graph.replay()
             torch.testing.assert_close(out, -expected, atol=4e-5, rtol=4e-5)
 
+    # Rectangular and independently permuted operands exercise swapped bounds.
+    offsets, cols = make_mask(131, "uneven", 9)
+    diff = offsets.diff()
+    rows = torch.arange(131).repeat_interleave(diff).cuda()
+    cols = cols + 3
+    for kwargs in ({}, {"row_order": torch.arange(130, -1, -1, dtype=torch.int32),
+                        "col_order": torch.arange(136, -1, -1, dtype=torch.int32)}):
+        cpu_plan = make_hybrid_plan(offsets, cols, (131, 137), minimum=96, **kwargs)
+        cpu_groups = make_column_groups(cpu_plan, max_tiles=4)
+        assert set((cpu_groups.tile_ids >= 0).sum(1).tolist()) == {1, 2, 4}
+        assert cpu_plan.tail_rows.numel()
+        groups = cpu_groups.to("cuda")
+        plan = cpu_plan.to("cuda")
+        for dtype in (torch.float16, torch.bfloat16):
+            a = torch.randn(131, 73, device="cuda", dtype=dtype)
+            b = torch.randn(137, 73, device="cuda", dtype=dtype)
+            expected = reference(a, b, rows, cols.cuda())
+            fn = lambda: sampled_dot_hybrid(a, b, plan, key_groups=groups)
+            torch.testing.assert_close(fn(), expected, atol=4e-5, rtol=4e-5)
+            graph, out = capture(fn)
+            b.neg_()
+            graph.replay()
+            torch.testing.assert_close(out, -expected, atol=4e-5, rtol=4e-5)
+
 
 @torch.inference_mode()
 def main():
@@ -102,8 +138,12 @@ def main():
     parser.add_argument("--out")
     parser.add_argument("--size", type=int, default=4096)
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--profile", choices=("independent", "paired", "quad"))
+    parser.add_argument("--profile", choices=("independent", "paired", "quad", "key-quad"))
     parser.add_argument("--quads", action="store_true")
+    parser.add_argument("--columns", action="store_true")
+    patterns = ("band", "key-stripe", "query-stripe", "key-rectangle", "query-rectangle")
+    parser.add_argument("--profile-pattern", choices=patterns, default="band")
+    parser.add_argument("--patterns", nargs="+", choices=(*patterns, "mixed", "uneven", "singleton"))
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None):
         parser.error("select exactly one of --out and --profile")
@@ -113,9 +153,13 @@ def main():
         check_edges()
     row_data = []
     order = random.Random(args.seed)
-    patterns = ("band",) if args.profile else ("singleton", "band", "mixed")
+    patterns = (args.profile_pattern,) if args.profile else ("singleton", "band", "mixed")
     if args.quads and not args.profile:
         patterns += ("uneven",)
+    if args.columns and not args.profile:
+        patterns = ("query-stripe", "key-stripe", "band", "uneven")
+    if args.patterns and not args.profile:
+        patterns = args.patterns
     for pattern in patterns:
         offsets, cols = make_mask(args.size, pattern, args.seed)
         cpu_plan = make_hybrid_plan(offsets, cols, (args.size, args.size))
@@ -126,13 +170,22 @@ def main():
         pairs = cpu_pairs.cuda()
         combined = (cpu_pairs[:, 1] >= 0).sum().item()
         quads = None
-        if args.quads or args.profile == "quad":
+        if args.quads or args.columns or args.profile == "quad":
             start = perf_counter()
             cpu_quads = make_row_pairs(cpu_plan, max_tiles=4)
             quad_build_us = (perf_counter() - start) * 1e6
             quads = cpu_quads.cuda()
             quad_count = (cpu_quads[:, 2] >= 0).sum().item()
             quad_pairs = (cpu_quads[:, 1] >= 0).sum().item() - quad_count
+        key_groups = None
+        if args.columns or args.profile == "key-quad":
+            start = perf_counter()
+            cpu_key_groups = make_column_groups(cpu_plan, max_tiles=4)
+            key_build_us = (perf_counter() - start) * 1e6
+            key_groups = cpu_key_groups.to("cuda")
+            key_ids = cpu_key_groups.tile_ids
+            key_quads = (key_ids[:, 2] >= 0).sum().item()
+            key_pairs = (key_ids[:, 1] >= 0).sum().item() - key_quads
         rows = torch.arange(args.size).repeat_interleave(offsets.diff()).cuda()
         gpu_cols = cols.cuda()
         for width in ((128,) if args.profile else (64, 128)):
@@ -143,6 +196,8 @@ def main():
             }
             if quads is not None:
                 methods["quad"] = lambda: sampled_dot_hybrid(a, b, plan, pairs=quads)
+            if key_groups is not None:
+                methods["key-quad"] = lambda: sampled_dot_hybrid(a, b, plan, key_groups=key_groups)
             if args.profile:
                 fn = methods[args.profile]
                 fn()
@@ -172,18 +227,20 @@ def main():
                 order.shuffle(names)
                 for name in names:
                     timings[name].append(measure(runners[name][0]))
+            schedules = {"independent": (None, 0, 0, 0), "paired": (pairs, pair_build_us, combined, 0)}
+            if quads is not None:
+                schedules["quad"] = (quads, quad_build_us, quad_pairs, quad_count)
+            if key_groups is not None:
+                schedules["key-quad"] = (key_groups.tile_ids, key_build_us, key_pairs, key_quads)
             for name in methods:
+                schedule, build_us, num_pairs, num_quads = schedules[name]
                 row_data.append(dict(size=args.size, seed=args.seed, pattern=pattern, width=width,
                                      method=name, samples=cols.numel(), tiles=plan.blocks.shape[0],
-                                     pairs=(quad_pairs if name == "quad" else combined if name == "paired" else 0),
-                                     tail=plan.tail_rows.numel(), plan_bytes=plan.nbytes,
-                                     quads=quad_count if name == "quad" else 0,
-                                     schedule_programs=(quads.shape[0] if name == "quad" else
-                                                        pairs.shape[0] if name == "paired" else plan.blocks.shape[0]),
-                                     pair_bytes=(quads.nbytes if name == "quad" else
-                                                 pairs.nbytes if name == "paired" else 0),
-                                     pair_build_us=(quad_build_us if name == "quad" else
-                                                    pair_build_us if name == "paired" else 0),
+                                     pairs=num_pairs, tail=plan.tail_rows.numel(), plan_bytes=plan.nbytes,
+                                     quads=num_quads,
+                                     schedule_programs=schedule.shape[0] if schedule is not None else plan.blocks.shape[0],
+                                     pair_bytes=schedule.nbytes if schedule is not None else 0,
+                                     pair_build_us=build_us,
                                      graph_us=statistics.median(timings[name]),
                                      rounds_us=" ".join(f"{v:.4f}" for v in timings[name]),
                                      gpu=torch.cuda.get_device_name(), torch=torch.__version__,
