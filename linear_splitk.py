@@ -426,6 +426,48 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     return output
 
 
+@torch.no_grad()
+def prepare_deep_splitk(a, weight, *, splits=None, pack_input=False, out=None):
+    """Bind small-M, long-K inference with aligned weights and reusable scratch.
+
+    Update activation values in place. Treat weights as fixed for the life of
+    the binding: unaligned weights are copied during preparation. If enabled,
+    activation packing copies fresh values inside each call. Shapes and layouts
+    stay fixed and every call overwrites the shared output and workspace.
+    Keep the binding alive until calls and graph replays complete. Order input
+    producers and output consumers with stream dependencies across streams.
+    """
+    if type(pack_input) is not bool:
+        raise ValueError("Expected a boolean pack_input setting")
+    if out is not None and out.requires_grad:
+        raise ValueError("Expected an inference output without gradients")
+    m, n, k, output = _validate(a, weight, 32, 64, out, allow_input_pitch=True,
+                                allow_weight_pitch=True, allow_output_pitch=True)
+    device = a.device
+    settings = deep_splitk_config(m, n, k, torch.cuda.get_device_properties(device).multi_processor_count)
+    if splits is None:
+        splits = settings["splits"]
+    if type(splits) is not int or splits not in (1, 2, 4, 8, 16, 32, 64, 128):
+        raise ValueError("Expected a power-of-two split count between 1 and 128")
+    settings["splits"] = splits
+    a, weight, bound_output = a.detach(), weight.detach(), output.detach()
+    packed_weight = pack_linear_rows(weight)
+    packed_a = pack_linear_rows(a) if pack_input else a
+    workspace = None
+    if splits > 1:
+        blocks = triton.cdiv(k, settings["tile_k"])
+        active = triton.cdiv(blocks, triton.cdiv(blocks, splits))
+        workspace = a.new_empty((active, m, n), dtype=torch.float32)
+
+    def run():
+        if packed_a is not a:
+            packed_a.copy_(a)
+        linear_splitk(packed_a, packed_weight, full_k=True, workspace=workspace, out=bound_output, **settings)
+        return output
+
+    return run
+
+
 def _compact_tail_span(m, n, prefix, tile_n, tile_m=16):
     row, col = divmod(prefix, triton.cdiv(n, tile_n))
     remaining_rows = m - row * tile_m
