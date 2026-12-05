@@ -48,10 +48,10 @@ def check_replay(fn, q, k, v, offsets, cols, *, logits=False):
     v.mul_(2)
 
 
-def check_reordered_grid(q, k, v, plan, schedule, cutoff):
+def check_reordered_grid(q, k, v, plan, schedule, cutoff, placement, *, short_qk_tile=None):
     identity = partial(sampled_csr_attention_hybrid, q, k, v, plan,
-                       single_launch=True, remainder_schedule=schedule)
-    reordered = partial(identity, heavy_first_degree=cutoff)
+                       single_launch=True, remainder_schedule=schedule, short_qk_tile=short_qk_tile)
+    reordered = partial(identity, heavy_first_degree=cutoff, heavy_placement=placement)
     torch.testing.assert_close(reordered().view(torch.int32), identity().view(torch.int32), atol=0, rtol=0)
     graph, output = capture(reordered)
     q.neg_()
@@ -146,17 +146,34 @@ def main():
                       single_launch=one_grid)
         check_replay(run, long_q, long_k, long_v, limit_offsets.cuda(), limit_cols.cuda())
     for cutoff in (128, 256):
-        check_reordered_grid(q, k, values, window, 'auto', cutoff)
-        check_reordered_grid(long_q, long_k, long_v, limit_plan, 'auto', cutoff)
-        check_reordered_grid(long_q, long_k, long_v, long_plan, 'online', cutoff)
-        check_reordered_grid(long_q, long_k, long_v, long_plan, 'whole', cutoff)
+        for placement in ('front', 'after-windows', 'interleave'):
+            check_reordered_grid(q, k, values, window, 'auto', cutoff, placement)
+            check_reordered_grid(long_q, long_k, long_v, limit_plan, 'auto', cutoff, placement)
+            check_reordered_grid(long_q, long_k, long_v, long_plan, 'online', cutoff, placement)
+            check_reordered_grid(long_q, long_k, long_v, long_plan, 'whole', cutoff, placement)
+    light_rows = [torch.arange(length, dtype=torch.int32) for length in (6, 5, 7, 4, 12, 3, 0, 0)]
+    heavy_rows = [torch.arange(257, dtype=torch.int32), torch.arange(128, 385, dtype=torch.int32)]
+    window_cols = [torch.arange(32, dtype=torch.int32)] * 16 + [torch.arange(32, 64, dtype=torch.int32)] * 16
+    grid_rows = window_cols + light_rows + heavy_rows + [torch.empty(0, dtype=torch.int32)] * 6
+    grid_offsets = torch.tensor((0, *(row.numel() for row in grid_rows)), dtype=torch.int32).cumsum(0, dtype=torch.int32)
+    grid_plan = make_attention_window_plan(grid_offsets, torch.cat(grid_rows), (len(grid_rows), 513)).to("cuda")
+    assert grid_plan.starts.numel() == 2 and grid_plan.buckets.max_degree == 257
+    assert sum(count for tile, _, count in grid_plan.buckets.bands if tile >= 256) == 2
+    assert sum(count for tile, _, count in grid_plan.buckets.bands if tile < 32) >= 6
+    grid_q = pitched(len(grid_rows), 33, 48, 2, torch.bfloat16)
+    for placement in ('front', 'after-windows', 'interleave'):
+        check_reordered_grid(grid_q, long_k, long_v, grid_plan, 'online', 256, placement, short_qk_tile=32)
     row_plan = make_row_buckets(offsets_cpu).to("cuda")
     invalid_q = torch.empty((33, 17), device="cuda", dtype=q.dtype).T
     wrong_device = window._replace(buckets=window.buckets._replace(row_ids=window.buckets.row_ids.cpu()))
     calls = [partial(sampled_csr_attention_hybrid, q, k, values, wrong_device, single_launch=True),
              partial(sampled_csr_attention_hybrid, q, k, values, window, remainder_schedule="invalid"),
              partial(sampled_csr_attention_hybrid, q, k, values, window, heavy_first_degree=128),
-             partial(sampled_csr_attention_hybrid, q, k, values, window, single_launch=True, heavy_first_degree=64)]
+             partial(sampled_csr_attention_hybrid, q, k, values, window, single_launch=True, heavy_first_degree=64),
+             partial(sampled_csr_attention_hybrid, q, k, values, window, single_launch=True,
+                     heavy_placement='after-windows'),
+             partial(sampled_csr_attention_hybrid, q, k, values, window, single_launch=True,
+                     heavy_first_degree=128, heavy_placement='unknown')]
     invalid_v = torch.empty((19, 32), device="cuda", dtype=values.dtype).T
     overlapping_v = values[:1].expand_as(values)
     for bad_q, bad_values in ((invalid_q, values), (q._neg_view(), values), (q, values._neg_view()),
@@ -169,7 +186,7 @@ def main():
         except ValueError:
             continue
         raise AssertionError("Incompatible attention input was accepted")
-    print("56 pitched attention and Graph cases, 8 reordered grid cases and 14 invalid input checks passed")
+    print("56 pitched attention and Graph cases, 27 reordered grid cases and 16 invalid input checks passed")
 
 
 if __name__ == "__main__":

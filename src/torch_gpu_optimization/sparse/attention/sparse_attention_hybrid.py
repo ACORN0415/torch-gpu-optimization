@@ -201,13 +201,26 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
                             BV: tl.constexpr, GROUPS: tl.constexpr, QK: tl.constexpr,
                             Q_PITCH: tl.constexpr, K_PITCH: tl.constexpr, PEEL_QK: tl.constexpr,
                             ONLINE: tl.constexpr, FULL_V: tl.constexpr, V_PITCH: tl.constexpr,
-                            HEAVY_COUNT: tl.constexpr, HEAVY_START: tl.constexpr, SHORT_F: tl.constexpr):
+                            HEAVY_COUNT: tl.constexpr, HEAVY_START: tl.constexpr, SHORT_F: tl.constexpr,
+                            HEAVY_PLACEMENT: tl.constexpr, INTERLEAVE_SHIFT: tl.constexpr):
     program = tl.program_id(0)
     if HEAVY_COUNT:
-        # Move the high-degree suffix ahead of the window and shorter CSR CTAs.
-        # Empty-row tiles keep their physical positions.
-        program = tl.where(program < HEAVY_COUNT, program + WINDOWS + HEAVY_START,
-                           tl.where(program < WINDOWS + active_grid, program - HEAVY_COUNT, program))
+        # A remap operates on active CTAs and leaves the empty-row suffix fixed.
+        active_end = WINDOWS + active_grid
+        if HEAVY_PLACEMENT == "interleave":
+            period: tl.constexpr = 1 << INTERLEAVE_SHIFT
+            batch = program >> INTERLEAVE_SHIFT
+            heavy = (program & (period - 1)) == period - 1
+            inserted = tl.where(heavy, WINDOWS + HEAVY_START + batch, program - batch)
+            program = tl.where(program < HEAVY_COUNT * period, inserted,
+                               tl.where(program < active_end, program - HEAVY_COUNT, program))
+        elif HEAVY_PLACEMENT == "after-windows":
+            reordered = tl.where(program < WINDOWS + HEAVY_COUNT,
+                                 program + HEAVY_START, program - HEAVY_COUNT)
+            program = tl.where((WINDOWS <= program) & (program < active_end), reordered, program)
+        else:
+            program = tl.where(program < HEAVY_COUNT, program + WINDOWS + HEAVY_START,
+                               tl.where(program < active_end, program - HEAVY_COUNT, program))
     if program < WINDOWS:
         for group in tl.static_range(len(GROUPS)):
             if ((program >= GROUPS[group][2])
@@ -228,7 +241,7 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
 def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                                  single_launch=False, remainder_warps=2, output_dtype=torch.float32,
                                  qk_tile=32, peel_qk=False, remainder_schedule="auto",
-                                 heavy_first_degree=None, short_qk_tile=None):
+                                 heavy_first_degree=None, short_qk_tile=None, heavy_placement="front"):
     """Run a window plan with finite BF16 features and FP32 accumulation.
 
     Store the final output directly in FP32 or BF16. Query, key and value
@@ -241,8 +254,10 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     limit it keeps the existing two-pass fallback. "online" streams rows
     longer than 32 edges. "whole" uses the whole-row schedule and fallback.
     heavy_first_degree moves residual bands at or above that padded degree
-    to the front of an eligible single mixed grid. short_qk_tile optionally
-    sets the feature tile for non-streaming SIMT rows in an online launch.
+    to the front of an eligible single mixed grid by default. heavy_placement
+    may place those bands after the Tensor Core windows or interleave them
+    at a power-of-two interval among other active CTAs. short_qk_tile sets
+    the feature tile for non-streaming SIMT rows in an online launch.
     """
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
@@ -270,6 +285,9 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         raise ValueError("Heavy-first scheduling requires a single mixed grid and a degree cutoff of 128 or 256")
     if short_qk_tile is not None and (type(short_qk_tile) is not int or short_qk_tile not in (16, 32, 64)):
         raise ValueError("Expected a short-row QK tile of 16, 32 or 64")
+    if (type(heavy_placement) is not str or heavy_placement not in ("front", "after-windows", "interleave")
+            or (heavy_first_degree is None and heavy_placement != "front")):
+        raise ValueError("Expected front, after-windows or interleave placement with a heavy-first degree")
     windows = plan.starts.numel()
     width = v.shape[1]
     shape = (q.shape[0], width)
@@ -301,6 +319,13 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                 row_ends.append(begin + count)
                 grid_ends.append(grid)
             heavy_count = grid - heavy_start if heavy_first_degree is not None else 0
+            placement = heavy_placement if heavy_count else "front"
+            interleave_shift = 0
+            if placement == "interleave":
+                light_count = windows + heavy_start
+                interleave_shift = (light_count // heavy_count + 1).bit_length() - 1
+                if not interleave_shift:
+                    placement = "front"
             empty_count = plan.empty_rows.numel()
             zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
             result = torch.empty(shape, device=q.device, dtype=output_dtype)
@@ -314,6 +339,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     online_edges, full_value_tile if online else 0, v.stride(0),
                     heavy_count, heavy_start if heavy_count else 0,
                     short_feature_tile if short_feature_tile != feature_tile else None,
+                    placement, interleave_shift,
                     num_warps=remainder_warps,
                 )
             return result

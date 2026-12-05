@@ -25,7 +25,13 @@ from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench im
 from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture
 
 
-CUTOFFS = {'identity': None, 'heavy-128': 128, 'heavy-256': 256}
+ORDERS = {
+    'identity': (None, 'front'),
+    'heavy-128': (128, 'front'),
+    'heavy-256': (256, 'front'),
+    'after-windows-256': (256, 'after-windows'),
+    'interleave-256': (256, 'interleave'),
+}
 
 
 def fixture(size, long_rows, degrees):
@@ -57,16 +63,16 @@ def benchmark(plan, sample, width, value_width, seed, warps, schedule, args):
         k.mul_(3)
 
     identity = partial(sampled_csr_attention_hybrid, q, k, v, plan, single_launch=True,
-                       remainder_warps=warps, remainder_schedule=schedule)
+                       remainder_warps=warps, remainder_schedule=schedule,
+                       qk_tile=args.qk_tile, short_qk_tile=args.short_qk_tile)
     expected = identity()
     assert torch.isfinite(expected).all().item()
     oracle = reference(q[selected], k, v, lengths, cols)[1]
     torch.testing.assert_close(expected[selected], oracle, atol=4e-5, rtol=5e-5)
     graphs, outputs, peaks = {}, {}, {}
-    for label, cutoff in CUTOFFS.items():
-        if args.profile and args.profile != label:
-            continue
-        run = partial(identity, heavy_first_degree=cutoff)
+    for label in ([args.profile] if args.profile else args.modes):
+        cutoff, placement = ORDERS[label]
+        run = partial(identity, heavy_first_degree=cutoff, heavy_placement=placement)
         torch.testing.assert_close(run().view(torch.int32), expected.view(torch.int32), atol=0, rtol=0)
         peaks[label] = peak_bytes(run)
         graphs[label], outputs[label] = capture(partial(repeat, run, 32))
@@ -93,7 +99,8 @@ def benchmark(plan, sample, width, value_width, seed, warps, schedule, args):
             timings[name].append(timed_replay(graphs[name], 32))
     for name, values in timings.items():
         yield dict(width=width, value_width=value_width, warps=warps, seed=seed, schedule=schedule,
-                   data=args.data, pitched=args.pitched, window_count=plan.starts.numel(),
+                   data=args.data, pitched=args.pitched, qk_tile=args.qk_tile, short_qk_tile=args.short_qk_tile,
+                   window_count=plan.starts.numel(),
                    window_edges=plan.covered_edges, max_remainder_degree=plan.buckets.max_degree,
                    remainder_edges=plan.remaining.numel(), empty_rows=plan.empty_rows.numel(),
                    bands=' '.join(f'{tile}:{count}' for tile, _, count in plan.buckets.bands),
@@ -117,9 +124,14 @@ def main():
     parser.add_argument('--schedules', choices=('auto', 'whole', 'online'), nargs='+', default=['online'])
     parser.add_argument('--data', choices=('random', 'equal', 'zero', 'peaked'), default='random')
     parser.add_argument('--pitched', action='store_true')
+    parser.add_argument('--qk-tile', type=int, choices=(16, 32, 64), default=32)
+    parser.add_argument('--short-qk-tile', type=int, choices=(16, 32, 64),
+                        help='QK tile for non-streaming SIMT rows when online attention is active')
     dest = parser.add_mutually_exclusive_group(required=True)
     dest.add_argument('--out', type=Path)
-    dest.add_argument('--profile', choices=tuple(CUTOFFS))
+    dest.add_argument('--profile', choices=tuple(ORDERS))
+    parser.add_argument('--modes', choices=tuple(ORDERS), nargs='+',
+                        default=['identity', 'heavy-128', 'heavy-256'])
     args = parser.parse_args()
     if not args.matrices and not args.synthetic:
         parser.error('Choose at least one matrix or synthetic fixture')
