@@ -227,10 +227,10 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     qk_tile sets the Tensor Core dot's feature tile in the window branch.
     peel_qk masks only the final partial feature tile when both row strides
     are multiples of eight elements. Key validity is checked in every tile.
-    The auto remainder schedule streams rows when the largest padded degree
-    is at least 512 and its tile would contain at least 32,768 elements.
-    Select "whole" for the original
-    whole-row schedule and its oversized-tile fallback.
+    The auto remainder schedule streams rows at the whole-row tile limit
+    of 32,768 elements when the padded degree is at least 512. Above the
+    limit it keeps the existing two-pass fallback. "online" streams rows
+    longer than 32 edges. "whole" uses the whole-row schedule and fallback.
     """
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
@@ -250,8 +250,8 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         raise ValueError("Expected a Tensor Core QK tile of 16, 32 or 64")
     if type(peel_qk) is not bool:
         raise ValueError("Expected a boolean peel_qk option")
-    if type(remainder_schedule) is not str or remainder_schedule not in ("auto", "whole"):
-        raise ValueError("Expected an auto or whole-row remainder schedule")
+    if type(remainder_schedule) is not str or remainder_schedule not in ("auto", "whole", "online"):
+        raise ValueError("Expected an auto, whole or online remainder schedule")
     windows = plan.starts.numel()
     width = v.shape[1]
     shape = (q.shape[0], width)
@@ -261,14 +261,14 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     full_value_tile = triton.next_power_of_2(width)
     value_tile = min(64, full_value_tile)
     max_tile = triton.next_power_of_2(max(1, plan.buckets.max_degree))
-    online = (remainder_schedule == "auto" and max_tile >= 512
-              and max_tile * max(feature_tile, value_tile) >= 32768)
+    whole_elements = max_tile * max(feature_tile, value_tile)
+    online = ((remainder_schedule == "online" and max_tile > 32)
+              or (remainder_schedule == "auto" and max_tile >= 512 and whole_elements == 32768))
     online_edges = 32 if online else 0
     if online:
         feature_tile = min(16, feature_tile)
     if single_launch and windows and (needs_remainder or len(plan.tile_groups) > 1):
-        padded_elements = (online_edges * max(feature_tile, full_value_tile) if online
-                           else max_tile * max(feature_tile, value_tile))
+        padded_elements = online_edges * max(feature_tile, full_value_tile) if online else whole_elements
         if padded_elements <= 32768:
             limit = min(32, 32768 // (4 * max(feature_tile, value_tile)))
             tiles, row_ends, grid_ends = [], [], []

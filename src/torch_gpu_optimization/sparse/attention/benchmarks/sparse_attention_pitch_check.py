@@ -113,11 +113,21 @@ def main():
     long_q = pitched(18, 33, 48, 2, torch.bfloat16)
     long_k = pitched(513, 33, 64, 3, torch.bfloat16)
     long_v = torch.randn(513, 19, device="cuda", dtype=torch.bfloat16)
-    for schedule in ("auto", "whole"):
+    for schedule in ("auto", "whole", "online"):
         for one_grid in (False, True):
             run = partial(sampled_csr_attention_hybrid, long_q, long_k, long_v, long_plan,
                           single_launch=one_grid, remainder_schedule=schedule)
             check_replay(run, long_q, long_k, long_v, long_offsets.cuda(), long_cols.cuda())
+    limit_lengths = long_lengths.clone()
+    limit_lengths[16] = 504
+    limit_offsets = torch.cat((limit_lengths.new_zeros(1), limit_lengths.cumsum(0, dtype=torch.int32)))
+    limit_cols = long_cols[:int(limit_offsets[-1])]
+    limit_plan = make_attention_window_plan(limit_offsets, limit_cols, (18, 513)).to("cuda")
+    assert limit_plan.buckets.max_degree == 504
+    for one_grid in (False, True):
+        run = partial(sampled_csr_attention_hybrid, long_q, long_k, long_v, limit_plan,
+                      single_launch=one_grid)
+        check_replay(run, long_q, long_k, long_v, limit_offsets.cuda(), limit_cols.cuda())
     row_plan = make_row_buckets(offsets_cpu).to("cuda")
     invalid_q = torch.empty((33, 17), device="cuda", dtype=q.dtype).T
     wrong_device = window._replace(buckets=window.buckets._replace(row_ids=window.buckets.row_ids.cpu()))
@@ -132,7 +142,7 @@ def main():
         except ValueError:
             continue
         raise AssertionError("Incompatible attention input was accepted")
-    print("52 pitched attention and Graph cases passed, plus 8 invalid input checks")
+    print("56 pitched attention and Graph cases passed, plus 8 invalid input checks")
 
 
 if __name__ == "__main__":

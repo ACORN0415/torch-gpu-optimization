@@ -24,7 +24,7 @@ from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench im
 from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture
 
 
-SCHEDULES = ("whole", "auto")
+SCHEDULES = ("whole", "auto", "online")
 
 
 def long_row_fixture(size, degree):
@@ -62,7 +62,7 @@ def record_condition(plan, sample, width, value_width, seed, mixed, args, rng):
     def expected():
         return reference(q[selected], k, v, lengths, cols)[1]
 
-    schedules = (args.cold or args.profile,) if args.cold or args.profile else SCHEDULES
+    schedules = (args.cold or args.profile,) if args.cold or args.profile else args.schedules
     graphs, outputs, elapsed, allocator_peaks = {}, {}, {}, {}
     first_reference = expected()
     for schedule in schedules:
@@ -126,6 +126,7 @@ def main():
     parser.add_argument("--minimum", type=int, default=96)
     parser.add_argument("--dispatch", choices=("both", "mixed", "split"), default="split")
     parser.add_argument("--pitched", action="store_true")
+    parser.add_argument("--schedules", choices=SCHEDULES, nargs="+", default=SCHEDULES)
     parser.add_argument("--cold", choices=SCHEDULES)
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--out", type=Path)
