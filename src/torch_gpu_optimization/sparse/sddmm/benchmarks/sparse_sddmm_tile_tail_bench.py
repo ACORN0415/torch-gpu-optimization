@@ -39,13 +39,13 @@ def wide_reference(a, b, rows, cols):
     return torch.cat(dots), torch.cat(magnitudes)
 
 
-def check_output(actual, expected, magnitudes):
+def check_output(actual, expected, magnitudes, *, max_scaled_error=8.0):
     # Scale the absolute error by the sum of product magnitudes so that
     # cancellation does not imply a near-zero tolerance for a dot.
     eps = torch.finfo(torch.float32).eps
     error = (actual.double() - expected).abs()
     normalized = error / torch.where(magnitudes > 0, magnitudes * eps, 1.0)
-    limit = (magnitudes > 0).to(normalized.dtype) * 8.0
+    limit = (magnitudes > 0).to(normalized.dtype) * max_scaled_error
     torch.testing.assert_close(torch.maximum(normalized, limit), limit, rtol=0, atol=0)
     if not error.numel():
         return 0.0, 0.0

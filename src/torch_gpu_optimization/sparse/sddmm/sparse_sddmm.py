@@ -36,8 +36,9 @@ def _sum_sampled_features(a, b, row, col, edge_valid, features, K: tl.constexpr,
 def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr,
                  destinations=None, row_bases=None, column_high_bits=None, ROW_GROUP: tl.constexpr = None,
                  SUFFIX: tl.constexpr = 0, A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None,
-                 edge_indices=None, program_offset=0, destination_bases=None):
+                 edge_indices=None, program_offset=0, destination_bases=None, scale_a=None, scale_b=None):
     tl.static_assert(edge_indices is None or column_high_bits is None)
+    tl.static_assert((scale_a is None) == (scale_b is None))
     a_pitch: tl.constexpr = K if A_PITCH is None else A_PITCH
     b_pitch: tl.constexpr = K if B_PITCH is None else B_PITCH
     program = tl.program_id(0) - program_offset
@@ -61,6 +62,10 @@ def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F
     value = _sum_sampled_features(a, b, row, col, edge_valid, tl.arange(0, F), K, a_pitch, b_pitch)
     if SUFFIX:
         value += _sum_sampled_features(a, b, row, col, edge_valid, F + tl.arange(0, SUFFIX), K, a_pitch, b_pitch)
+    if scale_a is not None:
+        left_scale = tl.load(scale_a + row, edge_valid, 0)
+        right_scale = tl.load(scale_b + col, edge_valid, 0)
+        value *= left_scale * right_scale
     dst = _tail_destination(destinations, edge, edge_valid, destination_bases)
     tl.store(out + dst, value, edge_valid)
 

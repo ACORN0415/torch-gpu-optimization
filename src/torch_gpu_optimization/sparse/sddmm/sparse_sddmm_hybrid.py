@@ -629,8 +629,10 @@ def _segment_dot(keys, col, valid_edge, query, features, K: tl.constexpr, B_PITC
 def _sampled_dot_row_segments(a, b, cols, segments, out, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr,
                               SUFFIX: tl.constexpr, A_PITCH: tl.constexpr, B_PITCH: tl.constexpr,
                               destinations=None, GAPPED: tl.constexpr = False, program_offset=0,
-                              destination_bases=None, destination_origin=0, segment_destinations=None):
+                              destination_bases=None, destination_origin=0, segment_destinations=None,
+                              scale_a=None, scale_b=None):
     tl.static_assert(not GAPPED or segment_destinations is None)
+    tl.static_assert((scale_a is None) == (scale_b is None))
     pid = (tl.program_id(0) - program_offset).to(tl.int64)
     stride: tl.constexpr = 3 if GAPPED or segment_destinations is not None else 2
     descriptor = segments + pid * stride
@@ -643,6 +645,8 @@ def _sampled_dot_row_segments(a, b, cols, segments, out, K: tl.constexpr, E: tl.
         destination_bases += (tl.cast(destination_origin, tl.int64) + TAIL_DESTINATION_GROUP - 1) >> TAIL_DESTINATION_LOG2
     features = tl.arange(0, F)
     query = tl.load(a + row * A_PITCH + features, features < K, 0).to(tl.float32)
+    if scale_a is not None:
+        query_scale = tl.load(scale_a + row)
     if SUFFIX:
         suffix_features = F + tl.arange(0, SUFFIX)
         suffix_query = tl.load(a + row * A_PITCH + suffix_features, suffix_features < K, 0).to(tl.float32)
@@ -653,6 +657,8 @@ def _sampled_dot_row_segments(a, b, cols, segments, out, K: tl.constexpr, E: tl.
         value = _segment_dot(b, col, valid_edge, query, features, K, B_PITCH)
         if SUFFIX:
             value += _segment_dot(b, col, valid_edge, suffix_query, suffix_features, K, B_PITCH)
+        if scale_a is not None:
+            value *= query_scale * tl.load(scale_b + col, valid_edge, 0)
         if segment_destinations is not None:
             delta = tl.load(segment_destinations + (edge - destination_origin), valid_edge, 0).to(tl.int64)
             dst = segment_base + delta
