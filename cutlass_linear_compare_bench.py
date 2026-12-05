@@ -37,6 +37,17 @@ TAIL_OPTIONS = {
 DEEP_K_SHAPES = ((1, 64, 131072), (1, 192, 65536), (4, 384, 32768),
                  (16, 1536, 16384), (16, 2048, 4096))
 DEEP_K_SPLITS = (8, 16, 32, 64, 128)
+NARROW_SHAPES = (*DEEP_K_SHAPES, (1, 128, 98304), (8, 768, 24576))
+NARROW_STUDY_OPTIONS = {
+    f"triton-narrow-{tile_n}-{tile_k}-{splits}": (tile_n, tile_k, splits)
+    for tile_n in (16, 32)
+    for tile_k in (32, 64)
+    for splits in (4, 8, 16, 32, 64)
+}
+NARROW_STUDY_OPTIONS.update({
+    f"triton-wide-k64-{splits}": (64, 64, splits)
+    for splits in (4, *DEEP_K_SPLITS)
+})
 CUTLASS_METHODS = tuple(
     f"cutlass-{schedule}-{tile}"
     for tile in (128, 64)
@@ -96,14 +107,15 @@ def main():
     parser.add_argument("--library", required=True)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out")
-    parser.add_argument("--case", type=int, choices=range(len(SHAPES)))
+    parser.add_argument("--case", type=int)
     parser.add_argument("--profile", choices=("torch", *TRITON_METHODS, *CUTLASS_METHODS,
                                               *STREAM_OPTIONS, *TAIL_OPTIONS, *DEEP_K_CUTLASS,
-                                              *DEEP_K_STREAM, *DEEP_K_TRITON_SPLIT))
+                                              *DEEP_K_STREAM, *DEEP_K_TRITON_SPLIT, *NARROW_STUDY_OPTIONS))
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--stream-tiles", action="store_true")
     study.add_argument("--tail-tiles", action="store_true")
     study.add_argument("--deep-k", action="store_true")
+    study.add_argument("--deep-k-narrow", action="store_true")
     args = parser.parse_args()
     if args.profile is not None:
         if args.case is None or args.out is not None:
@@ -114,8 +126,11 @@ def main():
         parser.error("the selected profile requires --stream-tiles")
     if args.profile in TAIL_OPTIONS and not args.tail_tiles:
         parser.error("the selected profile requires --tail-tiles")
-    if args.profile in (*DEEP_K_CUTLASS, *DEEP_K_STREAM, *DEEP_K_TRITON_SPLIT) and not args.deep_k:
-        parser.error("the selected profile requires --deep-k")
+    deep_k = args.deep_k or args.deep_k_narrow
+    if args.profile in (*DEEP_K_CUTLASS, *DEEP_K_STREAM, *DEEP_K_TRITON_SPLIT) and not deep_k:
+        parser.error("the selected profile requires --deep-k or --deep-k-narrow")
+    if args.profile in NARROW_STUDY_OPTIONS and not args.deep_k_narrow:
+        parser.error("the selected profile requires --deep-k-narrow")
     torch.manual_seed(args.seed)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     rng = random.Random(args.seed)
@@ -124,9 +139,9 @@ def main():
     shapes = STREAM_SHAPES if args.stream_tiles else SHAPES
     if args.tail_tiles:
         shapes = TAIL_SHAPES
-    if args.deep_k:
-        shapes = DEEP_K_SHAPES
-    if args.case is not None and args.case >= len(shapes):
+    if deep_k:
+        shapes = NARROW_SHAPES if args.deep_k_narrow else DEEP_K_SHAPES
+    if args.case is not None and not 0 <= args.case < len(shapes):
         parser.error("--case is out of range for the selected study")
     if args.case is not None:
         shapes = (shapes[args.case],)
@@ -164,7 +179,7 @@ def main():
                     splits * 4 * _compact_tail_span(m, n, prefix * wave_size, 64, tile_m)
                     if tail and k > 32 else 0
                 )
-        if args.deep_k:
+        if deep_k:
             for name, splits in DEEP_K_TRITON_SPLIT.items():
                 entries[name] = partial(linear_splitk, a, w, splits=splits, compact_splits=True, out=out)
                 workspaces[name] = splits * m * n * 4
@@ -176,12 +191,19 @@ def main():
                 workspaces[name] = compact_bytes if compact else (
                     workers * 2 * 16 * 64 * 4 if compact_bytes else 0
                 )
+        if args.deep_k_narrow:
+            for name, (tile_n, tile_k, splits) in NARROW_STUDY_OPTIONS.items():
+                entries[name] = partial(linear_splitk, a, w, splits=splits, tile_n=tile_n,
+                                        tile_k=tile_k, compact_splits=True, out=out)
+                blocks = math.ceil(k / tile_k)
+                active = math.ceil(blocks / math.ceil(blocks / splits))
+                workspaces[name] = active * m * n * 4
         statuses = {name: 0 for name in entries}
         plans = []
         graphs = {}
         try:
             native_methods = {name: (method, 4) for method, name in enumerate(CUTLASS_METHODS)}
-            if args.deep_k:
+            if deep_k:
                 native_methods.update(DEEP_K_CUTLASS)
             for name, (method, splits) in native_methods.items():
                 plan, status = cutlass.create(method, a, w, out, splits)
