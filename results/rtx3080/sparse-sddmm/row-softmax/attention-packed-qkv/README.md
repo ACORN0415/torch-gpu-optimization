@@ -45,3 +45,5 @@ Nsight Systems captured 128 calls per mode for the 2,048-row synthetic mixed cas
 [Synthetic timings](synthetic.csv) · [Public timings](public.csv) · [Environment](environment.txt) · [Separate profile](separate-qkv-kernel.csv) · [All-copy profile](packed-qkv-copy-kernel.csv) · [V-copy profile](packed-qkv-copy-v-kernel.csv) · [Direct profile](packed-qkv-direct-kernel.csv)
 
 The width-79, value-width-65 synthetic case was repeated in three independent processes using both seeds and both launch layouts. Direct consumption won all 12 V-only copy pairs. The earlier seed-57 mixed regression did not recur. In the three repeats the V-copy mode measured 22.67–22.70 µs and direct consumption measured 20.70–20.82 µs. [Repeat 1](repeat-1.csv) · [Repeat 2](repeat-2.csv) · [Repeat 3](repeat-3.csv)
+
+[QKV alignment and BF16 precision follow-up](alignment/) · [한국어](alignment/README.ko.md)

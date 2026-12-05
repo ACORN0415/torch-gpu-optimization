@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+51.5,630380,128,4924.8,4928.0,4832,5248,42.7,ampere_bf16_s16816gemm_bf16_64x64_ldg8_f2f_stages_64x5_nn
+48.5,594761,128,4646.6,4640.0,4576,5313,69.7,_attention_window_mixed

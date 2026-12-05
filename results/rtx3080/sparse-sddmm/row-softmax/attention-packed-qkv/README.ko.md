@@ -35,3 +35,5 @@ Nsight Systems는 QK 폭 79, V 폭 65인 2,048행 합성 혼합 입력에서 경
 [합성 입력](synthetic.csv) · [공개 행렬](public.csv) · [실행 환경](environment.txt) · [분리 프로파일](separate-qkv-kernel.csv) · [모두 복사 프로파일](packed-qkv-copy-kernel.csv) · [V 복사 프로파일](packed-qkv-copy-v-kernel.csv) · [직접 읽기 프로파일](packed-qkv-direct-kernel.csv)
 
 QK 폭 79, V 폭 65의 합성 입력을 프로세스 세 개에서 따로 실행했습니다. 각 프로세스에서 두 시드와 두 실행 구성을 비교했고 V만 복사하는 경로 대비 직접 읽기가 12건 모두 빨랐습니다. 앞서 느렸던 시드 57 혼합 경로의 반복 측정은 V 복사 22.67–22.70µs, 직접 읽기 20.70–20.82µs였습니다. [반복 1](repeat-1.csv) · [반복 2](repeat-2.csv) · [반복 3](repeat-3.csv)
+
+[QKV 정렬과 BF16 정밀도 후속 검증](alignment/README.ko.md) · [English](alignment/)
