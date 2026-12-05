@@ -36,3 +36,5 @@
 [환경과 재현 명령](README.md#reproduce) · [시드 1](seed-1.csv) · [시드 2](seed-2.csv) · [시드 3](seed-3.csv) · [준비 시간](setup.csv)
 
 [가중치 행 간격과 직전 실행 영향 분석](pitch-stability/README.ko.md)
+
+[CUTLASS 소스와 Triton 분할 경계 실측](source-comparison/README.ko.md)
