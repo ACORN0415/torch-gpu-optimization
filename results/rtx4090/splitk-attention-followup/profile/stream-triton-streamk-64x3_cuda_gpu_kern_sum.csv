@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+90.4,773278,32,24164.9,23936.0,23745,30399,1162.3,_streamk_partial
+9.6,82110,32,2565.9,2560.0,2528,3168,111.0,_streamk_reduce

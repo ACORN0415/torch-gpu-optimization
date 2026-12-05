@@ -1,0 +1,4 @@
+method,max_abs,peak_tensor_bytes
+hybrid-window-qk16,9.894371032714844e-06,1097728
+hybrid-window-qk32,9.894371032714844e-06,1097728
+hybrid-window-qk64,9.894371032714844e-06,1097728
