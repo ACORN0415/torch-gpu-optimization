@@ -27,3 +27,5 @@
 1 × 64 × 131,072의 부분합 생성·합산 커널 중앙값은 Triton Split-K에서 27.41·2.85 µs, CUTLASS Split-K에서 31.57·5.47 µs였습니다. Triton Stream-K의 두 커널은 각각 29.39·21.11 µs였고, CUTLASS Stream-K는 단일 커널에서 44.26 µs였습니다. 16 × 1,536 × 16,384에서는 Triton Split-K의 두 커널이 76.31·2.30 µs, CUTLASS가 77.35·2.72 µs였습니다. 각 프로파일은 그래프 벤치마크와 별도로 Eager 호출 32회를 측정했습니다. [프로파일](profile/)
 
 [환경과 재현 명령](README.md#reproduce) · [시드 1](seed-1.csv) · [시드 2](seed-2.csv) · [시드 3](seed-3.csv)
+
+[좁은 출력 열 타일과 동일 K 타일 대조군](narrow-tiles/README.ko.md)
