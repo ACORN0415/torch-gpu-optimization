@@ -37,3 +37,5 @@ CUDA Graph latency in µs, median across three seeds.
 At 4096² (seed 1), weight storage is 32 MiB dense, 27.02 MiB for PyTorch split or fused int32, and 24.02 MiB for fused uint16. At RHS 128, incremental eager allocation drops from 3.50 MiB to 3.00 MiB; the dense baseline uses 1.00 MiB. At RHS 8 and 32 the measured incremental peak is unchanged because the structured call reaches the peak before the residual executes.
 
 At 4096² and RHS 32, Nsight Systems records six launches for PyTorch split and two for both fused variants. The median of the cuSPARSE residual computation alone is 191.06 µs. The fused residual with its output update takes 50.56 µs at int32 and 48.90 µs at uint16. Both fused variants pass exact representation parity across the sweep. Maximum relative L2 error against the rounded FP64 reference is about 0.00035 for the fused paths and 0.00038 for PyTorch split. Dense remains fastest in all six random-matrix comparisons.
+
+[Residual K and RHS tile tuning](tiles/)
