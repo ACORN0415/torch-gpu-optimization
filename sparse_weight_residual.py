@@ -45,17 +45,21 @@ class PreparedResidual:
     def nbytes(self):
         return self.offsets.nbytes + self.columns.nbytes + self.values.nbytes
 
-    def _add_to_fresh_output(self, x, out):
+    def _add_to_fresh_output(self, x, out, *, tile=(16, 32, 4)):
         """Update a fresh FP16 product with no internal overlap or aliases."""
         if (x.ndim != 2 or x.shape[0] != self.shape[1] or out.shape != (self.shape[0], x.shape[1])
                 or any(t.dtype != torch.float16 or t.device != self.values.device for t in (x, out))
                 or x.requires_grad or out.requires_grad):
             raise ValueError("Expected compatible same-device FP16 inference operands")
         if out.numel():
-            bn = min(32, triton.next_power_of_2(x.shape[1]))
+            bk, max_bn, warps = tile
+            if (bk not in (8, 16, 32, 64) or max_bn not in (8, 16, 32, 64, 128)
+                    or warps not in (1, 2, 4, 8)):
+                raise ValueError("Unsupported residual tile")
+            bn = min(max_bn, triton.next_power_of_2(x.shape[1]))
             with torch.cuda.device(x.device):
                 _add_residual[(self.shape[0], triton.cdiv(x.shape[1], bn))](
                     self.offsets, self.columns, self.values, x, out, x.shape[1],
-                    *x.stride(), *out.stride(), 16, bn, num_warps=4,
+                    *x.stride(), *out.stride(), bk, bn, num_warps=warps,
                 )
         return out
