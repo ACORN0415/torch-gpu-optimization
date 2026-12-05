@@ -7,6 +7,7 @@ import torch
 import triton
 import triton.language as tl
 
+from linear_splitk import _storage_alias
 from sparse_spmm import _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
 from sparse_spmm_packed import _packed_short_channel
 
@@ -276,7 +277,7 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
 
 
 def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64, small_tail=False, output_alignment=1, bias=None, relu=False,
-                output_dtype=torch.float32):
+                output_dtype=torch.float32, out=None):
     """Multiply finite low-precision operands with FP32 output.
 
     Supply the unmodified plan prepared from these CSR indices. Columns
@@ -292,6 +293,7 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     before the optional ReLU, including on empty rows. FP16 and BF16
     output options round only on store after FP32 accumulation.
     A plan from pack_spmm_residual_rows groups short residual rows into CTAs.
+    Optional out has the requested output alignment and does not alias inputs.
     """
     packed_residual = plan if isinstance(plan, PackedResidualSpMM) else None
     if packed_residual is not None:
@@ -340,9 +342,19 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
             packing = dict(short_count=short_count, packed_ctas=packed_ctas,
                            PACK_ROWS=rows_per_cta, MAX_SHORT=max_short)
     out_stride = triton.cdiv(width, output_alignment) * output_alignment
-    result = torch.empty((rows, out_stride), dtype=output_dtype, device=dense.device)
-    if out_stride != width:
-        result = result[:, :width]
+    if out is None:
+        result = torch.empty((rows, out_stride), dtype=output_dtype, device=dense.device)
+        if out_stride != width:
+            result = result[:, :width]
+    else:
+        inputs = (offsets, columns, values, dense, *plan, bias)
+        if (out.shape != (rows, width) or out.dtype != output_dtype or out.device != dense.device
+                or out.requires_grad
+                or (out.numel() and ((rows > 1 and out.stride(0) != out_stride)
+                                     or (width > 1 and out.stride(1) != 1)))
+                or any(x is not None and _storage_alias(out, x) for x in inputs)):
+            raise ValueError("Expected a non-aliasing hybrid SpMM output with the requested stride")
+        result = out
     if result.numel():
         channels = triton.cdiv(width, block_n)
         tail = width % block_n

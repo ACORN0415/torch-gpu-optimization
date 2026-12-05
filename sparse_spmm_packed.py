@@ -6,6 +6,7 @@ import torch
 import triton
 import triton.language as tl
 
+from linear_splitk import _storage_alias
 from sparse_spmm import _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
 
 
@@ -86,10 +87,11 @@ def _packed_csr_spmm(row_ptr, cols, values, dense, out, rows, short_count, long_
 
 
 def packed_csr_spmm(offsets, columns, values, dense, plan, *, rows_per_cta=4, block_n=32,
-                    num_warps=2, output_dtype=torch.float32):
+                    num_warps=2, output_dtype=torch.float32, out=None):
     """Multiply with FP32 accumulation and a plan from the same CSR offsets.
 
     Columns and plan contents are trusted. Refresh the plan if offsets change.
+    Optional out is a contiguous non-aliasing output tensor.
     """
     if (offsets.ndim != 1 or not offsets.numel() or columns.ndim != 1
             or columns.shape != values.shape or dense.ndim != 2 or not dense.is_cuda
@@ -111,7 +113,12 @@ def packed_csr_spmm(offsets, columns, values, dense, plan, *, rows_per_cta=4, bl
         raise ValueError("Unsupported SpMM packed tile or warp count")
     if output_dtype not in (torch.float32, torch.float16, torch.bfloat16):
         raise ValueError("Expected FP32, FP16 or BF16 SpMM output")
-    out = dense.new_empty((rows, width), dtype=output_dtype)
+    if out is None:
+        out = dense.new_empty((rows, width), dtype=output_dtype)
+    elif (out.shape != (rows, width) or out.dtype != output_dtype or out.device != dense.device
+          or not out.is_contiguous() or out.requires_grad
+          or any(_storage_alias(out, x) for x in (offsets, columns, values, dense, plan.row_ids))):
+        raise ValueError("Expected a contiguous non-aliasing SpMM output")
     if out.numel():
         empty = rows - plan.short_count - plan.long_count
         columns_per_row = triton.cdiv(width, block_n)
