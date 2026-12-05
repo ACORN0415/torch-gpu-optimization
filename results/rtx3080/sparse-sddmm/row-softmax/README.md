@@ -64,3 +64,5 @@ python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_
 [Tensor Core attention for compact dense windows](attention-tensor-windows/)
 
 [Direct pitched Q/K input for CSR attention](attention-pitched-qk/)
+
+[Online scheduling at the long-row CSR attention tile boundary](attention-long-schedule/) · [한국어](attention-long-schedule/README.ko.md)

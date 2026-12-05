@@ -1,0 +1,2 @@
+matrix,width,value_width,seed,mixed,q_pitch,k_pitch,mode,sample_rows,sampled_max_degree,max_remainder_degree,window_edges,simt_edges,first_call_ms,cold_process,peak_bytes,graph_us,samples_us
+synthetic-2048-degree-504,33,32,101,True,96,96,auto,72,504,504,32768,19101,1260.7990789983887,False,262144,47.200001776218414,63.74350 47.20000 47.21600 39.93600 47.18400 47.32800 47.00800 52.24000 46.96000

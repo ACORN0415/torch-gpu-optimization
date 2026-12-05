@@ -1,0 +1,10 @@
+9e095c002aa916dee1f879f1e65eec290ec65cc1
+2.14.1+cu126 12.6 3.8.0
+name, driver_version, memory.total [MiB]
+NVIDIA GeForce RTX 3080, 610.88, 10240 MiB
+NVIDIA Nsight Systems version 2025.5.2.266-255236693005v0
+51bf1e2cace269b884481a8502474efa67c0fd01d998ff7f5a154d7d3e527f27  results/local/spmm-matrices/ca-AstroPh.txt.gz
+7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc  results/local/spmm-matrices/wiki-Vote.txt.gz
+4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f  results/local/spmm-matrices/email-Eu-core.txt.gz
+70657d5cab62f2947e861842013aff43e380bd37205701978016e30412d054e6  results/local/spmm-matrices/bcsstk17.tar.gz
+a254442cdf5d684712578b630c2e0d7543518ab154ef2341cabb607572ce7230  results/local/spmm-matrices/ca-GrQc.txt.gz
