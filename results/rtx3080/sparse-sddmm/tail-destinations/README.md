@@ -39,3 +39,5 @@ done
 The GPU check covers flat, segmented, packed and identity tails with three launch modes, FP16/BF16, pitched input views and changed-input CUDA Graph replay on a side stream. It also verifies invalid plan rejection and guards around the output buffer.
 
 For the profiled graphs, select one matrix and use `--widths 128 --dtype fp16 --seeds 1 --grids separate --profile int32` or `--profile compact` instead of CSV output. Use the CUDA profiler API capture range and CUDA Graph node tracing in Nsight Systems.
+
+[Scalar flat-queue base-load experiment](scalar-flat-base/)

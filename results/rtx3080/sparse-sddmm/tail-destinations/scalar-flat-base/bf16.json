@@ -1,0 +1,18 @@
+{
+  "source_commit": "edc97758dd8eee7c92fa744b67a1a774c35b02de",
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/sddmm/benchmarks/sparse_sddmm_destination_bench.py": "12b162ac54d03d41dc4bc6cc98e94f828522162b462acfbf54a97c94d0440aff",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm.py": "b2e57090f3b6fa0b6ab0b5b828b25ec88e63bcbae01b662768c99a253dafc421",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_hybrid.py": "8d2b99be70a1ff1a3ecf331ac1d37975981f4ccd4649e4786e66191daba95404"
+  },
+  "matrix_sha256": {
+    "email-Eu-core.txt.gz": "4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f",
+    "wiki-Vote.txt.gz": "7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc"
+  },
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "rounds": 9,
+  "calls": 16,
+  "preparations": 4
+}
