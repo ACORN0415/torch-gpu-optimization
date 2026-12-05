@@ -172,9 +172,8 @@ def main():
     parser.add_argument("--phase", type=int, default=1)
     parser.add_argument("--profile", choices=("native", *TRITON_METHODS, *PACKED_OPTIONS,
                                               PACKED_CONTROL, *HYBRID_PACKED_OPTIONS, HYBRID_SPLIT_CONTROL))
-    sweep = parser.add_mutually_exclusive_group()
-    sweep.add_argument("--packed-sweep", action="store_true")
-    sweep.add_argument("--hybrid-packed-sweep", action="store_true")
+    parser.add_argument("--packed-sweep", action="store_true")
+    parser.add_argument("--hybrid-packed-sweep", action="store_true")
     args = parser.parse_args()
     if args.profile in (*PACKED_OPTIONS, PACKED_CONTROL) and not args.packed_sweep:
         parser.error("the selected profile requires --packed-sweep")
