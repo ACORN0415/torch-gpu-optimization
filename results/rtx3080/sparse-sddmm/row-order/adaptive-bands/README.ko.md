@@ -31,3 +31,5 @@ BSMR을 함께 실행한 단일 그리드 반복 세션에서 적응형 RCM은 b
 ## 재현
 
 [영문 재현 명령](README.md#reproduce)에 데이터별 기본·반복 측정과 Nsight Systems 캡처 인수가 있습니다.
+
+[CPU 준비 단계의 정확한 가지치기](preparation-pruning/README.ko.md)

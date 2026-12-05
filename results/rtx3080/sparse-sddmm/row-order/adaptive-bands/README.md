@@ -45,3 +45,5 @@ done
 ```
 
 The repeat uses one grid, widths 79 and 128, `--order-seed 143`, and adds cage12. For bcsstk17, email-Eu-core and ca-GrQc, it also passes the matching `--bsmr-rows` artifact from the parent directory. To reproduce a profile, use one matrix with `--one-grid --widths 128 --dtypes fp16 --seeds 1 --profile natural` or another enabled method in place of CSV output. Use Nsight Systems with the CUDA profiler API capture range and CUDA Graph node tracing.
+
+[Exact pruning for CPU preparation](preparation-pruning/)
