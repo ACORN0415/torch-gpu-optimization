@@ -1,0 +1,1 @@
+Passed FP16/BF16 bias plus GELU and residual, empty dimensions, odd K, and distinct output strides.

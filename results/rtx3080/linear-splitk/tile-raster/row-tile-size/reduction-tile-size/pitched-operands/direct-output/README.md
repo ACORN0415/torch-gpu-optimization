@@ -34,3 +34,5 @@ Nsight records three launches per copied chain and two per direct chain at one p
 [Fuse GELU into direct pitched output](gelu/)
 
 [Fuse the residual into the consumer GEMM](residual/)
+
+[Bias, GELU and residual in a complete linear block](bias-mlp/)
