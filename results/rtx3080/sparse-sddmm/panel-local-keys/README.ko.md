@@ -35,3 +35,5 @@ bcsstk17에서 기준 64의 자연 순서 플랜은 4,193 KiB, 패널 플랜은 
 [SIMT 잔여 간선 실행 단위 비교](tail-geometry/README.ko.md)
 
 [2의 거듭제곱이 아닌 폭의 SIMT 피처 분할](tail-feature-split/README.ko.md)
+
+[하이브리드 SDDMM의 정렬 입력 직접 처리](feature-pitch/README.ko.md)

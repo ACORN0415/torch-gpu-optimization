@@ -1,0 +1,5 @@
+layout,kernel,registers_per_thread,spill_slots,ld_global_b16,ld_global_b32,ld_global_v2_b32,ld_global_b8,cp_async_shared_global_8byte
+contiguous,_tile_sddmm,48,0,8,5,1,0,0
+contiguous,_sampled_dot,128,0,140,2,0,4,0
+pitched,_tile_sddmm,38,0,8,2,1,0,6
+pitched,_sampled_dot,128,0,196,2,0,4,0

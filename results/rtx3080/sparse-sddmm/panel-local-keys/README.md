@@ -52,3 +52,5 @@ nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cu
 [SIMT tail launch geometry sweep](tail-geometry/)
 
 [SIMT feature splitting on non-power-of-two widths](tail-feature-split/)
+
+[Direct use of row-pitched SDDMM features](feature-pitch/)
