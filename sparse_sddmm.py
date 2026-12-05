@@ -8,12 +8,18 @@ import triton.language as tl
 
 
 @triton.jit
-def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr, destinations=None, row_bases=None, column_high_bits=None):
+def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr,
+                 destinations=None, row_bases=None, column_high_bits=None, ROW_GROUP: tl.constexpr = None):
     edge = tl.program_id(0).to(tl.int64) * E + tl.arange(0, E)
     feature = tl.arange(0, F)
     row = tl.load(rows + edge, edge < nnz, 0).to(tl.int64)
     if row_bases is not None:
-        row += tl.load(row_bases + tl.program_id(0)).to(tl.int64)
+        if ROW_GROUP is None or ROW_GROUP == E:
+            row += tl.load(row_bases + tl.program_id(0)).to(tl.int64)
+        elif E < ROW_GROUP:
+            row += tl.load(row_bases + tl.program_id(0) // (ROW_GROUP // E)).to(tl.int64)
+        else:
+            row += tl.load(row_bases + edge // ROW_GROUP, edge < nnz, 0).to(tl.int64)
     col = tl.load(cols + edge, edge < nnz, 0).to(tl.int64)
     if column_high_bits is not None:
         word = tl.load(column_high_bits + tl.program_id(0) // (32 // E)).to(tl.uint32, bitcast=True)

@@ -390,7 +390,8 @@ def _tile_sddmm(a, b, blocks, mapping, map_offsets, out, M: tl.constexpr, N: tl.
                                     M, N, K, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
 
 
-def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False):
+def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False,
+                       tail_edges_per_program=TAIL_EDGES, tail_num_warps=4):
     """Sample FP16/BF16 features to FP32 values in the original CSR order.
 
     Supply a plan from make_hybrid_plan whose index tensors have not been
@@ -398,6 +399,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     plan with make_row_pairs or make_column_groups, respectively.
     All plan and group tensors must remain unchanged. Key grouping can use
     the conventional query-by-key accumulator via key_row_major.
+    Tail launch settings reuse the plan's stored edge order and index encoding.
     """
     indices = (plan.blocks, plan.mapping, plan.destinations, plan.row_order, plan.col_order)
     if (a.ndim != 2 or b.ndim != 2 or (a.shape[0], b.shape[0]) != plan.shape
@@ -415,6 +417,9 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
             raise ValueError("Expected a key group schedule without a row group schedule")
         pairs = key_groups.tile_ids
     tile_count = plan.blocks.shape[0]
+    if (type(tail_edges_per_program) is not int or tail_edges_per_program not in (4, 8, 16, 32)
+            or type(tail_num_warps) is not int or tail_num_warps not in (1, 2, 4)):
+        raise ValueError("Expected a supported SIMT tail edge tile and warp count")
     tail_rows, tail_cols, tail_bases = plan.tail_rows, plan.tail_cols, plan.tail_row_bases
     nnz_tail = tail_rows.numel()
     if (
@@ -471,9 +476,9 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                 pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
             )
         if nnz_tail:
-            _sampled_dot[(triton.cdiv(nnz_tail, TAIL_EDGES),)](
-                a, b, tail_rows, tail_cols, out, nnz_tail, k, TAIL_EDGES, triton.next_power_of_2(k),
+            _sampled_dot[(triton.cdiv(nnz_tail, tail_edges_per_program),)](
+                a, b, tail_rows, tail_cols, out, nnz_tail, k, tail_edges_per_program, triton.next_power_of_2(k),
                 plan.destinations if plan.destinations.numel() else None,
-                row_bases=tail_bases,
+                row_bases=tail_bases, ROW_GROUP=TAIL_EDGES, num_warps=tail_num_warps,
             )
     return out

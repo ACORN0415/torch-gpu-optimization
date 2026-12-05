@@ -22,8 +22,14 @@ from sparse_weight_residual_tune import capture
 
 
 FIXTURES = ("panel-mixed", "bcsstk17.tar.gz", "ca-GrQc.txt.gz", "p2p-Gnutella31.txt.gz", "wiki-Vote.txt.gz")
+HOLDOUT_FIXTURES = ("ca-HepTh.txt.gz", "email-Eu-core.txt.gz")
 METHODS = ("edge", "compact-edge", "natural", "global-rcm", "panel", "row-rcm-panel")
 TAIL_METHODS = ("edge", "compact-edge", "panel", "panel-compact", "panel-csr", "panel-csr-compact")
+TAIL_GEOMETRIES = ((4, 1), (8, 2), (8, 4), (16, 2), (16, 4), (32, 2), (32, 4))
+GEOMETRY_METHODS = {
+    f"{kind}-e{edges}-w{warps}": (kind, edges, warps)
+    for kind in ("raw", "compact") for edges, warps in TAIL_GEOMETRIES
+}
 CALLS = 16
 
 
@@ -50,27 +56,37 @@ def pattern_fixture(name, directory, seed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--case", choices=range(len(FIXTURES)), type=int)
+    parser.add_argument("--case", type=int)
     parser.add_argument("--matrix-dir", type=Path, required=True)
     parser.add_argument("--minimum", type=int, default=128)
+    parser.add_argument("--width", type=int, default=128)
     parser.add_argument("--out")
-    parser.add_argument("--tail-sweep", action="store_true")
-    parser.add_argument("--profile", choices=sorted(set(METHODS + TAIL_METHODS)))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tail-sweep", action="store_true")
+    mode.add_argument("--tail-geometry", action="store_true")
+    parser.add_argument("--holdout", action="store_true")
+    parser.add_argument("--profile", choices=sorted(set(METHODS + TAIL_METHODS).union(GEOMETRY_METHODS)))
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or (args.profile and args.case is None):
         parser.error("select --out or --case with --profile")
-    if args.profile and args.profile not in (TAIL_METHODS if args.tail_sweep else METHODS):
+    names = GEOMETRY_METHODS if args.tail_geometry else TAIL_METHODS if args.tail_sweep else METHODS
+    if args.profile and args.profile not in names:
         parser.error("select a profile method available in the chosen sweep")
+    if not 1 <= args.width <= 1024:
+        parser.error("select a feature width between 1 and 1024")
+    fixtures = HOLDOUT_FIXTURES if args.holdout else FIXTURES
+    if args.case is not None and not 0 <= args.case < len(fixtures):
+        parser.error("select a case index in the chosen fixture set")
     torch.manual_seed(args.seed)
     rng = random.Random(args.seed)
     torch.set_num_threads(2)
-    cases = range(len(FIXTURES)) if args.case is None else (args.case,)
+    cases = range(len(fixtures)) if args.case is None else (args.case,)
     results = []
     for case in cases:
-        name = FIXTURES[case]
+        name = fixtures[case]
         offsets, cols, shape = pattern_fixture(name, args.matrix_dir, args.seed)
         row_ids = torch.arange(shape[0], dtype=torch.int32).repeat_interleave(offsets.diff())
-        a, b = (torch.randn((size, 128), device="cuda", dtype=torch.bfloat16) for size in shape)
+        a, b = (torch.randn((size, args.width), device="cuda", dtype=torch.bfloat16) for size in shape)
         row_ids_gpu, cols_gpu = row_ids.cuda(), cols.cuda()
         start = perf_counter_ns()
         compact = make_compact_rows(offsets)
@@ -87,7 +103,12 @@ def main():
             "compact-edge": (0, cols.numel(), compact_bytes, compact_ms, compact_bytes),
         }
         reorder_ms = 0
-        if args.tail_sweep:
+        if args.tail_geometry:
+            options = {
+                kind: dict(panel_columns=True, tail_order="csr", compact_tail=kind == "compact")
+                for kind in ("raw", "compact")
+            }
+        elif args.tail_sweep:
             options = {
                 "panel": dict(panel_columns=True),
                 "panel-compact": dict(panel_columns=True, compact_tail=True),
@@ -106,8 +127,13 @@ def main():
                 "panel": dict(panel_columns=True),
                 "row-rcm-panel": dict(row_order=row_order, panel_columns=True),
             }
-        for method, opts in options.items():
-            if args.profile and args.profile != method:
+        for kind, opts in options.items():
+            launches = (
+                {name: dict(tail_edges_per_program=edges, tail_num_warps=warps)
+                 for name, (plan_kind, edges, warps) in GEOMETRY_METHODS.items() if plan_kind == kind}
+                if args.tail_geometry else {kind: {}}
+            )
+            if args.profile and args.profile not in launches:
                 continue
             start = perf_counter_ns()
             plan = make_hybrid_plan(offsets, cols, shape, minimum=args.minimum, compact_mapping=True,
@@ -116,9 +142,12 @@ def main():
             index_bytes = plan.tail_rows.nbytes + plan.tail_cols.nbytes
             if plan.tail_row_bases is not None:
                 index_bytes += plan.tail_row_bases.nbytes
-            plan_info[method] = (len(plan.blocks), len(plan.tail_cols), plan.nbytes,
-                                 plan_ms + (reorder_ms if "rcm" in method else 0), index_bytes)
-            calls[method] = partial(sampled_dot_hybrid, a, b, plan.to("cuda"))
+            info = (len(plan.blocks), len(plan.tail_cols), plan.nbytes,
+                    plan_ms + (reorder_ms if "rcm" in kind else 0), index_bytes)
+            gpu_plan = plan.to("cuda")
+            for method, launch in launches.items():
+                plan_info[method] = info
+                calls[method] = partial(sampled_dot_hybrid, a, b, gpu_plan, **launch)
         if args.profile:
             run = calls[args.profile]
             run()
@@ -147,7 +176,7 @@ def main():
                 samples[method].append(timed_replay(graphs[method], CALLS))
         for method, values in samples.items():
             tiles, tail, plan_bytes, prep_ms, index_bytes = plan_info[method]
-            results.append(dict(matrix=name, m=shape[0], n=shape[1], nnz=cols.numel(), seed=args.seed,
+            results.append(dict(matrix=name, m=shape[0], n=shape[1], nnz=cols.numel(), seed=args.seed, width=args.width,
                                 minimum=args.minimum, method=method, tiles=tiles, simt_edges=tail,
                                 plan_bytes=plan_bytes, tail_index_bytes=index_bytes,
                                 cpu_prep_ms=prep_ms, max_abs_error=errors[method],
