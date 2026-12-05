@@ -16,3 +16,5 @@ SDDMM은 CSR 패턴이 지정한 위치의 내적만 계산합니다. 비교 대
 [Tensor Core·SIMT 단일 그리드](tile-tail-grid/README.ko.md)
 
 [BSMR·RCM·자연 행 순서 비교](row-order/README.ko.md)
+
+[SIMT 출력 인덱스 압축](tail-destinations/README.ko.md)

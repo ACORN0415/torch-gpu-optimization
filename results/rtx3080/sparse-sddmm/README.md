@@ -52,3 +52,5 @@ The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the
 [One-grid Tensor Core and SIMT dispatch](tile-tail-grid/)
 
 [Matched BSMR, RCM and natural row orders](row-order/)
+
+[Compact SIMT scatter destinations](tail-destinations/)
