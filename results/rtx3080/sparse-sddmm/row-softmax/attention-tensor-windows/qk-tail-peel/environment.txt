@@ -1,0 +1,8 @@
+955bee116448c1bb9d77e9babdbc6b04ff473dd0
+2.14.1+cu126 12.6 3.8.0
+name, driver_version, memory.total [MiB]
+NVIDIA GeForce RTX 3080, 610.88, 10240 MiB
+NVIDIA Nsight Systems version 2025.5.2.266-255236693005v0
+size=4096 valid_window_keys=32 compiled_tile_groups=((32, 128, 0, 0),) window_edges=65536 remainder_edges=6143
+size=3072 valid_window_keys=57 compiled_tile_groups=((64, 96, 0, 0),) window_edges=87552 remainder_edges=4606
+size=3072 valid_window_keys=121 compiled_tile_groups=((128, 96, 0, 0),) window_edges=185856 remainder_edges=4606
