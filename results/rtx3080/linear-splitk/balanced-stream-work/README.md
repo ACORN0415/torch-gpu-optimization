@@ -23,3 +23,5 @@ for phase in 1 2 3; do
     --out "results/local/linear-stream-work/run-$phase"
 done
 ```
+
+[Compact Stream-K workspace for deeper K](deep-k/)
