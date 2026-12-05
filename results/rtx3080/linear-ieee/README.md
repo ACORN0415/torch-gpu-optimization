@@ -44,3 +44,5 @@ python -m "$module" --shapes 1x4096x4096 8x4096x4096 32x4096x4096 --dtypes fp16 
 ```
 
 For a profile, use `--shapes 1x4096x4096 --dtypes bf16 --seeds 1 --profile fused-ieee` in place of the output arguments. Nsight Systems captures the CUDA profiler API range with CUDA Graph node tracing. The other choices are `copy-ieee`, `torch-cached` and `torch-cast`.
+
+[Packed K-by-N weights](packed-weights/)

@@ -26,3 +26,5 @@ BF16 1×4,096×4,096의 Nsight 캡처에서 IEEE 부분합 커널 중앙값은 �
 ## 재현
 
 [영문 재현 명령](README.md#reproduce)에 기본·반복 측정과 Nsight Systems 캡처 인수가 있습니다.
+
+[K×N 가중치 패킹](packed-weights/README.ko.md)

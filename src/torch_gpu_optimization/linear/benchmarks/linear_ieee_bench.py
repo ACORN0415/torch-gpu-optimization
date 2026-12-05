@@ -16,12 +16,13 @@ import triton
 from torch_gpu_optimization._paths import REPO_ROOT
 from torch_gpu_optimization.linear.benchmarks.linear_deep_odd_cutlass_bench import profile
 from torch_gpu_optimization.linear.benchmarks.linear_gemv_reducer_bench import repeat, timed_replay
-from torch_gpu_optimization.linear.linear_ieee import prepare_linear_ieee
+from torch_gpu_optimization.linear.linear_ieee import pack_linear_ieee_weight, prepare_linear_ieee
 from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_empty_runs_bench import timed_eager
 from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture
 
 
 METHODS = ("fused-ieee", "copy-ieee", "torch-cached", "torch-cast")
+PACKED = "packed-ieee"
 DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16}
 
 
@@ -35,7 +36,7 @@ def shape_arg(value):
         raise argparse.ArgumentTypeError("Expected positive MxNxK dimensions") from error
 
 
-def methods_for(a, weight, split_k):
+def methods_for(a, weight, split_k, use_packed):
     m, k = a.shape
     n = weight.shape[0]
     a_out, copy_out, cached_out, torch_out = [a.new_empty((m, n)) for _ in METHODS]
@@ -55,7 +56,21 @@ def methods_for(a, weight, split_k):
                                  partial(torch.mm, a, cached.T, out=cached_out), torch_materialize)))
     scratch = 4 * m * n * triton.cdiv(k, split_k) if k > split_k else 0
     resident = dict(zip(METHODS, (scratch, scratch + copy.nbytes, cached.nbytes, 0)))
-    return methods, resident
+    pack_us = pack_peak = pack_bytes = 0
+    if use_packed:
+        pack = partial(pack_linear_ieee_weight, weight)
+        pack()
+        torch.cuda.synchronize()
+        allocated = torch.cuda.memory_allocated()
+        torch.cuda.reset_peak_memory_stats()
+        packed = pack()
+        torch.cuda.synchronize()
+        pack_peak = torch.cuda.max_memory_allocated() - allocated
+        pack_us = median(timed_eager(pack, 1) for _ in range(9))
+        pack_bytes = packed.nbytes if packed.data_ptr() != weight.data_ptr() else 0
+        methods[PACKED] = prepare_linear_ieee(a, packed, split_k=split_k)
+        resident[PACKED] = scratch
+    return methods, resident, (pack_us, pack_peak, pack_bytes)
 
 
 def digest(tensor):
@@ -74,7 +89,8 @@ def main():
     parser.add_argument("--calls", type=int, default=16)
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--profile", choices=METHODS)
+    parser.add_argument("--packed", action="store_true", help="Include weights with K-by-N backing storage")
+    parser.add_argument("--profile", choices=(*METHODS, PACKED))
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or min(args.calls, args.rounds) < 1:
         parser.error("choose output CSV or one profiler method and positive repeats")
@@ -90,7 +106,7 @@ def main():
                 rng = torch.Generator().manual_seed(seed)
                 a = (torch.randn((m, k), generator=rng) * k**-0.5).cuda()
                 w = torch.randn((n, k), generator=rng).to(dtype=DTYPES[dtype], device="cuda")
-                methods, resident = methods_for(a, w, args.split_k)
+                methods, resident, packing = methods_for(a, w, args.split_k, args.packed or args.profile == PACKED)
                 if args.profile:
                     method = methods[args.profile]
                     method()
@@ -118,6 +134,8 @@ def main():
                     graphs[name] = capture(partial(repeat, run, args.calls))
                 baseline = outputs["fused-ieee"]
                 torch.testing.assert_close(baseline.view(torch.int32), outputs["copy-ieee"].view(torch.int32), atol=0, rtol=0)
+                if PACKED in outputs:
+                    torch.testing.assert_close(baseline.view(torch.int32), outputs[PACKED].view(torch.int32), atol=0, rtol=0)
                 one_row = prepare_linear_ieee(a[:1], w, split_k=args.split_k)()
                 torch.testing.assert_close(baseline[:1].view(torch.int32), one_row.view(torch.int32), atol=0, rtol=0)
                 output_hash = digest(baseline)
@@ -129,6 +147,9 @@ def main():
                 torch.testing.assert_close(graphs["fused-ieee"][1].view(torch.int32),
                                            graphs["copy-ieee"][1].view(torch.int32), atol=0, rtol=0)
 
+                if PACKED in graphs:
+                    torch.testing.assert_close(graphs["fused-ieee"][1].view(torch.int32),
+                                               graphs[PACKED][1].view(torch.int32), atol=0, rtol=0)
                 timing_order = random.Random(seed + args.order_seed)
                 names = list(methods)
                 for clock in ("graph-gpu", "eager-wall"):
@@ -144,6 +165,9 @@ def main():
                                             method=name, clock=clock, median_us=median(values),
                                             rounds_us=" ".join(f"{value:.5f}" for value in values),
                                             extra_resident_bytes=resident[name], temporary_bytes=temporary[name],
+                                            pack_us=packing[0] if name == PACKED else 0,
+                                            pack_peak_bytes=packing[1] if name == PACKED else 0,
+                                            retained_original_extra_bytes=packing[2] if name == PACKED else 0,
                                             fused_ieee_sha256=output_hash))
                 print(f"{m}x{n}x{k} {dtype} seed={seed}: precision and replay passed", flush=True)
 
@@ -160,6 +184,7 @@ def main():
         torch=str(torch.__version__), triton=triton.__version__, gpu=torch.cuda.get_device_name(),
         compute_capability=torch.cuda.get_device_capability(), shapes=args.shapes, dtypes=args.dtypes,
         seeds=args.seeds, rounds=args.rounds, calls=args.calls, split_k=args.split_k, order_seed=args.order_seed,
+        packed=args.packed,
         driver=subprocess.check_output(
             ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], text=True,
         ).splitlines(),

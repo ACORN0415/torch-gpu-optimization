@@ -12,7 +12,7 @@ from torch_gpu_optimization.linear.linear_splitk import _storage_alias
 @triton.jit
 def _ieee_partials(a, weight, partials, m, n, k, a_pitch, w_pitch,
                    BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, SPAN: tl.constexpr,
-                   FLAT_GRID: tl.constexpr = False):
+                   FLAT_GRID: tl.constexpr = False, PACKED_WEIGHT: tl.constexpr = False):
     if FLAT_GRID:
         program = tl.program_id(0).to(tl.int64)
         m_tiles = tl.cdiv(tl.cast(m, tl.int64), BM)
@@ -33,11 +33,41 @@ def _ieee_partials(a, weight, partials, m, n, k, a_pitch, w_pitch,
         depth = start + block * BK + lane
         x = tl.load(a + row[:, None] * a_pitch + depth[None, :],
                     (row[:, None] < m) & (depth[None, :] < k), 0)
-        w = tl.load(weight + col[None, :] * w_pitch + depth[:, None],
-                    (col[None, :] < n) & (depth[:, None] < k), 0).to(tl.float32)
+        if PACKED_WEIGHT:
+            index = depth[:, None] * w_pitch + col[None, :]
+        else:
+            index = col[None, :] * w_pitch + depth[:, None]
+        w = tl.load(weight + index, (col[None, :] < n) & (depth[:, None] < k), 0).to(tl.float32)
         acc = tl.dot(x, w, acc, input_precision="ieee")
     index = (split * m + row[:, None]) * n + col[None, :]
     tl.store(partials + index, acc, (row[:, None] < m) & (col[None, :] < n))
+
+
+@triton.jit
+def _ieee_packed_partials(a, weight, partials, m, n, k, a_pitch, w_pitch,
+                          SPAN: tl.constexpr, BLOCK: tl.constexpr, DOT_K: tl.constexpr,
+                          FLAT_GRID: tl.constexpr):
+    if FLAT_GRID:
+        program = tl.program_id(0).to(tl.int64)
+        tiles = tl.cdiv(tl.cast(n, tl.int64), BLOCK)
+        col_tile = program % tiles
+        row = program // tiles % m
+        split = program // (tiles * m)
+    else:
+        col_tile = tl.program_id(0).to(tl.int64)
+        row = tl.program_id(1).to(tl.int64)
+        split = tl.program_id(2).to(tl.int64)
+    col = col_tile * BLOCK + tl.arange(0, BLOCK)
+    start = split * SPAN
+    # The tiled IEEE dot executes zero FMAs up to the next reduction tile.
+    # Keep the same padding so the two paths also agree on zero bits.
+    stop = tl.minimum(start + SPAN, tl.cdiv(tl.cast(k, tl.int64), DOT_K) * DOT_K)
+    acc = tl.full((BLOCK,), 0.0, tl.float32)
+    for depth in tl.range(start, stop, loop_unroll_factor=8):
+        x = tl.load(a + row * a_pitch + depth, depth < k, 0)
+        w = tl.load(weight + depth * w_pitch + col, (depth < k) & (col < n), 0).to(tl.float32)
+        acc = tl.fma(x, w, acc)
+    tl.store(partials + (split * m + row) * n + col, acc, col < n)
 
 
 @triton.jit
@@ -49,21 +79,42 @@ def _sum_partials_in_order(partials, out, count, splits, BLOCK: tl.constexpr):
     tl.store(out + index, value, index < count)
 
 
+
+_WEIGHT_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
+
+
+def _unit_inner_stride(tensor):
+    return tensor.stride(1) == 1 and tensor.stride(0) >= tensor.shape[1]
+
+
+@torch.no_grad()
+def pack_linear_ieee_weight(weight):
+    """Return logical (N, K) weights whose backing storage is contiguous K-by-N.
+
+    May reuse a suitable view. When packing copies, later mutations of the
+    original weights do not affect the returned tensor.
+    """
+    if weight.ndim != 2 or not weight.is_cuda or weight.dtype not in _WEIGHT_DTYPES or weight.is_neg():
+        raise ValueError("Expected a CUDA FP16, BF16 or FP32 weight matrix")
+    return weight.mT.contiguous().mT
+
 def prepare_linear_ieee(a, weight, *, split_k=512, out=None):
     """Bind a CUDA FP32 activation and FP16/BF16/FP32 rows of weights.
 
+    The weights may use N-by-K or packed K-by-N storage. On SM86, sufficiently
+    large packed workloads at batch one or two use one activation row per CTA.
     The result is FP32. K is split into contiguous buckets of split_k entries,
     and partials are added in ascending order. The callable keeps its output
     and scratch alive. Update input contents in place and serialize calls
     using the same binding. Warm it before capturing a CUDA Graph.
     """
-    weight_dtypes = (torch.float16, torch.bfloat16, torch.float32)
     if (a.ndim != 2 or weight.ndim != 2 or a.shape[1] != weight.shape[1] or not a.is_cuda
-            or a.dtype != torch.float32 or weight.dtype not in weight_dtypes or weight.device != a.device
-            or any(item.is_neg() or not (item.is_contiguous() or (
-                item.stride(1) == 1 and item.stride(0) >= item.shape[1]
-            )) for item in (a, weight))):
-        raise ValueError("Expected compatible CUDA FP32 activations and contiguous rows of floating-point weights")
+            or a.dtype != torch.float32 or weight.dtype not in _WEIGHT_DTYPES or weight.device != a.device
+            or a.is_neg() or weight.is_neg() or not (a.is_contiguous() or _unit_inner_stride(a))):
+        raise ValueError("Expected compatible CUDA FP32 activations with contiguous rows and floating-point weights")
+    packed = not (weight.is_contiguous() or _unit_inner_stride(weight))
+    if packed and not _unit_inner_stride(weight.mT):
+        raise ValueError("Expected N-by-K or K-by-N weight storage")
     if type(split_k) is not int or split_k not in (128, 256, 512, 1024, 2048):
         raise ValueError("Expected split_k in {128, 256, 512, 1024, 2048}")
 
@@ -80,8 +131,16 @@ def prepare_linear_ieee(a, weight, *, split_k=512, out=None):
         return out.zero_
 
     splits = triton.cdiv(k, split_k)
+    packed_columns = triton.cdiv(n, 128)
+    # The rowwise kernel needs enough CTAs per activation row to hide the
+    # broadcast-load latency. Larger batches benefit from weight reuse.
+    single_row = (packed and m <= 2 and n >= 2048 and packed_columns * splits >= 128
+                  and weight.dtype != torch.float32 and torch.cuda.get_device_capability(a.device) == (8, 6))
     bm, bn, bk, sum_block = 16, 32, 16, 128
-    rows, columns = triton.cdiv(m, bm), triton.cdiv(n, bn)
+    if single_row:
+        rows, columns = packed_columns, m
+    else:
+        rows, columns = triton.cdiv(m, bm), triton.cdiv(n, bn)
     flat = max(columns, splits) > 65_535
     grid = (rows * columns * splits,) if flat else (rows, columns, splits)
     sum_grid = (triton.cdiv(m * n, sum_block),)
@@ -89,9 +148,13 @@ def prepare_linear_ieee(a, weight, *, split_k=512, out=None):
         raise ValueError("Matrix exceeds the CUDA grid limit")
     with torch.cuda.device(a.device):
         partials = a.new_empty((splits, m, n)) if splits > 1 else out
-    dot = partial(_ieee_partials[grid],
-                  a, weight, partials, m, n, k, a.stride(0), weight.stride(0), bm, bn, bk, split_k,
-                  FLAT_GRID=flat, num_warps=4, num_stages=1)
+    pitch = weight.stride(1 if packed else 0)
+    inputs = (a, weight, partials, m, n, k, a.stride(0), pitch)
+    if single_row:
+        dot = partial(_ieee_packed_partials[grid], *inputs, split_k, 128, bk, flat, num_warps=4)
+    else:
+        dot = partial(_ieee_partials[grid], *inputs, bm, bn, bk, split_k, FLAT_GRID=flat,
+                      PACKED_WEIGHT=packed, num_warps=4, num_stages=1)
     reduce = partial(_sum_partials_in_order[sum_grid],
                      partials, out, m * n, splits, sum_block, num_warps=4) if splits > 1 else None
 
