@@ -1,5 +1,7 @@
 # Tensor Core CSR attention on compact row windows
 
+[한국어](README.ko.md)
+
 A static plan selects disjoint windows of 16 CSR rows with at least 128 edges and at most 32 unique keys. A per-row bitmap records which keys are present. One Triton kernel performs the QK Tensor Core product, masked FP32 softmax and two BF16 Tensor Core products with V. The second probability term represents the BF16 rounding residual. Other rows use the existing packed SIMT attention kernel. The plan uses row-window compaction and bitmaps inspired by [Fused3S](https://arxiv.org/html/2505.08098v1).
 
 The packed control runs all rows with the same SIMT warp count, packing policy and V tile as the hybrid remainder. It fuses empty-row fill. The mixed hybrid zero-initializes the output for the remainder and overwrites the Tensor Core rows in a second kernel. Both use BF16 Q/K/V at width 64 and return FP32. The clustered fixture gives every 16-row window 32 local keys and 16 edges per row. The mixed fixture replaces half of those windows with scattered keys.
