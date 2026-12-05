@@ -124,12 +124,14 @@ def check_edges():
             a = torch.randn(131, 73, device="cuda", dtype=dtype)
             b = torch.randn(137, 73, device="cuda", dtype=dtype)
             expected = reference(a, b, rows, cols.cuda())
-            fn = lambda: sampled_dot_hybrid(a, b, plan, key_groups=groups)
-            torch.testing.assert_close(fn(), expected, atol=4e-5, rtol=4e-5)
-            graph, out = capture(fn)
-            b.neg_()
-            graph.replay()
-            torch.testing.assert_close(out, -expected, atol=4e-5, rtol=4e-5)
+            for row_major in (False, True):
+                fn = lambda: sampled_dot_hybrid(a, b, plan, key_groups=groups, key_row_major=row_major)
+                torch.testing.assert_close(fn(), expected, atol=4e-5, rtol=4e-5)
+                graph, out = capture(fn)
+                b.neg_()
+                graph.replay()
+                torch.testing.assert_close(out, -expected, atol=4e-5, rtol=4e-5)
+                b.neg_()
 
 
 @torch.inference_mode()
@@ -138,7 +140,7 @@ def main():
     parser.add_argument("--out")
     parser.add_argument("--size", type=int, default=4096)
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--profile", choices=("independent", "paired", "quad", "key-quad"))
+    parser.add_argument("--profile", choices=("independent", "paired", "quad", "key-quad", "key-row-major"))
     parser.add_argument("--quads", action="store_true")
     parser.add_argument("--columns", action="store_true")
     patterns = ("band", "key-stripe", "query-stripe", "key-rectangle", "query-rectangle")
@@ -178,7 +180,7 @@ def main():
             quad_count = (cpu_quads[:, 2] >= 0).sum().item()
             quad_pairs = (cpu_quads[:, 1] >= 0).sum().item() - quad_count
         key_groups = None
-        if args.columns or args.profile == "key-quad":
+        if args.columns or args.profile in ("key-quad", "key-row-major"):
             start = perf_counter()
             cpu_key_groups = make_column_groups(cpu_plan, max_tiles=4)
             key_build_us = (perf_counter() - start) * 1e6
@@ -198,6 +200,8 @@ def main():
                 methods["quad"] = lambda: sampled_dot_hybrid(a, b, plan, pairs=quads)
             if key_groups is not None:
                 methods["key-quad"] = lambda: sampled_dot_hybrid(a, b, plan, key_groups=key_groups)
+                methods["key-row-major"] = lambda: sampled_dot_hybrid(a, b, plan, key_groups=key_groups,
+                                                                     key_row_major=True)
             if args.profile:
                 fn = methods[args.profile]
                 fn()
@@ -232,6 +236,7 @@ def main():
                 schedules["quad"] = (quads, quad_build_us, quad_pairs, quad_count)
             if key_groups is not None:
                 schedules["key-quad"] = (key_groups.tile_ids, key_build_us, key_pairs, key_quads)
+                schedules["key-row-major"] = schedules["key-quad"]
             for name in methods:
                 schedule, build_us, num_pairs, num_quads = schedules[name]
                 row_data.append(dict(size=args.size, seed=args.seed, pattern=pattern, width=width,

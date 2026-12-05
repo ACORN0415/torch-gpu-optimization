@@ -133,7 +133,7 @@ def _make_tile_groups(plan, max_tiles, axis):
 @triton.jit
 def _compute_tile(a, b, blocks, mapping, out, first, second, third, fourth,
                   M: tl.constexpr, N: tl.constexpr, K: tl.constexpr, BN: tl.constexpr,
-                  row_order, col_order, KEY_GROUP: tl.constexpr):
+                  row_order, col_order, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr):
     axis = tl.arange(0, 16)
     col_lane = tl.arange(0, BN)
     first_axis: tl.constexpr = 1 if KEY_GROUP else 0
@@ -152,42 +152,52 @@ def _compute_tile(a, b, blocks, mapping, out, first, second, third, fourth,
     if col_order is not None:
         col = tl.load(col_order + col, col < N, N).to(tl.int64)
     feature = tl.arange(0, 32)
-    acc = tl.zeros((16, BN), tl.float32)
+    if KEY_ROW_MAJOR:
+        acc = tl.zeros((BN, 16), tl.float32)
+    else:
+        acc = tl.zeros((16, BN), tl.float32)
     for block in range(tl.cdiv(K, 32)):
         k = block * 32 + feature
         x = tl.load(a + row[:, None] * K + k[None, :],
                     (row[:, None] < M) & (k[None, :] < K), 0)
         y = tl.load(b + col[:, None] * K + k[None, :],
                     (col[:, None] < N) & (k[None, :] < K), 0)
-        acc = tl.dot(x, tl.trans(y), acc)
-    if KEY_GROUP:
-        slot = (col_lane[None, :] % 16) * 16 + axis[:, None]
+        if KEY_ROW_MAJOR:
+            acc = tl.dot(y, tl.trans(x), acc)
+        else:
+            acc = tl.dot(x, tl.trans(y), acc)
+    if KEY_ROW_MAJOR:
+        slot = (col_lane[:, None] % 16) * 16 + axis[None, :]
+        dest = tl.load(mapping + tiles[:, None] * 256 + slot) if BN > 16 else tl.load(mapping + tiles * 256 + slot)
     else:
-        slot = axis[:, None] * 16 + col_lane[None, :] % 16
-    dest = tl.load(mapping + tiles * 256 + slot)
+        if KEY_GROUP:
+            slot = (col_lane[None, :] % 16) * 16 + axis[:, None]
+        else:
+            slot = axis[:, None] * 16 + col_lane[None, :] % 16
+        dest = tl.load(mapping + tiles * 256 + slot)
     tl.store(out + dest, acc, dest >= 0)
 
 
 @triton.jit
 def _compute_pair_or_single(a, b, blocks, mapping, out, first, second,
                             M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
-                            row_order, col_order, KEY_GROUP: tl.constexpr):
+                            row_order, col_order, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr):
     if second >= 0:
         _compute_tile(a, b, blocks, mapping, out, first, second, first, first,
-                      M, N, K, 32, row_order, col_order, KEY_GROUP)
+                      M, N, K, 32, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
     else:
         _compute_tile(a, b, blocks, mapping, out, first, first, first, first,
-                      M, N, K, 16, row_order, col_order, KEY_GROUP)
+                      M, N, K, 16, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
 
 
 @triton.jit
 def _tile_sddmm(a, b, blocks, mapping, out, M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
                 row_order=None, col_order=None, pairs=None, GROUP: tl.constexpr = 2,
-                KEY_GROUP: tl.constexpr = False):
+                KEY_GROUP: tl.constexpr = False, KEY_ROW_MAJOR: tl.constexpr = False):
     tile = tl.program_id(0).to(tl.int64)
     if pairs is None:
         _compute_tile(a, b, blocks, mapping, out, tile, tile, tile, tile,
-                      M, N, K, 16, row_order, col_order, KEY_GROUP)
+                      M, N, K, 16, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
     else:
         first = tl.load(pairs + GROUP * tile).to(tl.int64)
         second = tl.load(pairs + GROUP * tile + 1).to(tl.int64)
@@ -196,22 +206,23 @@ def _tile_sddmm(a, b, blocks, mapping, out, M: tl.constexpr, N: tl.constexpr, K:
             if third >= 0:
                 fourth = tl.load(pairs + GROUP * tile + 3).to(tl.int64)
                 _compute_tile(a, b, blocks, mapping, out, first, second, third, fourth,
-                              M, N, K, 64, row_order, col_order, KEY_GROUP)
+                              M, N, K, 64, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
             else:
                 _compute_pair_or_single(a, b, blocks, mapping, out, first, second,
-                                        M, N, K, row_order, col_order, KEY_GROUP)
+                                        M, N, K, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
         else:
             _compute_pair_or_single(a, b, blocks, mapping, out, first, second,
-                                    M, N, K, row_order, col_order, KEY_GROUP)
+                                    M, N, K, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
 
 
-def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None):
+def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False):
     """Sample FP16/BF16 features to FP32 values in the original CSR order.
 
     Supply a plan from make_hybrid_plan whose index tensors have not been
     modified. Optional pairs or key_groups must be built on the same CPU
     plan with make_row_pairs or make_column_groups, respectively.
-    All plan and group tensors must remain unchanged.
+    All plan and group tensors must remain unchanged. Key grouping can use
+    the conventional query-by-key accumulator via key_row_major.
     """
     if (a.ndim != 2 or b.ndim != 2 or (a.shape[0], b.shape[0]) != plan.shape
             or a.shape[1] != b.shape[1] or not 1 <= a.shape[1] <= 1024
@@ -221,6 +232,8 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None):
             or any(t.device != a.device or t.dtype != torch.int32 or not t.is_contiguous() for t in plan[2:])):
         raise ValueError("Expected matching CUDA FP16/BF16 features and a CUDA int32 tile plan")
     group_by_key = key_groups is not None
+    if type(key_row_major) is not bool or (key_row_major and not group_by_key):
+        raise ValueError("Row-major key execution requires a key group schedule")
     if group_by_key:
         if pairs is not None or not isinstance(key_groups, KeyTileGroups):
             raise ValueError("Expected a key group schedule without a row group schedule")
@@ -247,7 +260,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None):
                 row_order, col_order = col_order, row_order
             _tile_sddmm[(programs,)](
                 x, y, plan.blocks, plan.mapping, out, m, n, k, row_order, col_order,
-                pairs, pairs.shape[1] if pairs is not None else 2, group_by_key,
+                pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major,
             )
         nnz_tail = plan.tail_rows.numel()
         if nnz_tail:
