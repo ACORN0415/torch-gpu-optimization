@@ -50,3 +50,5 @@ done
 [Splitting the final partial output wave](tail-wave/)
 
 [Balanced aggregate K-block scheduling](balanced-stream-work/)
+
+[SIMT single-row GEMV with deterministic splits](simt-gemv/)
