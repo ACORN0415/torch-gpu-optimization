@@ -1,0 +1,49 @@
+{
+  "source_commit": "4ce85cc3d4564453bf33dde7bc76330784a747a5",
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/sddmm/benchmarks/sparse_sddmm_destination_bench.py": "8a86cf3f1eaf2e1aef66ad7b6e78e75bc84e15e0138a8d3c0603672f533bca5f",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm.py": "89672b789bd29a95df231de2c8a3d97f47b914fc9108ce6dac2a5628e9004316",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_hybrid.py": "b6422046afc67f402ed3f0d6cf7d856e0a4e2c664f9ef0291d2236b2a26efa58"
+  },
+  "matrix_sha256": {
+    "bcsstk17.tar.gz": "70657d5cab62f2947e861842013aff43e380bd37205701978016e30412d054e6",
+    "email-Eu-core.txt.gz": "4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f",
+    "wiki-Vote.txt.gz": "7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc",
+    "cage12.tar.gz": "43c457b54e7f3a431099911bf64f3dd108df9e9936e4f7d887e0f85e8a2bd012"
+  },
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "driver": [
+    "610.88"
+  ],
+  "methods": [
+    "int32",
+    "compact",
+    "segment"
+  ],
+  "fixtures": [
+    "bcsstk17.tar.gz",
+    "email-Eu-core.txt.gz",
+    "wiki-Vote.txt.gz",
+    "cage12.tar.gz"
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "widths": [
+    79,
+    128
+  ],
+  "grids": [
+    "separate",
+    "one"
+  ],
+  "dtype": "fp16",
+  "rounds": 9,
+  "calls": 16,
+  "preparations": 6,
+  "order_seed": 719
+}

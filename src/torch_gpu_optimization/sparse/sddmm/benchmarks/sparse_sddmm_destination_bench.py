@@ -26,27 +26,43 @@ from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_empty_runs_bench 
 from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture
 
 
-METHODS = {"int32": False, "compact": True}
+METHODS = {
+    "int32": {},
+    "compact": {"compact_destinations": True},
+    "segment": {"compact_segment_destinations": True},
+}
 
 
-def prepare(offsets, columns, shape, repeats):
-    def plan(compact):
+def prepare(offsets, columns, shape, names, repeats):
+    def plan(name):
         return make_hybrid_plan(offsets, columns, shape, minimum=64, panel_columns=True, compact_tail=True,
                                 compact_mapping=True, tail_order="csr", tail_row_segment_size=16,
-                                tail_row_min_run=8, compact_destinations=compact).to("cuda")
+                                tail_row_min_run=8, **METHODS[name]).to("cuda")
 
-    plans = {name: plan(compact) for name, compact in METHODS.items()}
+    plans = {name: plan(name) for name in names}
     torch.cuda.synchronize()
-    samples = {name: [] for name in METHODS}
+    samples = {name: [] for name in names}
     for turn in range(repeats):
-        names = list(METHODS) if turn % 2 == 0 else list(reversed(METHODS))
-        for name in names:
+        first = turn % len(names)
+        for name in names[first:] + names[:first]:
             start = perf_counter_ns()
-            prepared = plan(METHODS[name])
+            prepared = plan(name)
             torch.cuda.synchronize()
             samples[name].append((perf_counter_ns() - start) / 1e6)
             del prepared
     return plans, {name: median(values) for name, values in samples.items()}
+
+
+def destination_metrics(plan):
+    bases = plan.tail_destination_bases
+    segmented = plan.tail_segment_destinations
+    size = plan.destinations.nbytes + (0 if bases is None else bases.nbytes)
+    if segmented is not None:
+        # A third int32 word in each CSR segment descriptor stores its base.
+        return "segment-u8", size + segmented.nbytes + plan.tail_segments.shape[0] * 4
+    if bases is not None:
+        return "group-u16", size
+    return ("int32" if size else "identity"), size
 
 
 @torch.inference_mode()
@@ -62,6 +78,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--preparations", type=int, default=4)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--methods", nargs="+", choices=METHODS, default=("int32", "compact"))
+    parser.add_argument("--order-seed", type=int, default=0, help="Offset for randomized timing order")
     parser.add_argument("--profile", choices=METHODS)
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None):
@@ -71,6 +89,7 @@ def main():
     if args.profile and any(len(x) != 1 for x in (args.fixtures, args.widths, args.seeds, args.grids)):
         parser.error("profiling uses one fixture, feature width, seed and grid type")
 
+    names = (args.profile,) if args.profile else tuple(dict.fromkeys(("int32", *args.methods)))
     torch.set_num_threads(2)
     torch.cuda.init()
     dtype = torch.float16 if args.dtype == "fp16" else torch.bfloat16
@@ -78,7 +97,7 @@ def main():
     for case in args.fixtures:
         for seed in args.seeds:
             offsets, columns, shape = fixture(case, seed, args.matrix_dir)
-            plans, plan_ms = prepare(offsets, columns, shape, args.preparations)
+            plans, plan_ms = prepare(offsets, columns, shape, names, args.preparations)
             rows = torch.arange(shape[0], dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
             cols = columns.cuda()
             for width in args.widths:
@@ -100,35 +119,39 @@ def main():
 
                     outputs = {name: fn() for name, fn in methods.items()}
                     errors = {name: check_output(value, expected, magnitudes) for name, value in outputs.items()}
-                    torch.testing.assert_close(outputs["int32"].view(torch.int32), outputs["compact"].view(torch.int32),
-                                               rtol=0, atol=0)
+                    for name, output in outputs.items():
+                        if name != "int32":
+                            torch.testing.assert_close(outputs["int32"].view(torch.int32), output.view(torch.int32),
+                                                       rtol=0, atol=0)
                     graphs = {name: capture(partial(repeat, fn, args.calls)) for name, fn in methods.items()}
                     a.neg_()
                     for graph, replayed in graphs.values():
                         replayed.fill_(float("nan"))
                         graph.replay()
                         check_output(replayed, -expected, magnitudes)
-                    torch.testing.assert_close(graphs["int32"][1].view(torch.int32), graphs["compact"][1].view(torch.int32),
-                                               rtol=0, atol=0)
+                    for name, (_, output) in graphs.items():
+                        if name != "int32":
+                            torch.testing.assert_close(graphs["int32"][1].view(torch.int32), output.view(torch.int32),
+                                                       rtol=0, atol=0)
 
-                    rng = random.Random(seed)
+                    rng = random.Random(seed + args.order_seed)
                     for clock in ("graph-gpu", "eager-wall"):
                         samples = {name: [] for name in methods}
-                        names = list(methods)
+                        order = list(methods)
                         for _ in range(args.rounds):
-                            rng.shuffle(names)
-                            for name in names:
+                            rng.shuffle(order)
+                            for name in order:
                                 elapsed = (timed_replay(graphs[name][0], args.calls) if clock == "graph-gpu"
                                            else timed_eager(methods[name], args.calls))
                                 samples[name].append(elapsed)
                         for name, plan in plans.items():
-                            bases = plan.tail_destination_bases
+                            encoding, destination_bytes = destination_metrics(plan)
                             records.append(dict(
                                 fixture=case, rows=shape[0], cols=shape[1], nnz=plan.nnz, dtype=args.dtype,
                                 seed=seed, width=width, grid=grid, clock=clock, method=name,
                                 median_us=median(samples[name]), rounds_us=" ".join(f"{v:.5f}" for v in samples[name]),
-                                compact_active=bases is not None, plan_bytes=plan.nbytes,
-                                destination_bytes=plan.destinations.nbytes + (0 if bases is None else bases.nbytes),
+                                compact_active=encoding in ("group-u16", "segment-u8"), encoding=encoding,
+                                plan_bytes=plan.nbytes, destination_bytes=destination_bytes,
                                 tail_edges=plan.tail_cols.numel(), flat_edges=plan.tail_rows.numel(),
                                 tile_ctas=plan.blocks.shape[0], prepare_ms=plan_ms[name],
                                 fp64_max_abs_error=errors[name][0], fp64_max_error_in_eps=errors[name][1],
@@ -150,7 +173,11 @@ def main():
         matrix_sha256={name: hashlib.sha256((args.matrix_dir / name).read_bytes()).hexdigest()
                        for name in args.fixtures if ":" not in name},
         gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
-        rounds=args.rounds, calls=args.calls, preparations=args.preparations,
+        driver=subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], text=True,
+        ).splitlines(),
+        methods=names, fixtures=args.fixtures, seeds=args.seeds, widths=args.widths, grids=args.grids, dtype=args.dtype,
+        rounds=args.rounds, calls=args.calls, preparations=args.preparations, order_seed=args.order_seed,
     ), indent=2) + "\n")
 
 

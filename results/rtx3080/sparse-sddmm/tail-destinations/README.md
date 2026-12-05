@@ -41,3 +41,5 @@ The GPU check covers flat, segmented, packed and identity tails with three launc
 For the profiled graphs, select one matrix and use `--widths 128 --dtype fp16 --seeds 1 --grids separate --profile int32` or `--profile compact` instead of CSV output. Use the CUDA profiler API capture range and CUDA Graph node tracing in Nsight Systems.
 
 [Scalar flat-queue base-load experiment](scalar-flat-base/)
+
+[Per-segment uint8 decoder](segment-bases/)
