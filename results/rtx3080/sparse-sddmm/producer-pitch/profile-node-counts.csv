@@ -1,0 +1,7 @@
+profile,gpu_kernels,copy_kernels,memcpy_activities,memset_activities
+gemm-contiguous,512,0,0,0
+gemm-copy,768,256,0,0
+gemm-pitched,512,0,0,0
+spmm-contiguous,384,0,0,0
+spmm-copy,640,256,0,0
+spmm-pitched,384,0,0,0

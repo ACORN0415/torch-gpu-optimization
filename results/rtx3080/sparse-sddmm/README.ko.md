@@ -22,3 +22,5 @@ SDDMM은 CSR 패턴이 지정한 위치의 내적만 계산합니다. 비교 대
 [Tensor Core 타일의 열 비트맵 출력 맵](compact-tile-map/column-bitmap/README.ko.md)
 
 [행 단위 INT8 SDDMM의 사전 양자화와 매번 양자화 비교](rowwise-int8/README.ko.md)
+
+[GEMM·SpMM에서 SDDMM용 정렬 피처 직접 생성](producer-pitch/README.ko.md)

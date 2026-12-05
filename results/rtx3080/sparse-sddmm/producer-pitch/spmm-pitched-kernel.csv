@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+62.7,8136213,256,31782.1,31778.0,31458,32739,161.1,_hybrid_spmm
+37.3,4831413,128,37745.4,37731.0,37443,38147,121.4,_tile_and_tail_sddmm
