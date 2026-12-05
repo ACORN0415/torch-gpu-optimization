@@ -55,3 +55,5 @@ nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cu
 ```
 
 [Seed 1](seed-1.csv) · [Seed 2](seed-2.csv) · [Seed 3](seed-3.csv) · [Preparation data](setup.csv)
+
+[Padded CUTLASS comparison for these odd shapes](padded-cutlass/)
