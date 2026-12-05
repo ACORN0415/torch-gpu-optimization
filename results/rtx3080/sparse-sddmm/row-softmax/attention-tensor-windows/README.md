@@ -50,3 +50,5 @@ done
 [Packed and queued plan transfers](packed-upload/)
 
 [Persistent plan cache and reuse](plan-cache/)
+
+[Direct BF16 output for hybrid attention](bf16-output/)
