@@ -10,7 +10,9 @@ import statistics
 
 import torch
 
-from linear_splitk import _compact_tail_span, linear_splitk, linear_streamk, linear_tail_splitk
+from linear_splitk import (
+    _compact_tail_span, deep_splitk_config, linear_splitk, linear_streamk, linear_tail_splitk,
+)
 from sparse_weight_residual_tune import capture, measure
 
 
@@ -38,6 +40,11 @@ DEEP_K_SHAPES = ((1, 64, 131072), (1, 192, 65536), (4, 384, 32768),
                  (16, 1536, 16384), (16, 2048, 4096))
 DEEP_K_SPLITS = (8, 16, 32, 64, 128)
 NARROW_SHAPES = (*DEEP_K_SHAPES, (1, 128, 98304), (8, 768, 24576))
+POLICY_SHAPES = (
+    (1, 32, 196608), (1, 96, 81920), (2, 256, 49152), (7, 640, 28672),
+    (12, 1280, 12288), (15, 1792, 8192), (3, 255, 32771), (16, 4096, 4096),
+    (1, 2048, 4096),
+)
 NARROW_STUDY_OPTIONS = {
     f"triton-narrow-{tile_n}-{tile_k}-{splits}": (tile_n, tile_k, splits)
     for tile_n in (16, 32)
@@ -76,6 +83,14 @@ def stream_workspace_bytes(m, n, k, tile_m, workers):
     return 0
 
 
+def split_workspace_bytes(m, n, k, tile_k, splits):
+    if splits == 1:
+        return 0
+    blocks = math.ceil(k / tile_k)
+    active = math.ceil(blocks / math.ceil(blocks / splits))
+    return active * m * n * 4
+
+
 class Cutlass:
     def __init__(self, path):
         self.lib = C.CDLL(path)
@@ -110,12 +125,14 @@ def main():
     parser.add_argument("--case", type=int)
     parser.add_argument("--profile", choices=("torch", *TRITON_METHODS, *CUTLASS_METHODS,
                                               *STREAM_OPTIONS, *TAIL_OPTIONS, *DEEP_K_CUTLASS,
-                                              *DEEP_K_STREAM, *DEEP_K_TRITON_SPLIT, *NARROW_STUDY_OPTIONS))
+                                              *DEEP_K_STREAM, *DEEP_K_TRITON_SPLIT,
+                                              *NARROW_STUDY_OPTIONS, "triton-deep-policy"))
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--stream-tiles", action="store_true")
     study.add_argument("--tail-tiles", action="store_true")
     study.add_argument("--deep-k", action="store_true")
     study.add_argument("--deep-k-narrow", action="store_true")
+    study.add_argument("--deep-k-policy", action="store_true")
     args = parser.parse_args()
     if args.profile is not None:
         if args.case is None or args.out is not None:
@@ -126,11 +143,14 @@ def main():
         parser.error("the selected profile requires --stream-tiles")
     if args.profile in TAIL_OPTIONS and not args.tail_tiles:
         parser.error("the selected profile requires --tail-tiles")
-    deep_k = args.deep_k or args.deep_k_narrow
+    sweep_tiles = args.deep_k_narrow or args.deep_k_policy
+    deep_k = args.deep_k or sweep_tiles
     if args.profile in (*DEEP_K_CUTLASS, *DEEP_K_STREAM, *DEEP_K_TRITON_SPLIT) and not deep_k:
-        parser.error("the selected profile requires --deep-k or --deep-k-narrow")
-    if args.profile in NARROW_STUDY_OPTIONS and not args.deep_k_narrow:
-        parser.error("the selected profile requires --deep-k-narrow")
+        parser.error("the selected profile requires a deep-K study")
+    if args.profile in NARROW_STUDY_OPTIONS and not sweep_tiles:
+        parser.error("the selected profile requires a tile sweep")
+    if args.profile == "triton-deep-policy" and not args.deep_k_policy:
+        parser.error("the selected profile requires --deep-k-policy")
     torch.manual_seed(args.seed)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     rng = random.Random(args.seed)
@@ -141,6 +161,8 @@ def main():
         shapes = TAIL_SHAPES
     if deep_k:
         shapes = NARROW_SHAPES if args.deep_k_narrow else DEEP_K_SHAPES
+    if args.deep_k_policy:
+        shapes = POLICY_SHAPES
     if args.case is not None and not 0 <= args.case < len(shapes):
         parser.error("--case is out of range for the selected study")
     if args.case is not None:
@@ -158,7 +180,7 @@ def main():
                 a, w, tile_m=64 if m >= 128 else 32, group_m=4, full_k=True, out=out
             ),
         }
-        workspaces = {"triton-splitk": 4 * m * n * 4, "triton-unsplit": 0,
+        workspaces = {"triton-splitk": split_workspace_bytes(m, n, k, 32, 4), "triton-unsplit": 0,
                       "triton-streamk": stream_workspace_bytes(m, n, k, 16, sms)}
         if args.stream_tiles:
             for name, (tile_m, waves, stages) in STREAM_OPTIONS.items():
@@ -182,7 +204,7 @@ def main():
         if deep_k:
             for name, splits in DEEP_K_TRITON_SPLIT.items():
                 entries[name] = partial(linear_splitk, a, w, splits=splits, compact_splits=True, out=out)
-                workspaces[name] = splits * m * n * 4
+                workspaces[name] = split_workspace_bytes(m, n, k, 32, splits)
             for name, (waves, compact) in DEEP_K_STREAM.items():
                 workers = sms * waves
                 entries[name] = partial(linear_streamk, a, w, programs=workers,
@@ -191,13 +213,17 @@ def main():
                 workspaces[name] = compact_bytes if compact else (
                     workers * 2 * 16 * 64 * 4 if compact_bytes else 0
                 )
-        if args.deep_k_narrow:
+        if sweep_tiles:
             for name, (tile_n, tile_k, splits) in NARROW_STUDY_OPTIONS.items():
                 entries[name] = partial(linear_splitk, a, w, splits=splits, tile_n=tile_n,
                                         tile_k=tile_k, compact_splits=True, out=out)
-                blocks = math.ceil(k / tile_k)
-                active = math.ceil(blocks / math.ceil(blocks / splits))
-                workspaces[name] = active * m * n * 4
+                workspaces[name] = split_workspace_bytes(m, n, k, tile_k, splits)
+        if args.deep_k_policy:
+            settings = deep_splitk_config(m, n, k, sms)
+            entries["triton-deep-policy"] = partial(linear_splitk, a, w, out=out, **settings)
+            workspaces["triton-deep-policy"] = split_workspace_bytes(
+                m, n, k, settings["tile_k"], settings["splits"]
+            )
         statuses = {name: 0 for name in entries}
         plans = []
         graphs = {}

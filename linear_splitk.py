@@ -1,5 +1,7 @@
 """Inference-only CUDA linear with optional deterministic split-K reduction."""
 
+import math
+
 import torch
 import triton
 import triton.language as tl
@@ -305,6 +307,23 @@ def pack_linear_rows(tensor, *, alignment_bytes=256):
         return tensor
     padded = tensor.new_empty((rows, triton.cdiv(width, alignment) * alignment))
     return padded[:, :width].copy_(tensor)
+
+
+def deep_splitk_config(m: int, n: int, k: int, sm_count: int):
+    """Choose explicit linear_splitk settings for small-M, long-K inference.
+
+    Target about 2.5 CTAs per SM, limiting partition count to leave at
+    least 16 K tiles of work per full partition. Select once per shape.
+    """
+    if (any(type(value) is not int for value in (m, n, k, sm_count))
+            or not (1 <= m <= 16 and n >= 1 and k >= 4096 and sm_count >= 1)):
+        raise ValueError("Expected integer dimensions with 1–16 rows, positive N and SM count, and K >= 4096")
+    tile_n, tile_k = 32, 64
+    output_tiles = triton.cdiv(n, tile_n)
+    target = 2.5 * sm_count / output_tiles
+    desired = 1 << min(7, max(0, round(math.log2(target))))
+    max_splits = 1 << ((k // (16 * tile_k)).bit_length() - 1)
+    return dict(tile_n=tile_n, tile_k=tile_k, splits=min(desired, max_splits), compact_splits=True)
 
 
 def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, bias=None, gelu=None, residual=None, out=None, workspace=None, compact_splits=False, balanced_splits=False, direct_single_split=False, narrow_reduce=False):
