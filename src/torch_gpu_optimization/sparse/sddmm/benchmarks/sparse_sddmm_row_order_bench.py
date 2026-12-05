@@ -1,4 +1,4 @@
-"""Compare natural, bipartite RCM and native BSMR row orders in one SDDMM kernel."""
+"""Compare natural, RCM, adaptive bands and native BSMR row orders in one SDDMM kernel."""
 
 import argparse
 import csv
@@ -25,12 +25,13 @@ from torch_gpu_optimization.linear.benchmarks.linear_gemv_reducer_bench import r
 from torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench import orders
 from torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_tile_tail_bench import check_output, wide_reference
 from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_hybrid import bind_sampled_dot_hybrid, make_hybrid_plan
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_row_order import make_adaptive_sddmm_row_order
 from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_empty_runs_bench import timed_eager
 from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench import load_matrix
 from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture
 
 
-METHODS = ("natural", "rcm", "bsmr")
+METHODS = ("natural", "rcm", "bsmr", "adaptive-natural", "adaptive-rcm")
 INPUT_DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16}
 BSMR_PIN = "2072fd187688242c978f4a452ee3ff255e4c28d7"
 
@@ -103,7 +104,9 @@ def make_plans(offsets, columns, shape, row_orders, minimum, repeats):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrix", type=Path, required=True)
-    parser.add_argument("--bsmr-rows", type=Path, required=True)
+    parser.add_argument("--bsmr-rows", type=Path)
+    parser.add_argument("--adaptive-band", action="store_true", help="Optimize 64-row bands in natural order")
+    parser.add_argument("--adaptive-rcm", action="store_true", help="Optimize 64-row bands in RCM order")
     parser.add_argument("--bsmr-exporter", type=Path, help="Generate the row artifact with the pinned exporter")
     parser.add_argument("--alpha", type=float, default=0.3)
     parser.add_argument("--widths", nargs="+", type=int, default=(32, 79, 128, 257))
@@ -124,15 +127,19 @@ def main():
             or not 1 <= args.minimum <= 256 or not 0 <= args.alpha <= 1):
         parser.error("invalid dimensions, tile threshold, alpha or repeat counts")
     if args.profile and (args.bsmr_exporter or any(len(x) != 1 for x in (args.widths, args.seeds, args.dtypes))):
-        parser.error("profiling uses an existing row artifact and one width, seed and precision")
+        parser.error("profiling uses one width, seed and precision and no BSMR exporter")
+    if (args.bsmr_exporter or args.profile == "bsmr") and args.bsmr_rows is None:
+        parser.error("the BSMR exporter and BSMR profiling require --bsmr-rows")
+    if ((args.profile == "adaptive-natural" and not args.adaptive_band)
+            or (args.profile == "adaptive-rcm" and not args.adaptive_rcm)):
+        parser.error("enable the adaptive method before profiling it")
 
     torch.set_num_threads(2)
     offsets, columns, _, shape = load_matrix(args.matrix)
     if not columns.numel():
-        parser.error("the native BSMR planner requires a nonempty mask")
+        parser.error("the row-order benchmark requires a nonempty mask")
     if args.bsmr_exporter:
         export_order(args.bsmr_exporter, args.bsmr_rows, offsets, columns, shape, args.alpha, args.preparations)
-    bsmr, bsmr_ms = load_bsmr_order(args.bsmr_rows, offsets, columns, shape, args.alpha)
     rcm_samples = []
     for _ in range(args.preparations):
         started = perf_counter_ns()
@@ -140,10 +147,38 @@ def main():
                                    shape=shape)
         rcm, _ = orders(matrix)
         rcm_samples.append((perf_counter_ns() - started) / 1e6)
-    row_ms = {"natural": 0, "rcm": median(rcm_samples), "bsmr": bsmr_ms}
+    row_orders = {"natural": None, "rcm": rcm}
+    row_ms = {"natural": 0, "rcm": median(rcm_samples)}
+    if args.bsmr_rows is not None:
+        row_orders["bsmr"], row_ms["bsmr"] = load_bsmr_order(args.bsmr_rows, offsets, columns, shape, args.alpha)
+    adaptive_stats = {}
+    for enabled, start in ((args.adaptive_band, "natural"), (args.adaptive_rcm, "rcm")):
+        if not enabled:
+            continue
+        samples = []
+        for _ in range(args.preparations):
+            began = perf_counter_ns()
+            prepared = make_adaptive_sddmm_row_order(
+                offsets, columns, shape, minimum=args.minimum, initial_order=row_orders[start],
+            )
+            samples.append((perf_counter_ns() - began) / 1e6)
+        name = f"adaptive-{start}"
+        row_orders[name] = prepared.row_order
+        adaptive_ms = median(samples)
+        row_ms[name] = row_ms[start] + adaptive_ms
+        adaptive_stats[name] = dict(
+            prepare_ms=adaptive_ms, baseline_bands=prepared.baseline_bands,
+            exact_bands=prepared.exact_bands, coarse_bands=prepared.coarse_bands,
+            baseline_proxy=prepared.baseline_proxy, selected_proxy=prepared.selected_proxy,
+        )
+
     torch.cuda.init()
-    plans, plan_ms = make_plans(offsets, columns, shape, dict(natural=None, rcm=rcm, bsmr=bsmr),
-                                args.minimum, args.preparations)
+    plans, plan_ms = make_plans(offsets, columns, shape, row_orders, args.minimum, args.preparations)
+    for name, stats in adaptive_stats.items():
+        for method, kind in ((name, "selected"), (name.removeprefix("adaptive-"), "baseline")):
+            plan = plans[method]
+            if stats[f"{kind}_proxy"] != 256 * plan.blocks.shape[0] + 4 * plan.tail_cols.numel():
+                raise RuntimeError(f"Adaptive proxy does not match the {method} panel plan")
     rows_gpu = torch.arange(shape[0], dtype=torch.int32).repeat_interleave(offsets.diff()).cuda()
     cols_gpu = columns.cuda()
 
@@ -183,9 +218,9 @@ def main():
                     check_output(result, -expected, magnitudes)
 
                 rng = random.Random(seed + args.order_seed)
-                names = list(METHODS)
+                names = list(plans)
                 for clock in ("graph-gpu", "eager-wall"):
-                    samples = {name: [] for name in METHODS}
+                    samples = {name: [] for name in plans}
                     for _ in range(args.rounds):
                         rng.shuffle(names)
                         for name in names:
@@ -212,13 +247,18 @@ def main():
         writer = csv.DictWriter(stream, fieldnames=list(records[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(records)
-    sources = (Path(__file__), Path(__file__).parents[1] / "sparse_sddmm_hybrid.py")
+    sources = (Path(__file__), Path(__file__).parents[1] / "sparse_sddmm_hybrid.py",
+               Path(__file__).parents[1] / "sparse_sddmm_row_order.py")
     args.out.with_suffix(".json").write_text(json.dumps(dict(
         source_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, text=True).strip(),
         source_sha256={str(path.resolve().relative_to(REPO_ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
                        for path in sources},
         matrix_sha256=hashlib.sha256(args.matrix.read_bytes()).hexdigest(),
-        bsmr_rows_sha256=hashlib.sha256(args.bsmr_rows.read_bytes()).hexdigest(),
+        bsmr_rows_sha256=(hashlib.sha256(args.bsmr_rows.read_bytes()).hexdigest()
+                          if args.bsmr_rows is not None else None),
+        adaptive=adaptive_stats,
+        row_order_sha256={name: hashlib.sha256(np.asarray(order, dtype="<i4").tobytes()).hexdigest()
+                          for name, order in row_orders.items() if order is not None},
         gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
         minimum=args.minimum, one_grid=args.one_grid, alpha=args.alpha, order_seed=args.order_seed,
         rounds=args.rounds, calls=args.calls, preparations=args.preparations,
