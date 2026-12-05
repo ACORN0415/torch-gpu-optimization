@@ -7,6 +7,7 @@ from statistics import median
 
 import torch
 
+from cutlass_linear_compare_bench import split_workspace_bytes
 from linear_deep_odd_cutlass_bench import profile
 from linear_gemv_split import prepare_gemv_split
 from linear_splitk import deep_splitk_config, pack_linear_rows, prepare_deep_splitk
@@ -18,6 +19,8 @@ SHAPES = (
     (513, 8209), (1024, 4096), (2048, 4096), (4096, 4096),
 )
 HOLDOUT_SHAPES = ((48, 163843), (96, 98307), (257, 12291), (640, 8195), (3072, 4096))
+SPLIT_SHAPES = ((32, 196608), (48, 163843), (63, 131075), (96, 98307), (191, 65539))
+SPLIT_HOLDOUT = ((40, 172035), (56, 147459), (72, 114691), (112, 90115))
 DIRECT = {
     f"direct-r{rows}-bk{bk}-w{warps}": (rows, bk, warps)
     for rows, bk, warps in (
@@ -31,6 +34,12 @@ PIPELINED = {
     for name in ("direct-r1-bk256-w2", "direct-r1-bk1024-w4", "direct-r4-bk1024-w4")
     for depth in (2, 3, 4)
 }
+SPLIT_SWEEP = {
+    f"simt-r{tile}-bk{bk}-s{parts}-stage{depth or 0}": (tile, bk, parts, depth)
+    for tile, bk in ((1, 512), (1, 1024), (2, 512))
+    for parts in (2, 4, 8, 16)
+    for depth in (None, 4)
+}
 
 
 @torch.inference_mode()
@@ -40,13 +49,19 @@ def main():
     parser.add_argument("--case", type=int)
     parser.add_argument("--dtype", choices=DTYPES, default="fp16")
     parser.add_argument("--out")
-    parser.add_argument("--pipeline-sweep", action="store_true")
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument("--pipeline-sweep", action="store_true")
+    study.add_argument("--split-sweep", action="store_true")
     parser.add_argument("--holdout", action="store_true")
-    parser.add_argument("--profile", choices=("torch", "tensor-core", "simt-split", *DIRECT, *PIPELINED))
+    parser.add_argument("--profile", choices=("torch", "tensor-core", "simt-split", *DIRECT, *PIPELINED, *SPLIT_SWEEP))
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or (args.profile and args.case is None):
         parser.error("select --out or --case with --profile")
-    shapes = HOLDOUT_SHAPES if args.holdout else SHAPES
+    split_study = args.split_sweep or args.profile in SPLIT_SWEEP
+    if split_study:
+        shapes = SPLIT_HOLDOUT if args.holdout else SPLIT_SHAPES
+    else:
+        shapes = HOLDOUT_SHAPES if args.holdout else SHAPES
     if args.case is not None and not 0 <= args.case < len(shapes):
         parser.error("--case is out of range for this shape set")
     torch.manual_seed(args.seed)
@@ -69,14 +84,27 @@ def main():
                                                    reduction_block=block, out=out)
         calls["simt-split"] = prepare_gemv_split(a, packed, splits=16, rows_per_cta=2, block_k=512,
                                                   num_warps=4, fast_bulk=True, out=out)
-        for name, (tile, bk, warps) in DIRECT.items():
+        scratch = {"tensor-core": split_workspace_bytes(1, n, k, 64, splits), "simt-split": 16 * n * 4}
+        direct = DIRECT if not split_study else {
+            name: DIRECT[name] for name in ("direct-r1-bk1024-w4", "direct-r4-bk1024-w4")
+        }
+        for name, (tile, bk, warps) in direct.items():
             calls[name] = prepare_gemv_split(a, packed, splits=1, rows_per_cta=tile, block_k=bk,
                                             num_warps=warps, fast_bulk=True, out=out)
-        if args.pipeline_sweep or args.profile in PIPELINED:
+        if args.pipeline_sweep or args.profile in PIPELINED or split_study:
             for name, ((tile, bk, warps), depth) in PIPELINED.items():
+                if split_study and (name.rsplit("-stage", 1)[0] not in direct or depth != 4):
+                    continue
                 calls[name] = prepare_gemv_split(a, packed, splits=1, rows_per_cta=tile, block_k=bk,
                                                 num_warps=warps, fast_bulk=True, loop_stages=depth, out=out)
+        if split_study:
+            for name, (tile, bk, parts, depth) in SPLIT_SWEEP.items():
+                calls[name] = prepare_gemv_split(a, packed, splits=parts, rows_per_cta=tile, block_k=bk,
+                                                num_warps=4, fast_bulk=True, loop_stages=depth, out=out)
+                scratch[name] = parts * n * 4
         if args.profile:
+            if args.profile not in calls:
+                parser.error("profile is not available in this study")
             run = calls[args.profile]
             run()
             torch.cuda.synchronize()
@@ -107,10 +135,13 @@ def main():
             for name in names:
                 samples[name].append(measure(graphs[name]))
         for name, times in samples.items():
-            rows.append(dict(n=n, k=k, seed=args.seed, dtype=args.dtype, method=name,
-                             tensor_core_splits=splits, tensor_core_reduce_block=block,
-                             max_abs_from_fp64=errors[name], graph_us=median(times),
-                             rounds_us=" ".join(f"{v:.5f}" for v in times)))
+            row = dict(n=n, k=k, seed=args.seed, dtype=args.dtype, method=name,
+                       tensor_core_splits=splits, tensor_core_reduce_block=block,
+                       max_abs_from_fp64=errors[name], graph_us=median(times),
+                       rounds_us=" ".join(f"{v:.5f}" for v in times))
+            if split_study:
+                row["workspace_bytes"] = "" if name == "torch" else scratch.get(name, 0)
+            rows.append(row)
     with open(args.out, "w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
