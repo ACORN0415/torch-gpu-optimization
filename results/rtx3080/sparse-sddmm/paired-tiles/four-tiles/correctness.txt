@@ -1,0 +1,1 @@
+Passed independent hybrid checks and 4/2/1-tile SDDMM checks with permuted FP16/BF16 inputs, sparse fallback and changed-input CUDA Graph replay.

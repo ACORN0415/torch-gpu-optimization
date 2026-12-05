@@ -1,0 +1,3 @@
+mode,registers_per_thread,grid_x,block_x,static_shared_bytes,dynamic_shared_bytes,local_bytes_per_thread,launches
+paired,40,1024,128,0,6144,0,32
+quad,48,512,128,0,10240,0,32
