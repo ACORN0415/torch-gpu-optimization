@@ -28,8 +28,9 @@ class TunedCSRSpMM:
         return self._run(dense, out=out)
 
 
-def _spmm_candidates(offsets, columns, values, block_n):
+def _spmm_candidates(offsets, columns, values, width):
     # CPU metadata is fixed; each bound implementation reads the current values.
+    block_n = 32 if width <= 32 else 64
     offsets_cuda, columns_cuda = offsets.to(values.device), columns.to(values.device)
     simt = partial(packed_csr_spmm, offsets_cuda, columns_cuda, values, block_n=block_n)
     nonempty = offsets.diff() > 0
@@ -43,6 +44,9 @@ def _spmm_candidates(offsets, columns, values, block_n):
         if cpu.short_count:
             methods[f"packed-{limit}"] = partial(simt, plan=cpu.to(values.device),
                                                  rows_per_cta=pack_rows, num_warps=warps)
+    # The Tensor Core implementation puts the output-column tiles in grid Y.
+    if width > block_n * 65535:
+        return methods
     ordered = columns[:-1] < columns[1:]
     starts = offsets[1:-1]
     ordered[starts[(starts > 0) & (starts < columns.numel())].long() - 1] = True
@@ -87,7 +91,7 @@ def tune_csr_spmm(offsets, columns, values, sample, *, rounds=5, replays=50):
     with torch.cuda.device(sample.device):
         if torch.cuda.is_current_stream_capturing():
             raise ValueError("Tune CSR SpMM before capturing a CUDA graph")
-        methods = _spmm_candidates(offsets, columns, values, 32 if sample.shape[1] <= 32 else 64)
+        methods = _spmm_candidates(offsets, columns, values, sample.shape[1])
         names = tuple(methods)
         winner = names[0]
         timings = ()

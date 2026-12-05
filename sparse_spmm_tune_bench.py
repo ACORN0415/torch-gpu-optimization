@@ -73,6 +73,8 @@ def check_tuned_spmm():
         ref = torch.stack((2 * dense[6].float() + dense[0].float(), torch.zeros_like(dense[0]).float(),
                            dense[8].float() + dense[7].float()))
         torch.testing.assert_close(unordered(dense), ref, atol=0, rtol=0)
+        wide = _spmm_candidates(offsets, columns, values, 64 * 65535 + 1)
+        assert wide and all(not name.startswith("hybrid") for name in wide)
     print("Tuned SpMM: FP16/BF16, pitched inputs, output validation, unordered CSR, changing values and graph replay passed")
 
 
@@ -109,7 +111,7 @@ def main():
     # Tuning uses the original sample. Verify the selected method and controls
     # on a different address and with changed features before timing.
     test_dense = dense.flip(1).neg_()
-    methods = _spmm_candidates(offsets, columns, values, min(64, args.width))
+    methods = _spmm_candidates(offsets, columns, values, args.width)
     methods["selected"] = tuned
     with torch.sparse.check_sparse_tensor_invariants():
         cpu_csr = torch.sparse_csr_tensor(offsets, columns, values.cpu().double(), size=shape)
