@@ -31,3 +31,5 @@ bcsstk17에서 기준 64의 자연 순서 플랜은 4,193 KiB, 패널 플랜은 
 [환경과 재현 명령](README.md#reproduce) · [타일 기준 64 시드 1](min64-seed-1.csv) · [타일 기준 128 시드 1](min128-seed-1.csv)
 
 [SIMT 잔여 인덱스 압축 결과](compact-tail/README.ko.md)
+
+[SIMT 잔여 간선 실행 단위 비교](tail-geometry/README.ko.md)

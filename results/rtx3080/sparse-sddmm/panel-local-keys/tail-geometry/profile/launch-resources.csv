@@ -1,0 +1,12 @@
+trace,kernel,grid_x,grid_y,grid_z,block_x,block_y,block_z,registers_per_thread,instances
+k128-case1-compact-e32-w4,_sampled_dot,1887,1,1,128,1,1,47,32
+k128-case1-compact-e32-w4,_tile_sddmm,2907,1,1,128,1,1,40,32
+k128-case1-compact-e8-w4,_sampled_dot,7547,1,1,128,1,1,24,32
+k128-case1-compact-e8-w4,_tile_sddmm,2907,1,1,128,1,1,40,32
+k128-case3-compact-e32-w4,_sampled_dot,4622,1,1,128,1,1,40,32
+k128-case3-compact-e8-w2,_sampled_dot,18487,1,1,64,1,1,34,32
+k257-case3-compact-e32-w4,_sampled_dot,4622,1,1,128,1,1,206,32
+k257-case3-compact-e4-w1,_sampled_dot,36973,1,1,32,1,1,88,32
+k257-case3-compact-e8-w4,_sampled_dot,18487,1,1,128,1,1,56,32
+k64-case3-compact-e32-w4,_sampled_dot,4622,1,1,128,1,1,34,32
+k64-case3-compact-e8-w4,_sampled_dot,18487,1,1,128,1,1,22,32
