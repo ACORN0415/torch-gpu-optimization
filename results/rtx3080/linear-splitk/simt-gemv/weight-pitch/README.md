@@ -25,3 +25,5 @@ for phase in 1 2 3; do
     --out "results/local/simt-gemv-pitch/run-$phase"
 done
 ```
+
+[Unmasked loads on complete K blocks](full-k-blocks/)
