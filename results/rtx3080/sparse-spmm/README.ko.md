@@ -11,3 +11,5 @@
 [독립 SpMM을 CUDA Graph로 재생한 공식 TileSpMM 비교](tilespmm/README.ko.md)
 
 [CSR SpMM 짧은 행 묶음 처리](packed-short-rows/README.ko.md)
+
+[고정 CSR 반복 실행의 측정 기반 경로 선택](prepared-tuning/README.ko.md)

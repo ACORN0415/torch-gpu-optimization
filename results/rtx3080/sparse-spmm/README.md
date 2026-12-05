@@ -64,3 +64,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Native TileSpMM comparison with complete SpMM CUDA Graph replay](tilespmm/)
 
 [Packed short rows for CSR SpMM](packed-short-rows/)
+
+[Measured plan selection for fixed CSR inference](prepared-tuning/)

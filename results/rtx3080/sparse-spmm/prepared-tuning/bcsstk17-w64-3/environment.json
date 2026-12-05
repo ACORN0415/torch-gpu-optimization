@@ -1,0 +1,40 @@
+{
+  "matrix": "bcsstk17.tar.gz",
+  "phase": 3,
+  "width": 64,
+  "rows": 10974,
+  "columns": 10974,
+  "nnz": 428650,
+  "triton_output_bytes": 2809344,
+  "source": "9c2a8e9eb4475ea4b2cd8005eb7cb5f460bbda35",
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "cold": {
+    "wall_ms": 576.512398023624,
+    "peak_bytes": 6600704,
+    "retained_bytes": 3654144,
+    "selected": "hybrid-packed-4",
+    "candidates_us": {
+      "csr-w1": 44.13440227508545,
+      "packed-4": 33.259520530700684,
+      "packed-16": 42.37311840057373,
+      "hybrid": 18.411519527435303,
+      "hybrid-packed-4": 17.26464033126831,
+      "hybrid-packed-8": 17.42848038673401
+    }
+  },
+  "warm": {
+    "wall_ms": 222.88392699556425,
+    "peak_bytes": 6600704,
+    "retained_bytes": 3654144,
+    "selected": "hybrid-packed-4",
+    "candidates_us": {
+      "csr-w1": 44.13440227508545,
+      "packed-4": 33.259520530700684,
+      "packed-16": 48.25088024139404,
+      "hybrid": 17.592320442199707,
+      "hybrid-packed-4": 17.36448049545288,
+      "hybrid-packed-8": 17.89952039718628
+    }
+  }
+}
