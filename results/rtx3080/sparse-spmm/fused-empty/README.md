@@ -20,7 +20,7 @@ All timed candidates passed against PyTorch CSR at absolute and relative toleran
 ```sh
 for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
   for phase in 1 2 3; do
-    python sparse_spmm_locality_bench.py --matrix "$matrix" --compact --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench --matrix "$matrix" --compact --phase "$phase" \
       --out "results/local/spmm-fused/$matrix-$phase"
   done
 done

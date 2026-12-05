@@ -1,0 +1,21 @@
+{
+  "matrix": "p2p-Gnutella31.txt.gz",
+  "phase": 3,
+  "rows": 62586,
+  "columns": 62586,
+  "nnz": 147892,
+  "windows": 0,
+  "plan_bytes": 250344,
+  "python_numpy": "2.2.6",
+  "source": "7a85dac0b4fcebd4b91e0dba20279d16662c4363",
+  "peak_traced_bytes": {
+    "baseline": 6510179,
+    "vectorized": 2129190
+  },
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "width": 32,
+  "selected": {
+    "baseline": "packed-16",
+    "vectorized": "packed-16"
+  }
+}

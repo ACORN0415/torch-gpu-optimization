@@ -44,7 +44,7 @@ Keep W8A16 as the deployment baseline for the tested settings. The hybrid remove
 Using the [pinned Granite setup](../../../README.md#real-granite-moe-checkpoint-validation) and its dependency `PYTHONPATH`:
 
 ```bash
-.venv/bin/python -u granite_decode_bench.py \
+.venv/bin/python -u -m torch_gpu_optimization.granite.benchmarks.granite_decode_bench \
   --model results/local/granite-input/model \
   --corpus results/local/granite-input/wikitext-2-raw-v1/test-00000-of-00001.parquet \
   --out results/local/granite-decode/run-1 --profile

@@ -30,7 +30,7 @@ The experimental cache allocates K/V capacity once and copies only new states in
 
 The results use 12 blocks per cell from two processes with reversed layout ordering. Logits matched the dynamic cache exactly at prefill and the first two decode steps in all 36 checks. The 512-token Nsight captures showed the same 768 FlashAttention kernels in both processes. Cache concatenation was replaced by copies. The total observed concat-kernel count dropped by 768 and the direct-copy count rose by 768 across 16 decode steps. The total launch count stayed the same. No hardware-bandwidth measurement is inferred from these counts. The default cache remains dynamic.
 
-Reproduce the prefix-view comparison with `granite_qkv_decode_bench.py --mode fused --layouts dynamic prefix --prefixes 512 2048` and the pinned model and corpus from the parent experiment.
+Reproduce the prefix-view comparison with `python -m torch_gpu_optimization.granite.benchmarks.granite_qkv_decode_bench --mode fused --layouts dynamic prefix --prefixes 512 2048` and the pinned model and corpus from the parent experiment.
 
 [Single-launch K/V append comparison and direct buffer validation](fused-kv-copy/)
 

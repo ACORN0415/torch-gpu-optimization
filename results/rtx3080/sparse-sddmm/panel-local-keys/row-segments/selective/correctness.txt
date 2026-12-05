@@ -1,0 +1,3 @@
+320 FP16/BF16 GPU checks passed. Split/fused queues, both layouts and edge orders passed.
+Changed-input CUDA Graph replay passed for the fused queues.
+CPU reconstruction confirmed exactly-once CSR writes and both homogeneous queue fallbacks.

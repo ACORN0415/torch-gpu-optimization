@@ -23,4 +23,4 @@ Pooled CUDA Graph medians in µs from 15 samples per shape, timed on held-out fi
 
 At M=512, fused and materialized eager medians were 429.29 and 493.13 µs. PyTorch-managed incremental peak allocation was 15.75 versus 18.00 MiB. Nsight Systems records two kernels per fused call and four per materialized call. Resident channel factors add 18 KiB for K=4608. Outputs and intermediate allocation are measured per call, separate from static weights and factors. These experiments use synthetic projections.
 
-Run a fresh phase with `.venv/bin/python linear_int8_smooth_bench.py --phase 1 --out results/local/linear-int8-smooth/run-1`.
+Run a fresh phase with `.venv/bin/python -m torch_gpu_optimization.linear.benchmarks.linear_int8_smooth_bench --phase 1 --out results/local/linear-int8-smooth/run-1`.

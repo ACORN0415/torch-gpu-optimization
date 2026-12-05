@@ -1,5 +1,7 @@
 # Padded physical row strides for odd-K GEMM
 
+**English** · [한국어](README.ko.md)
+
 The standalone Split-K path can read FP16/BF16 views with unit inner stride and a physical row stride at least as large as the logical K. Its matrix bounds, K tile count, split boundaries and reduction storage still use logical K. The benchmark copies identical logical input or weight rows into separately padded backing tensors. Padding is filled with NaNs, the views retain the original logical shape, and no padding value contributes to the results.
 
 The experiment compares four layouts with the same output buffer and GEMM settings: original, input-only pitch, weight-only pitch, and both pitched. Backing row strides round up to a multiple of 128 elements. Measurements reflect both physical alignment and the necessary stride-specific compiler specialization. They do not isolate memory transactions. CSV operand bytes count the two backing tensors required by that layout. Copies, allocations and packing are outside the timed CUDA Graph replays. Tests compare against FP64 rounded to FP16 and validate replay after changing both versions of the input. Focused checks also cover BF16 and nonzero storage offsets.
@@ -8,11 +10,11 @@ The sweep uses three separately seeded processes, seven interleaved batches of 5
 
 ```sh
 for seed in 1 2 3; do
-  python linear_gemm_pitch_bench.py --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_pitch_bench --seed "$seed" --out "seed-$seed.csv"
 done
 for layout in original input weight both; do
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$layout" python linear_gemm_pitch_bench.py --profile "$layout"
+    -o "$layout" python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_pitch_bench --profile "$layout"
 done
 ```
 

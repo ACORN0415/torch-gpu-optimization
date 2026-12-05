@@ -22,7 +22,7 @@ Maximum absolute reference error was 5.96e-7. Replay covered mixed bands, multip
 ```sh
 for phase in 1 2 3; do
   for matrix in wiki-Vote.txt.gz email-Eu-core.txt.gz; do
-    python sparse_row_softmax_bench.py --attention-compact-sweep \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention-compact-sweep \
       --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
       --out "results/local/sddmm-attention-compact/$matrix-$phase"
   done

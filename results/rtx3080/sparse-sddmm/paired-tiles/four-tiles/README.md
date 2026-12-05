@@ -1,5 +1,7 @@
 # Four-tile query reuse for SDDMM on RTX 3080
 
+[한국어](README.ko.md)
+
 The four-tile schedule groups 16×16 tiles that share the same logical query block into one 16×64 tensor-core product. Groups use exact 4-, 2- or 1-tile branches within a single CUDA kernel. Each 16-column subrange retains the original key block and CSR destination mapping. The SIMT edge fallback is unchanged. The extra metadata is kept per scheduled program. Grouping is optional.
 
 The comparison uses the [paired-tile study](../) inputs and methodology and adds an uneven pattern with 1, 3, 6, or 8 dense tiles per query block plus random candidate edges. The same CSR plan, BF16 features, and FP64 reference are used with independent, paired, and up-to-four tile schedules. Results are medians across three processes with separate seeds, using seven interleaved sets of 50 CUDA Graph replays each. Schedule build time covers CPU work only, and timing excludes plan build and upload. Output size is identical across methods. Base schedule and additional metadata sizes are in the CSV.
@@ -9,12 +11,12 @@ Focused checks include all three group widths within one launch, FP16 and BF16, 
 ```sh
 for size in 1024 4096 8192; do
   for seed in 1 2 3; do
-    python sparse_sddmm_reuse_bench.py --quads --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reuse_bench --quads --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for mode in paired quad; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "$mode" python sparse_sddmm_reuse_bench.py --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reuse_bench --profile "$mode"
 done
 ```
 

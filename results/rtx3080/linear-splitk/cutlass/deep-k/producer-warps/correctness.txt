@@ -1,0 +1,9 @@
+torch.float16 warps 1 prepared unsplit/split graph update and pitched output passed
+torch.float16 warps 2 prepared unsplit/split graph update and pitched output passed
+torch.float16 warps 4 prepared unsplit/split graph update and pitched output passed
+torch.float16 warps 8 prepared unsplit/split graph update and pitched output passed
+torch.bfloat16 warps 1 prepared unsplit/split graph update and pitched output passed
+torch.bfloat16 warps 2 prepared unsplit/split graph update and pitched output passed
+torch.bfloat16 warps 4 prepared unsplit/split graph update and pitched output passed
+torch.bfloat16 warps 8 prepared unsplit/split graph update and pitched output passed
+Invalid producer warp counts rejected by both APIs.

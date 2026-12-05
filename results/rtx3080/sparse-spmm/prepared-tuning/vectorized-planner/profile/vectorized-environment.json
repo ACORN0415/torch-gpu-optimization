@@ -1,0 +1,22 @@
+{
+  "matrix": "bcsstk17.tar.gz",
+  "phase": 1,
+  "rows": 10974,
+  "columns": 10974,
+  "nnz": 428650,
+  "windows": 1404,
+  "plan_bytes": 1894876,
+  "python_numpy": "2.2.6",
+  "source": "2fcc3119b94b45517c0a4ffdcde8e3abbb223284",
+  "peak_traced_bytes": {
+    "baseline": 14498941,
+    "vectorized": 4415968
+  },
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "width": 64,
+  "selected": {
+    "baseline": "hybrid-packed-4",
+    "vectorized": "hybrid-packed-8"
+  },
+  "profile_method": "hybrid-packed-8"
+}

@@ -1,0 +1,34 @@
+{
+  "matrix": "p2p-Gnutella31.txt.gz",
+  "phase": 1,
+  "width": 32,
+  "rows": 62586,
+  "columns": 62586,
+  "nnz": 147892,
+  "triton_output_bytes": 8011008,
+  "source": "9c2a8e9eb4475ea4b2cd8005eb7cb5f460bbda35",
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "cold": {
+    "wall_ms": 1298.113937024027,
+    "peak_bytes": 9604608,
+    "retained_bytes": 1092608,
+    "selected": "packed-16",
+    "candidates_us": {
+      "csr-w1": 37.37600088119507,
+      "packed-4": 35.69664001464844,
+      "packed-16": 25.231359004974365
+    }
+  },
+  "warm": {
+    "wall_ms": 119.18289097957313,
+    "peak_bytes": 9604608,
+    "retained_bytes": 1092608,
+    "selected": "packed-16",
+    "candidates_us": {
+      "csr-w1": 37.37600088119507,
+      "packed-4": 35.737600326538086,
+      "packed-16": 25.14944076538086
+    }
+  }
+}

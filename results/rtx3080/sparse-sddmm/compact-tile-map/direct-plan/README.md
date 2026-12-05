@@ -1,5 +1,7 @@
 # Direct compact SDDMM plan construction
 
+[한국어](README.ko.md)
+
 `make_hybrid_plan(..., compact_mapping=True)` builds the same representation as making the original CSR tile plan and applying `compact_tile_mapping`. Full tiles with unpermuted columns use row bases without first allocating the 256-entry destination table. For a column permutation, decreasing original column order rules out compression, consecutive increasing original columns qualify, and increasing columns with gaps are checked against actual CSR destinations. Mixed plans write each compressed or explicit tile directly at its final offset. Both builders keep explicit maps where compression would increase resident bytes.
 
 The CPU benchmark measures the complete warmed plan build, including any post-transform, with no device transfer. Each process interleaves seven timed builds per method. Three processes use different seeds. `tracemalloc` separately records a whole-build peak of Python and registered allocator memory, including NumPy allocations. It does not measure process RSS, device memory or total allocation traffic. Plan tensors, their dtypes and contents are checked for equality. Tests also cover ascending column gaps, odd dimensions, permutations, both SIMT tail orders, and CUDA Graph replay with different inputs.
@@ -7,15 +9,15 @@ The CPU benchmark measures the complete warmed plan build, including any post-tr
 Nsight Systems profiles the same 8192 BF16 band case at feature width 128, with 32 calls and an identical four-tile schedule. It measures GPU equivalence after construction; the CPU timing demonstrates planner latency. RTX 3080, driver 610.88, Nsight Systems 2025.5.2. Source commit `d2c4c65`.
 
 ```sh
-python sparse_sddmm_plan_bench.py --validate
+python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_plan_bench --validate
 for size in 4096 8192 16384; do
   for seed in 1 2 3; do
-    python sparse_sddmm_plan_bench.py --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_plan_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for mode in post direct; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "$mode" python sparse_sddmm_plan_bench.py --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_plan_bench --profile "$mode"
 done
 ```
 

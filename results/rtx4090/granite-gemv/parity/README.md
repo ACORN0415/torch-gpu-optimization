@@ -32,15 +32,15 @@ Use the pinned [Granite setup](../../../../README.md#real-granite-moe-checkpoint
 ```bash
 inputs=results/local/granite-input
 out=results/local/granite-gemv/parity
-.venv/bin/python granite_gemv_divergence.py \
+.venv/bin/python -m torch_gpu_optimization.granite.checks.granite_gemv_divergence \
     --model "$inputs/model" \
     --corpus "$inputs/wikitext-2-raw-v1/test-00000-of-00001.parquet" \
     --reference results/rtx4090/granite-gemv/runtime128/greedy.json \
     --out "$out/divergence.json"
-.venv/bin/python -u granite_decode_bench.py \
+.venv/bin/python -u -m torch_gpu_optimization.granite.benchmarks.granite_decode_bench \
     --model "$inputs/model" \
     --corpus "$inputs/wikitext-2-raw-v1/test-00000-of-00001.parquet" \
     --out "$out" --ordered-gemv --greedy --greedy-tokens 128 --quality-tokens 128
-.venv/bin/python granite_decode_gemv_test.py
-.venv/bin/python moe_w8a8_test.py
+.venv/bin/python -m torch_gpu_optimization.granite.checks.granite_decode_gemv_test
+.venv/bin/python -m torch_gpu_optimization.moe.checks.moe_w8a8_test
 ```

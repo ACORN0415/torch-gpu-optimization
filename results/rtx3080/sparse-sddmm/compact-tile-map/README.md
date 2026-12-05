@@ -1,5 +1,7 @@
 # Compact tile-to-CSR destination maps on RTX 3080
 
+[한국어](README.ko.md)
+
 The hybrid SDDMM normally stores 256 int32 destinations per 16×16 tensor-core tile. If all 16 positions in each row are consecutive and present, the compact format stores only the 16 row bases and reconstructs each index as base plus column lane. This keeps the original CSR order, including grouped query tiles and both key-group accumulator layouts. Tile order, feature order, routing to tensor cores, and the SIMT tail are unchanged.
 
 When all selected tiles qualify, the map uses 64 bytes per tile and needs no per-tile offset. In the mixed representation, a signed 64-bit offset per tile identifies either its row bases or its 256 explicit destinations in one data tensor. A negative entry encodes `-start-1`. The planner keeps the original representation if the mixed encoding would save no bytes. Permutations are evaluated on actual CSR destinations, so an occupied but nonconsecutive row cannot take the compact path. The optional CPU transform runs before upload. Its resident bytes exclude CPU temporaries that are used to inspect the dense map.
@@ -11,14 +13,14 @@ Focused checks exercise mixed affine/explicit maps, reversed-permutation fallbac
 ```sh
 for size in 1024 4096 8192; do
   for seed in 1 2 3; do
-    python sparse_sddmm_reuse_bench.py --compact-maps --size "$size" --seed "$seed" \
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reuse_bench --compact-maps --size "$size" --seed "$seed" \
       --patterns band partial-tiles mixed key-rectangle --out "$size-$seed.csv"
   done
 done
 for pattern in band partial-tiles; do
   for mode in quad compact-quad; do
     nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-      -o "$pattern-$mode" python sparse_sddmm_reuse_bench.py --profile "$mode" --profile-pattern "$pattern"
+      -o "$pattern-$mode" python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reuse_bench --profile "$mode" --profile-pattern "$pattern"
   done
 done
 ```

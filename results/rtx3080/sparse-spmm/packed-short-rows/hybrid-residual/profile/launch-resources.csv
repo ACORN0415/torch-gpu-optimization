@@ -1,0 +1,7 @@
+case,grid_x,grid_y,block_x,registers_per_thread,local_bytes_per_thread,launches
+bcsstk17-triton-compact,1975,1,64,68,0,32
+bcsstk17-triton-hybrid-pack4-r8,1816,1,64,68,0,32
+ca-GrQc-triton-compact,6287,1,64,67,0,32
+ca-GrQc-triton-hybrid-pack4-r8,3177,1,64,68,0,32
+ca-GrQc-triton-pack4-r8,3416,1,64,55,0,32
+bcsstk17-triton-hybrid-pack8-r4,1795,1,64,68,0,32

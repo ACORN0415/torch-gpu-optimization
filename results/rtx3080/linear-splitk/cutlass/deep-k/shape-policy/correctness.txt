@@ -1,0 +1,4 @@
+torch.float16: 3 × 65 × 8193, splits=8, pitched input/output, exact changed-input replay
+torch.float16: 16 × 4096 × 4096, splits=1, pitched input/output, exact changed-input replay
+torch.bfloat16: 3 × 65 × 8193, splits=8, pitched input/output, exact changed-input replay
+torch.bfloat16: 16 × 4096 × 4096, splits=1, pitched input/output, exact changed-input replay

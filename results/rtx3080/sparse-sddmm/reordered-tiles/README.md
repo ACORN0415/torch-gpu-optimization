@@ -17,6 +17,6 @@ On the synthetic input, RCM reduced Graph latency by 31% versus matched SIMT. Th
 [Nsight Systems](profile/) captures 32 synthetic calls on a separate seed. Median kernel durations were 12.99 µs for edge SIMT and 3.90 µs for RCM Tensor Core, each with one launch per call. Timed outputs matched an edgewise FP64 reference at absolute and relative tolerances of 2e-5. A follow-up check covers FP16, a rectangular partial tile with a SIMT tail, odd feature width and graph replay after input changes.
 
 ```sh
-python sparse_sddmm_reorder_bench.py --phase 1 --out results/local/sddmm-reorder/synthetic-1
-python sparse_sddmm_reorder_bench.py --matrix cage12.tar.gz --phase 1 --out results/local/sddmm-reorder/cage12.tar.gz-1
+python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --phase 1 --out results/local/sddmm-reorder/synthetic-1
+python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --matrix cage12.tar.gz --phase 1 --out results/local/sddmm-reorder/cage12.tar.gz-1
 ```

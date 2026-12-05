@@ -1,5 +1,7 @@
 # Direct pitched GEMM output between linear layers
 
+[한국어](README.ko.md)
+
 The standalone Split-K GEMM accepts padded output views with unit inner stride and non-overlapping rows. A single split writes directly to the destination row stride. More than one split keeps the original contiguous FP32 scratch and scatters the reduced result into the requested row stride. The logical output and FP16 rounding boundary between the two multiplications are preserved. Alias checks reject outputs that share backing storage with either input.
 
 The benchmark runs two chained FP16 linears with prepacked weights and preallocated buffers. The copy path produces a contiguous intermediate and copies it into a pitched buffer before the consumer. The direct path produces the same pitched intermediate in place. A contiguous control feeds the unpadded intermediate to the consumer. Consumer split count is one; producer split counts are one and four. Both layers use full-K tail isolation, a row group of four and tile dimensions 32×64×32 for M=65 and 64×64×32 for M=129. Tests verify identical direct and copy outputs, NaN padding guards, and changed-input replay. Focused checks cover BF16, nonzero offsets, empty dimensions, and validation of aliases and inner strides.
@@ -8,12 +10,12 @@ Reported intermediate bytes count just the backing activation buffers required b
 
 ```sh
 for seed in 1 2 3; do
-  python linear_gemm_output_pitch_bench.py --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_output_pitch_bench --seed "$seed" --out "seed-$seed.csv"
 done
 for splits in 1 4; do
   for mode in copy direct; do
     nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-      -o "$mode-$splits" python linear_gemm_output_pitch_bench.py --profile "$mode" --profile-splits "$splits"
+      -o "$mode-$splits" python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_output_pitch_bench --profile "$mode" --profile-splits "$splits"
   done
 done
 ```

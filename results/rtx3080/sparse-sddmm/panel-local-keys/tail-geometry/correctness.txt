@@ -1,0 +1,2 @@
+672 FP16/BF16 checks passed for partial tails, raw/compact plans and both row orders.
+Four- and 32-edge launches passed changed-input graph replay. Invalid settings rejected.

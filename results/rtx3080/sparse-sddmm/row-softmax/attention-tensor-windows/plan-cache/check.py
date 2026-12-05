@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import torch
 
-from sparse_attention_plan_cache import cached_attention_window_plan
+from torch_gpu_optimization.sparse.attention.sparse_attention_plan_cache import cached_attention_window_plan
 
 offsets = torch.arange(17, dtype=torch.int32) * 16
 columns = torch.arange(16, dtype=torch.int32).repeat(16)

@@ -16,10 +16,10 @@ All methods shared the same warmed incremental peak allocation in each fixture. 
 Nsight Systems captured 32 mixed Graph replays at width 64. The matched four-warp pair used two kernels totaling 15.78 µs per replay at the median versus one kernel at 13.90 µs. The default two-launch configuration totaled 11.75 µs, and the two-warp shared kernel took 9.34 µs. The shared kernels used 48 and 72 registers per thread at four and two warps. The traced kernels reported zero local memory per thread. [Profiles](profile/)
 
 ```bash
-PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/one-grid/check.py
+PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/one-grid/check.py
 for phase in 1 2 3; do
   for width in 64 67; do
-    python sparse_row_softmax_bench.py --window-launch-sweep --window-fixture mixed \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --window-launch-sweep --window-fixture mixed \
       --value-dtype bf16 --value-width "$width" --phase "$phase" \
       --out "results/local/attention-window-one-grid/mixed-v$width-$phase"
   done

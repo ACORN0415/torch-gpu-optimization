@@ -1,5 +1,7 @@
 # Separate full and partial K blocks in SIMT GEMV
 
+[한국어](README.ko.md)
+
 The optional bulk path reads complete K blocks without a per-lane K mask and runs a masked accumulate only on the final partial block. Output row masks stay in place. The prepared controls share the same GEMV tile shape, split count, output and scratch layout. The two pitch layouts are measured separately. The PyTorch controls and eager measurements are in the attached CSVs.
 
 RTX 3080 Graph medians in µs, FP16 / BF16. Each cell pools 36 batches from three processes with 12 calls per batch.
@@ -19,8 +21,8 @@ Both methods matched the FP64-based reference within tolerance. Maximum absolute
 
 ```bash
 for phase in 1 2 3; do
-  python linear_gemv_pitched_bench.py --fast-bulk --phase "$phase" \
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_pitched_bench --fast-bulk --phase "$phase" \
     --out "results/local/gemv-fast-bulk/run-$phase"
 done
-PYTHONPATH=. python results/rtx3080/linear-splitk/simt-gemv/weight-pitch/full-k-blocks/check.py
+PYTHONPATH=src python results/rtx3080/linear-splitk/simt-gemv/weight-pitch/full-k-blocks/check.py
 ```

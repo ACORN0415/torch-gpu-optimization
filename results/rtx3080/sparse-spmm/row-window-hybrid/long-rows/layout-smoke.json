@@ -1,0 +1,54 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "driver": [
+    "610.88"
+  ],
+  "torch": "2.14.1+cu126",
+  "cusparse_version": 12504,
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm.py": "54d859e683fcbf9f30589a1f63858e4ad190857ef4774080d3fafc0201fe5d1b",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_hybrid.py": "2154340cc00e62e44d227046be832c6851d98f805c2990a40315b5934ebf28dc",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_long_rows.py": "44eebd215218dc5d5825726044ffb7915fed0e38173ac8014d639c1ffa3dc5ae",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_long_rows_bench.py": "47e39ff9d31b777e4a7cae32fd02020508f2ba18f8ddd3b72f1e11a41d05a40b",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_cusparse.py": "59fed48c7f0ebc03704e8af7ebdfdf50798fcefede011a86d9edd814a5660698",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_balance.py": "10c2d79070471748d0fd00cea12c9d26b2d7d25e91a16543e4b2c058b3bc3597",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_locality_bench.py": "4a3675f3de889ed84b27c864f92197d07bad778791899bf807018b3b9396c453",
+    "src/torch_gpu_optimization/linear/linear_gemv_reducer_bench.py": "f36409421053dcabde1900ad0de57a3c6a665bc83b665bb60300600c94b4eadd",
+    "src/torch_gpu_optimization/sparse/weights/sparse_weight_residual_tune.py": "4387b885e6c2ab982a33e4fd36206774796ab246d85a21c9b9983b7b01f8e7dd"
+  },
+  "matrix_sha256": {
+    "wiki-Vote.txt.gz": "7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc"
+  },
+  "arguments": {
+    "matrices": [
+      "skewed",
+      "wiki-Vote.txt.gz"
+    ],
+    "shape": [
+      2048,
+      8192
+    ],
+    "widths": [
+      32
+    ],
+    "seeds": [
+      1
+    ],
+    "threshold": 128,
+    "segment_sizes": [
+      64
+    ],
+    "segment_warps": [
+      2
+    ],
+    "wide_k": [
+      16,
+      32,
+      64
+    ],
+    "dtype": "fp16",
+    "rounds": 9,
+    "calls": 16,
+    "profile": null
+  }
+}

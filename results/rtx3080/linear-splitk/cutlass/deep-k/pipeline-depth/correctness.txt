@@ -1,0 +1,5 @@
+torch.float16 K=4096: default/2/3/5 stages passed pitched output and updated-input graph replay.
+torch.float16 K=4099: default/2/3/5 stages passed pitched output and updated-input graph replay.
+torch.bfloat16 K=4096: default/2/3/5 stages passed pitched output and updated-input graph replay.
+torch.bfloat16 K=4099: default/2/3/5 stages passed pitched output and updated-input graph replay.
+Invalid prepared pipeline depths rejected.

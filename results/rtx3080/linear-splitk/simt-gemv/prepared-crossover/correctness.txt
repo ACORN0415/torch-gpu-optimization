@@ -1,0 +1,3 @@
+torch.float16 all masked/bulk, direct/empty-split and pipelined graph checks passed
+torch.bfloat16 all masked/bulk, direct/empty-split and pipelined graph checks passed
+Invalid loop pipeline depths rejected by both APIs.

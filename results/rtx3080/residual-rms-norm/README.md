@@ -35,7 +35,7 @@ All rounded residual outputs matched PyTorch eager bit for bit. The normalized o
 
 ```sh
 for phase in 1 2 3; do
-  python residual_rms_norm_bench.py --phase "$phase" --out "results/local/residual-rms-norm-final/run-$phase"
+  python -m torch_gpu_optimization.normalization.benchmarks.residual_rms_norm_bench --phase "$phase" --out "results/local/residual-rms-norm-final/run-$phase"
 done
 ```
 

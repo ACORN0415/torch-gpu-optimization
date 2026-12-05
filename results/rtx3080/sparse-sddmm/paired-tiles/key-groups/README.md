@@ -1,5 +1,7 @@
 # Key-block reuse in tiled SDDMM on RTX 3080
 
+[한국어](README.ko.md)
+
 [Ziggs (PACT 2026)](https://pact2026.github.io/program/papers/pact26-final141.pdf) identifies reuse opportunities along both mask axes. This experiment measures a column-oriented variant of the existing static Triton SDDMM. A group reuses one key block for up to four query blocks. The kernel swaps the tensor-core dot operands, the dimensions, and any feature permutations together. Its destination lookup transposes the tile coordinates so all paths return scores in the original CSR order. The SIMT edge fallback sees the original operands and ordering. The key orientation is carried by a typed schedule passed via `key_groups`.
 
 The comparison includes independent tiles, pairs and up-to-four query groups, and up-to-four key groups. Each method receives the same mask, feature values and CSR mapping. Stripe workloads are transposes within eight-block slabs, with one active row or column of tiles per slab. The rectangle workloads are transposes within 16-block slabs, with three active rows or columns of tiles per slab. Band and uneven follow the [earlier workloads](../four-tiles/). BF16 inputs use 64 and 128 features, with FP32 scores. Each size and pattern has three independent seeds. Timing is the median across process medians of seven interleaved batches of 50 CUDA Graph replays. CPU schedule build and transfer are outside timing, and the CSV records CPU build time and schedule bytes.
@@ -9,14 +11,14 @@ Focused tests compare rectangular, odd-sized operands and independently permuted
 ```sh
 for size in 1024 4096 8192; do
   for seed in 1 2 3; do
-    python sparse_sddmm_reuse_bench.py --columns --size "$size" --seed "$seed" \
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reuse_bench --columns --size "$size" --seed "$seed" \
       --patterns query-stripe key-stripe band uneven query-rectangle key-rectangle --out "$size-$seed.csv"
   done
 done
 for pattern in key-rectangle query-rectangle; do
   for mode in quad key-quad; do
     nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-      -o "$pattern-$mode" python sparse_sddmm_reuse_bench.py --profile "$mode" --profile-pattern "$pattern"
+      -o "$pattern-$mode" python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reuse_bench --profile "$mode" --profile-pattern "$pattern"
   done
 done
 ```

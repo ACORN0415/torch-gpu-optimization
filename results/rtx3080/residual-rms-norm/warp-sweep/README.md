@@ -27,7 +27,7 @@ All timed residual sums matched PyTorch bit for bit and normalization passed the
 
 ```sh
 for phase in 1 2 3; do
-  python residual_rms_norm_bench.py --warp-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.normalization.benchmarks.residual_rms_norm_bench --warp-sweep --phase "$phase" \
     --out "results/local/rms-warp-sweep/run-$phase"
 done
 ```

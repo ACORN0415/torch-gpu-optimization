@@ -1,0 +1,76 @@
+{
+  "base_commit": "0abf20af3d8024d1b352ed969dec683f46591477",
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm.py": "ecc0bd5ca355b70b072495de4ac00578cb80b1c125ffd28f47b70a299b54836f",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_hybrid.py": "624820d84133a042f604f26f1132a4f102f9365a3a87016ba495d1735b2699ac",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_tile_tail_bench.py": "bd2ddc3f36f3a2b7303cff45d2f53eca090965d151680a60d3c5dfa0bda67f19"
+  },
+  "fixture_sha256": {
+    "bcsstk17.tar.gz": "70657d5cab62f2947e861842013aff43e380bd37205701978016e30412d054e6",
+    "email-Eu-core.txt.gz": "4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f"
+  },
+  "driver_gpu": "NVIDIA GeForce RTX 3080, 610.88",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "fixtures": [
+    "mixed:1024",
+    "mixed:4096",
+    "irregular:4096",
+    "bcsstk17.tar.gz",
+    "email-Eu-core.txt.gz"
+  ],
+  "widths": [
+    64,
+    79,
+    128
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "input_dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "output_dtype": "fp32",
+  "rounds": 9,
+  "calls": 16,
+  "min_tile_density": 64,
+  "tail_row_min_run": 8,
+  "tail_row_segment_size": 16,
+  "warps": 4,
+  "wide_extension": {
+    "base_commit": "47ce9699b268cdf1f7b97a65a1f11f44b9f74a3f",
+    "source_sha256": {
+      "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_hybrid.py": "624820d84133a042f604f26f1132a4f102f9365a3a87016ba495d1735b2699ac",
+      "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm.py": "ecc0bd5ca355b70b072495de4ac00578cb80b1c125ffd28f47b70a299b54836f",
+      "src/torch_gpu_optimization/sparse/sddmm/benchmarks/sparse_sddmm_tile_tail_bench.py": "fb3fa5dbbaf699e8947253bef6f81fdf64a2aaccfc1e27519b84a276adc3a41e",
+      "src/torch_gpu_optimization/sparse/sddmm/benchmarks/sparse_sddmm_hybrid_bench.py": "1432d7df59d8d263872b368ba1abcdf1ac31b7f8261a1dd29896755b771fc838"
+    },
+    "fixture": "mixed:1024",
+    "widths": [
+      257,
+      513,
+      769,
+      1024
+    ],
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "input_dtypes": [
+      "fp16",
+      "bf16"
+    ],
+    "rounds": 9,
+    "calls": 16,
+    "profile": {
+      "width": 1024,
+      "dtype": "fp16",
+      "seed": 1,
+      "launches_per_path": 32
+    }
+  }
+}

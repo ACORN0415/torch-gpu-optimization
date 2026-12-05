@@ -1,5 +1,7 @@
 # RHS and K tile tuning for the fused residual
 
+[한국어](README.ko.md)
+
 Each graph executes the same prepared cuSPARSELt product and fused residual with unsigned 16-bit columns. Tiles are recorded as (entries per K tile, RHS channels per tile, warps). Widths below the configured RHS tile use the effective width shown in the CSV. Duplicate effective combinations are removed.
 
 We screened the 4096² seed-1 matrix and confirmed the selected candidates on seeds 2 and 3 at 1024², 3072² and 4096². Timings are CUDA event medians of seven randomized rounds of 50 replays per graph, after 10 warmup replays. The table takes the median of the two independent confirmation runs. Matrices have independent retention probability 0.5. We checked each candidate against the rounded FP64 reference, then updated the captured RHS in place and checked replay outputs, including dense. Focused checks also cover odd-width tails and strided buffers.
@@ -26,15 +28,15 @@ At 4096² and RHS 128, Nsight Systems reports median residual kernel time of 193
 RTX 3080, driver 610.88, Nsight Systems 2025.5.2. PyTorch and Triton versions and the sparse backend are recorded in each CSV. Source commit `302a932`.
 
 ```sh
-python sparse_weight_residual_test.py
-python sparse_weight_residual_tune.py --out 4096-1.csv
+python -m torch_gpu_optimization.sparse.weights.checks.sparse_weight_residual_test
+python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --out 4096-1.csv
 for size in 1024 3072 4096; do
   for seed in 2 3; do
-    python sparse_weight_residual_tune.py --confirm --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --confirm --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop -o default \
-  python sparse_weight_residual_tune.py --profile-tile 16 32 4
+  python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-tile 16 32 4
 nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop -o tuned \
-  python sparse_weight_residual_tune.py --profile-tile 8 64 2
+  python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-tile 8 64 2
 ```

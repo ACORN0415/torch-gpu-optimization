@@ -23,7 +23,7 @@ Maximum absolute error against PyTorch CSR was 1.53e-5. Separate CUDA Graph repl
 for phase in 1 2 3; do
   for case in 'bcsstk17.tar.gz 67' 'bcsstk17.tar.gz 128' 'ca-HepTh.txt.gz 67'; do
     read -r matrix width <<< "$case"
-    python sparse_spmm_hybrid_bench.py --channel-sweep --matrix "results/local/spmm-matrices/$matrix" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_hybrid_bench --channel-sweep --matrix "results/local/spmm-matrices/$matrix" \
       --width "$width" --phase "$phase" --out "results/local/spmm-channel/$matrix-v$width-$phase"
   done
 done

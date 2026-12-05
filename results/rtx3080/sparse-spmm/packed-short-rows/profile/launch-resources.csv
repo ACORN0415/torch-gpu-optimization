@@ -1,0 +1,6 @@
+case,grid_x,block_x,registers_per_thread,local_bytes_per_thread,launches
+ca-GrQc-triton-csr,6552,64,66,0,32
+ca-GrQc-triton-pack4-r8,3416,64,55,0,32
+p2p-Gnutella31-triton-pack-control-w1,19275,32,57,0,32
+p2p-Gnutella31-triton-pack16-r2,11193,32,57,0,32
+p2p-Gnutella31-triton-pack16-r4,7152,32,92,0,32

@@ -1,5 +1,7 @@
 # Fused FP16 residual SpMM on RTX 3080
 
+[한국어](README.ko.md)
+
 The residual Triton kernel computes FP32 products and sums for a row and up to 32 RHS columns. It reads the existing FP16 cuSPARSELt output and updates it in place, eliminating the standalone residual output and the tensor add. The kernel expects a fresh output with unique addresses and no input aliases. The 16-bit variant supports up to 65,536 input columns. Both variants keep 32-bit row pointers and use 64-bit address arithmetic.
 
 The benchmark compares the PyTorch split, fused int32, and fused uint16 using the same matrix, structured packing, and residual support. Fused int32 versus uint16 changes the column representation. PyTorch split versus fused also changes both the implementation of the residual multiply and the rounding sequence. Fused accumulates and adds the residual in FP32 to the already rounded FP16 structured result, then stores FP16.
@@ -7,16 +9,16 @@ The benchmark compares the PyTorch split, fused int32, and fused uint16 using th
 The three seeds, workload, CUDA Graph methodology, and weight and allocator memory definitions match the [parent experiment](../). The benchmark asserts exact agreement between the fused column representations and checks each result against the same FP64 reference rounded to FP16. The focused test covers the highest unsigned 16-bit index, empty and tail tiles, strided operands, and graph replay with updated input. Source commit `2130395`.
 
 ```sh
-python sparse_weight_residual_test.py
+python -m torch_gpu_optimization.sparse.weights.checks.sparse_weight_residual_test
 for size in 1024 4096; do
   for seed in 1 2 3; do
-    python sparse_weight_split_bench.py --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_split_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for method in split split-i32 split-u16; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop \
     --trace=cuda --sample=none -o "$method" \
-    python sparse_weight_split_bench.py --size 4096 --profile "$method"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_split_bench --size 4096 --profile "$method"
   nsys stats --report cuda_gpu_kern_sum --format csv "$method.nsys-rep"
 done
 ```

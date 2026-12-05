@@ -24,12 +24,14 @@ The largest absolute error across measured paths was 9.54e-6 against PyTorch CSR
 ```sh
 for phase in 1 2 3; do
   for width in 64 128; do
-    python sparse_spmm_hybrid_bench.py --width "$width" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_hybrid_bench --width "$width" --phase "$phase" \
       --out "results/local/spmm-hybrid/synth-v$width-$phase"
   done
   for matrix in bcsstk17.tar.gz cage12.tar.gz; do
-    python sparse_spmm_hybrid_bench.py --matrix "results/local/spmm-matrices/$matrix" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_hybrid_bench --matrix "results/local/spmm-matrices/$matrix" \
       --phase "$phase" --out "results/local/spmm-hybrid/$matrix-$phase"
   done
 done
 ```
+
+[Trimmed Tensor Core K tiles and automated SpMM suites](k-buckets/)

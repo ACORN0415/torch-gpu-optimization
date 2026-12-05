@@ -1,5 +1,7 @@
 # Fused FP32 sampled dot on RTX 3080
 
+[한국어](README.ko.md)
+
 The Triton kernel loads FP32 feature rows and reduces one dot product for each CSR entry, directly writing values in CSR order. The comparison uses identical 4096 × 4096 masks and feature inputs with an FP64 sampled-dot reference. Three processes contributed five samples each. The table reports pooled medians in µs.
 
 | Pattern | Features | Graph PyTorch CSR | Graph Triton | Eager PyTorch CSR | Eager Triton |
@@ -42,3 +44,13 @@ The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the
 [Query reuse across paired SDDMM tiles](paired-tiles/)
 
 [Compact CSR destination maps for tensor-core tiles](compact-tile-map/)
+
+[Panel-local key ordering for SDDMM](panel-local-keys/)
+
+[Fixed output buffers and prebound SDDMM launches](fixed-launch/)
+
+[One-grid Tensor Core and SIMT dispatch](tile-tail-grid/)
+
+[Matched BSMR, RCM and natural row orders](row-order/)
+
+[Compact SIMT scatter destinations](tail-destinations/)

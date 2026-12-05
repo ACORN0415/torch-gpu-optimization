@@ -24,7 +24,7 @@ Maximum absolute error against PyTorch CSR was 1.53e-5 across all methods. FP16/
 for phase in 1 2 3; do
   for case in 'bcsstk17.tar.gz 64' 'bcsstk17.tar.gz 128' 'ca-GrQc.txt.gz 64'; do
     read -r matrix width <<< "$case"
-    python sparse_spmm_hybrid_bench.py --matrix "results/local/spmm-matrices/$matrix" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_hybrid_bench --matrix "results/local/spmm-matrices/$matrix" \
       --width "$width" --phase "$phase" --out "results/local/spmm-prepared/$matrix-v$width-$phase"
   done
 done

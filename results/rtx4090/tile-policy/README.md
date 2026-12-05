@@ -32,7 +32,7 @@ The boundary suite verifies the last 16-row selection at 256 tokens and the firs
 Use the [CUDA 12.6 environment](../../../README.md#reproduce-the-benchmark). Run the transition and held-out suites at `3e33d40` to match the archived RTX 3080 baseline. The boundary suite was added in `5951ef3`.
 
 ```bash
-.venv/bin/python -u moe_cross_gpu_bench.py --suite transition --out results/local/tile-transition
-.venv/bin/python -u moe_cross_gpu_bench.py --suite held-out --out results/local/tile-held-out
-.venv/bin/python -u moe_cross_gpu_bench.py --suite boundary --out results/local/tile-boundary
+.venv/bin/python -u -m torch_gpu_optimization.moe.benchmarks.moe_cross_gpu_bench --suite transition --out results/local/tile-transition
+.venv/bin/python -u -m torch_gpu_optimization.moe.benchmarks.moe_cross_gpu_bench --suite held-out --out results/local/tile-held-out
+.venv/bin/python -u -m torch_gpu_optimization.moe.benchmarks.moe_cross_gpu_bench --suite boundary --out results/local/tile-boundary
 ```

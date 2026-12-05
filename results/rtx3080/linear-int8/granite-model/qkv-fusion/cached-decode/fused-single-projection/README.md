@@ -13,4 +13,4 @@ The reduction is 5.95% in this comparison. All four runs have the same SHA-256 h
 
 Nsight Systems captures 16 decode steps after one 512-token prefix. The baseline runs 768 quantization and 768 linear kernels. The fused path runs 768 single-row projection kernels. The per-call peak PyTorch allocation is unchanged at the reported precision.
 
-Use `granite_qkv_decode_bench.py --mode fused --layouts dynamic --prefixes 512 --check-steps 16` with the same pinned Granite model and WikiText corpus. Add `--fuse-projection` to select the experimental mode.
+Use `python -m torch_gpu_optimization.granite.benchmarks.granite_qkv_decode_bench --mode fused --layouts dynamic --prefixes 512 --check-steps 16` with the same pinned Granite model and WikiText corpus. Add `--fuse-projection` to select the experimental mode.

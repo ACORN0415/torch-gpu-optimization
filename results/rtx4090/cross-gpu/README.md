@@ -26,5 +26,5 @@ Each entry is the median GPU time in µs during batched CUDA Graph replay. D, S,
 Run the harness at source revision `5829980` with the [CUDA 12.6 environment](../../../README.md#reproduce-the-benchmark). Use a distinct output directory on each GPU. The [device telemetry](gpu-telemetry.csv) covers this run and the [subsequent workspace benchmark](../chunked-combine/README.md).
 
 ```bash
-/path/to/.venv/bin/python -u moe_cross_gpu_bench.py --out results/local/cross-gpu
+/path/to/.venv/bin/python -u -m torch_gpu_optimization.moe.benchmarks.moe_cross_gpu_bench --out results/local/cross-gpu
 ```

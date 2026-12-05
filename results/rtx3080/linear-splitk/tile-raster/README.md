@@ -1,5 +1,7 @@
 # Output tile traversal for FP16 linear GEMM
 
+**English** · [한국어](README.ko.md)
+
 [HyTiS](https://doi.org/10.1145/3712285.3759771) motivates cache-local GEMM scheduling. [From Roofline to Ruggedness](https://arxiv.org/abs/2605.29752v2) examines shape-sensitive GEMM performance on Intel Battlemage. This RTX 3080 experiment isolates row-tile grouping in the existing Triton linear kernel. Group sizes 1, 2, 4, and 8 visit the same output tiles, with the shorter final group handled separately in the tile-index arithmetic. The group size of one retains the original traversal. Tile dimensions are fixed at 16×64×32. Split counts are 1 and 4, with the same deterministic reducer and workspace size for a given split count.
 
 The benchmark compares the grouped kernels and PyTorch CUDA matrix multiplication with the same FP16 inputs and reused output allocation. PyTorch does not receive the custom split count and appears as a reference in both comparison sets. CUDA Graph timing uses seven interleaved rounds of 50 replays. The graph captures workspace allocation for split-K outside timed replays. Exact parity against the original traversal is checked before and after changing the input in place; reference comparison uses FP64 outputs rounded to FP16.
@@ -7,10 +9,10 @@ The benchmark compares the grouped kernels and PyTorch CUDA matrix multiplicatio
 RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Nsight Systems 2025.5.2. Source commit `6e60d50`.
 
 ```sh
-for seed in 1 2 3; do python linear_raster_bench.py --seed "$seed" --out "seed-$seed.csv"; done
+for seed in 1 2 3; do python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --seed "$seed" --out "seed-$seed.csv"; done
 for group in 1 4 8; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "g$group" python linear_raster_bench.py --profile "$group"
+    -o "g$group" python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --profile "$group"
 done
 ```
 

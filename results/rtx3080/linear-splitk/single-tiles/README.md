@@ -25,7 +25,7 @@ All timed outputs passed against an FP64 reference rounded to the output dtype. 
 
 ```sh
 for phase in 1 2 3; do
-  python linear_splitk_bench.py --single-tiles --phase "$phase" \
+  python -m torch_gpu_optimization.linear.benchmarks.linear_splitk_bench --single-tiles --phase "$phase" \
     --out "results/local/linear-single-tiles/run-$phase"
 done
 ```

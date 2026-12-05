@@ -60,18 +60,29 @@ Run from the repository root with the environment from [the main README](../../R
 repo="$PWD"
 out="$repo/results/local"
 python="$repo/.venv/bin/python"
-bash run.sh "$out"
+export PYTHONPATH="$repo/src${PYTHONPATH:+:$PYTHONPATH}"
+bash scripts/probes/run_histogram.sh "$out"
 (
   cd "$out"
-  for script in grouped_mm_probe grouped_gemm_test grouped_gemm_bench \
-      grouped_gemm_graph_bench grouped_gemm_gather_bench moe_forward_bench \
-      moe_combine_bench moe_route_bench moe_router_bench moe_linear_router_bench; do
-    "$python" "$repo/$script.py"
+  modules=(
+    grouped.benchmarks.grouped_mm_probe
+    grouped.checks.grouped_gemm_test
+    grouped.benchmarks.grouped_gemm_bench
+    grouped.benchmarks.grouped_gemm_graph_bench
+    grouped.benchmarks.grouped_gemm_gather_bench
+    moe.benchmarks.moe_forward_bench
+    moe.benchmarks.moe_combine_bench
+    moe.benchmarks.moe_route_bench
+    moe.benchmarks.moe_router_bench
+    moe.benchmarks.moe_linear_router_bench
+  )
+  for module in "${modules[@]}"; do
+    "$python" -m "torch_gpu_optimization.$module"
   done
-  "$python" "$repo/experiments/claude_grouped_gemm/test_grouped_gemm.py"
-  "$python" "$repo/experiments/claude_grouped_gemm/bench_grouped_gemm.py" --csv claude-grouped-gemm.csv
-  "$python" "$repo/moe_forward_bench.py" --epilogue
-  "$python" "$repo/moe_tile_tune.py" --project-only
+  "$python" -m torch_gpu_optimization.grouped.checks.grouped_gemm_reference_check
+  "$python" -m torch_gpu_optimization.grouped.benchmarks.grouped_gemm_reference_bench --csv claude-grouped-gemm.csv
+  "$python" -m torch_gpu_optimization.moe.benchmarks.moe_forward_bench --epilogue
+  "$python" -m torch_gpu_optimization.moe.benchmarks.moe_tile_tune --project-only
 )
 ```
 

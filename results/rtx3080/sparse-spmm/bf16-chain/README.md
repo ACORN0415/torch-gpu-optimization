@@ -22,7 +22,7 @@ Nsight Systems traced 32 Graph replays per width-67 path. The direct chain used 
 for phase in 1 2 3; do
   for case in 'bcsstk17.tar.gz 67' 'bcsstk17.tar.gz 137' 'ca-HepTh.txt.gz 67'; do
     read -r matrix width <<< "$case"
-    python sparse_spmm_chain_bench.py --matrix "results/local/spmm-matrices/$matrix" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_chain_bench --matrix "results/local/spmm-matrices/$matrix" \
       --width "$width" --phase "$phase" --out "results/local/spmm-bf16-chain/$matrix-v$width-$phase"
   done
 done

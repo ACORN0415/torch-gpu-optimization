@@ -1,0 +1,11 @@
+trace,kernel,grid_x,threads_per_block,registers_per_thread,instances
+k257-case3-padded-e32-w4,_sampled_dot,4622,128,206,32
+k257-case3-padded-e4-w1,_sampled_dot,36973,32,88,32
+k257-case3-split-e32-w4,_sampled_dot,4622,128,145,32
+k257-case3-split-e4-w1,_sampled_dot,36973,32,96,32
+k513-case1-padded-e4-w1,_sampled_dot,15094,32,153,32
+k513-case1-padded-e4-w1,_tile_sddmm,2907,128,56,32
+k513-case1-split-e4-w1,_sampled_dot,15094,32,128,32
+k513-case1-split-e4-w1,_tile_sddmm,2907,128,56,32
+k513-case3-padded-e32-w4,_sampled_dot,4622,128,255,32
+k513-case3-split-e32-w4,_sampled_dot,4622,128,255,32

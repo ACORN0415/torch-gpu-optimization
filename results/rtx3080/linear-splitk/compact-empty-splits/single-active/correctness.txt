@@ -1,0 +1,1 @@
+Passed FP16/BF16 bit-pattern parity, zero input rows, epilogues, pitched guard lanes and caller workspace fallback.

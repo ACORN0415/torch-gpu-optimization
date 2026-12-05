@@ -1,0 +1,16 @@
+mode,trial,wall_ms,selected,peak_bytes,retained_bytes
+quick-single,0,26.1594,packed-4,8270336,326144
+quick,0,28.4581,packed-4,8270336,326144
+reference,0,54.3951,packed-4,8270336,326144
+single,0,50.8538,packed-4,8270336,326144
+bundled,0,51.2073,packed-4,8270336,326144
+quick,1,26.9506,packed-4,8270336,326144
+reference,1,50.4854,packed-4,8270336,326144
+single,1,50.9789,packed-4,8270336,326144
+bundled,1,49.7641,packed-4,8270336,326144
+quick-single,1,24.5691,packed-4,8270336,326144
+reference,2,49.2388,packed-4,8270336,326144
+single,2,48.0257,packed-4,8270336,326144
+bundled,2,48.1639,packed-4,8270336,326144
+quick-single,2,24.9562,hybrid-packed-4,8270336,357888
+quick,2,26.9368,packed-4,8270336,326144

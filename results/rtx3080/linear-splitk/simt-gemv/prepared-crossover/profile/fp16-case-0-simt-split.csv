@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+92.7,659402,32,20606.3,20498.0,20194,23810,617.2,_gemv_partials
+7.3,51784,32,1618.3,1616.5,1600,1665,19.8,_reduce

@@ -1,0 +1,33 @@
+{
+  "source": "f0a4d760845893bfcba618923d16716ed40691d8",
+  "matrix": "p2p-Gnutella31.txt.gz",
+  "phase": 2,
+  "rows": 62586,
+  "columns": 62586,
+  "nnz": 147892,
+  "width": 32,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "native_pin": "1985f7a89ba2b08b6ab5c10754be1ea7576743d7",
+  "native_clock": "graph-gpu",
+  "native_matrix_checked": true,
+  "libc": [
+    "glibc",
+    "2.35"
+  ],
+  "tiled_rows": 0,
+  "plan_bytes": 250344,
+  "plan_ms": 89.38141301041469,
+  "cold_pack_ms": 0.08172797970473766,
+  "packed_plan_ms": {
+    "4": 0.725144986063242,
+    "8": 1.1447030119597912,
+    "16": 0.642796017928049
+  },
+  "packed_short_rows": {
+    "4": 2045,
+    "8": 2538,
+    "16": 16164
+  },
+  "packed_plan_bytes": 250344
+}

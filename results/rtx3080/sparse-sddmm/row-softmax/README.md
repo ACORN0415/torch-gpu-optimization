@@ -25,8 +25,8 @@ The reference computes FP64 dots rounded to FP32 before an FP64 softmax. FP16, B
 [Nsight Systems](profile/) recorded 32 calls per path on phase 7. On synthetic, the edge and softmax kernels took 6.30 and 4.26 µs median, versus 10.11 µs for the fused kernel. On cage12, the edge and softmax medians were 151.31 and 224.86 µs, versus 458.19 µs fused. This confirms launch-count reduction and explains why wall time and Graph results differ. The trace does not measure DRAM bytes.
 
 ```sh
-python sparse_row_softmax_bench.py --phase 1 --out results/local/sddmm-row-softmax/synthetic-1
-python sparse_row_softmax_bench.py --matrix cage12.tar.gz --phase 1 --out results/local/sddmm-row-softmax/cage12.tar.gz-1
+python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --phase 1 --out results/local/sddmm-row-softmax/synthetic-1
+python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --matrix cage12.tar.gz --phase 1 --out results/local/sddmm-row-softmax/cage12.tar.gz-1
 ```
 
 [Degree-bucketed fused row softmax](degree-buckets/)

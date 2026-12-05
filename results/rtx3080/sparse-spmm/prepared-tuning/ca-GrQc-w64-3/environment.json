@@ -1,0 +1,40 @@
+{
+  "matrix": "ca-GrQc.txt.gz",
+  "phase": 3,
+  "width": 64,
+  "rows": 26197,
+  "columns": 26197,
+  "nnz": 28980,
+  "triton_output_bytes": 6706432,
+  "source": "9c2a8e9eb4475ea4b2cd8005eb7cb5f460bbda35",
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "cold": {
+    "wall_ms": 406.8022680003196,
+    "peak_bytes": 7419392,
+    "retained_bytes": 326144,
+    "selected": "packed-4",
+    "candidates_us": {
+      "csr-w1": 22.876160144805908,
+      "packed-4": 16.814080476760864,
+      "packed-16": 20.193281173706055,
+      "hybrid": 26.030080318450928,
+      "hybrid-packed-4": 18.227200508117676,
+      "hybrid-packed-8": 21.667840480804443
+    }
+  },
+  "warm": {
+    "wall_ms": 66.14613498095423,
+    "peak_bytes": 7419392,
+    "retained_bytes": 326144,
+    "selected": "packed-4",
+    "candidates_us": {
+      "csr-w1": 22.323200702667236,
+      "packed-4": 16.67072057723999,
+      "packed-16": 20.76672077178955,
+      "hybrid": 24.985599517822266,
+      "hybrid-packed-4": 17.89952039718628,
+      "hybrid-packed-8": 22.03648090362549
+    }
+  }
+}

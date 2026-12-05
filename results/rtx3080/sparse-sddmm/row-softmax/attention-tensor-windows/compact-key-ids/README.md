@@ -29,20 +29,20 @@ A second benchmark built a new host plan and uploaded it, then ran a batch of ea
 The measured 2,048-call comparison is near parity. The 4,096-call point reduced pooled median wall time by 4.6%. These batches use a different synchronization cadence from the 12-call steady-state test, so the estimated eager crossover is only a guide.
 
 ```bash
-PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/compact-key-ids/check.py
+PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/compact-key-ids/check.py
 for phase in 1 2 3 4 5; do
   layouts=(int32 int16)
   if [ "$((phase % 2))" -eq 0 ]; then layouts=(int16 int32); fi
   for layout in "${layouts[@]}"; do
     options=()
     if [ "$layout" = int16 ]; then options=(--window-compact-keys); fi
-    python sparse_row_softmax_bench.py --window-launch-sweep --window-key-tile 128 \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --window-launch-sweep --window-key-tile 128 \
       --value-dtype bf16 "${options[@]}" --matrix results/local/spmm-matrices/bcsstk17.tar.gz \
       --phase "$phase" --out "results/local/attention-window-compact-keys/$layout-$phase"
   done
 done
 for phase in 1 2 3 4 5 6; do
-  PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/compact-key-ids/reuse.py \
+  PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/compact-key-ids/reuse.py \
     --matrix results/local/spmm-matrices/bcsstk17.tar.gz --phase "$phase" \
     --out "results/local/attention-window-compact-keys/reuse-$phase.csv"
 done

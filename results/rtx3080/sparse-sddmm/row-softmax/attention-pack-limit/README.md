@@ -30,7 +30,7 @@ Nsight Systems captured one kernel per replay in all five traces, with 32 replay
 ```sh
 for phase in 1 2 3; do
   for matrix in p2p-Gnutella31.txt.gz cage12.tar.gz email-Eu-core.txt.gz; do
-    python sparse_row_softmax_bench.py --attention-pack-limit-sweep --attention-split-sweep \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention-pack-limit-sweep --attention-split-sweep \
       --attention-tile-sweep --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
       --out "results/local/sddmm-attention-pack-limit/$matrix-$phase"
   done

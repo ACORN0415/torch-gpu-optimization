@@ -1,0 +1,12 @@
+diff --git a/src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm.py b/src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm.py
+index 3318d99..80039c4 100644
+--- a/src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm.py
++++ b/src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm.py
+@@ -63,3 +63,6 @@ def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F
+         value += _sum_sampled_features(a, b, row, col, edge_valid, F + tl.arange(0, SUFFIX), K, a_pitch, b_pitch)
+-    dst = _tail_destination(destinations, edge, edge_valid, destination_bases)
++    dst = _tail_destination(destinations, edge, edge_valid)
++    if destination_bases is not None:
++        tl.static_assert(edge_indices is None and TAIL_DESTINATION_GROUP % E == 0)
++        dst += tl.load(destination_bases + program // (TAIL_DESTINATION_GROUP // E)).to(tl.int64)
+     tl.store(out + dst, value, edge_valid)

@@ -19,10 +19,10 @@ The tuned methods passed FP64-reference checks. Separate GPU checks covered FP16
 
 ```sh
 for phase in 1 2 3; do
-  python sparse_row_softmax_bench.py --bucket-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --bucket-sweep --phase "$phase" \
     --out "results/local/sddmm-softmax-buckets/synthetic-$phase"
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
-    python sparse_row_softmax_bench.py --bucket-sweep --matrix "$matrix" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --bucket-sweep --matrix "$matrix" --phase "$phase" \
       --out "results/local/sddmm-softmax-buckets/$matrix-$phase"
   done
 done

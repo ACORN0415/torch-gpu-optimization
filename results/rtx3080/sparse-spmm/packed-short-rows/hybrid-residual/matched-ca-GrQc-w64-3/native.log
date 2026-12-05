@@ -1,0 +1,13 @@
+--------------------------------!!!!!!!!------------------------------------
+device_id = 0
+MAT: -------------- pattern.mtx --------------
+  input matrix A: ( 26197, 26197 ) nnz = 28980
+  loadfile time    = 0.00365 sec
+  colB = 64, padded colB = 64
+---------------------------------------------------------------------------------------------
+  Device [ 0 ] NVIDIA GeForce RTX 3080 @ 1710.00 MHz
+  CPU preprocessing time = 0.00168 s
+TileSpMM complete-product graph output copied for validation.
+  TileSpMM runtime 0.026 ms, 0.142 TFlops
+  cuSPARSE runtime 0.041 ms, 0.090 Tflops
+  Check... PASS!

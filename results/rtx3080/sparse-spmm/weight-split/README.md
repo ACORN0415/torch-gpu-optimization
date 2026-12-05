@@ -1,5 +1,7 @@
 # FP16 sparse weight decomposition on RTX 3080
 
+[한국어](README.ko.md)
+
 [Lu et al. (DAC 2026)](https://arxiv.org/abs/2607.08786v1) combine sparse tensor cores with compact slot-filling metadata and a residual path. Their single kernel uses Hopper WGMMA. This SM86 experiment implements the simpler **2:4 extraction plus CSR residual** baseline described in their related work and uses separate PyTorch launches. It isolates the cost of the residual before porting a compressed representation.
 
 Each random weight is independently retained with probability 0.5. Per group of four, the structured path keeps the two largest absolute values. CSR holds the complete remainder in int32 indices and FP16 values. The benchmark checks disjoint support and exact reconstruction before executing SpMM. For the separate native 2:4 control, two positions per group are selected before forming the weight, so all methods in that control see the same structured matrix. The native 2:4 control uses just cuSPARSELt.
@@ -13,13 +15,13 @@ RTX 3080 10 GiB, driver 610.88, PyTorch 2.14.1+cu126, cuSPARSELt 701, Nsight Sys
 ```sh
 for size in 1024 4096; do
   for seed in 1 2 3; do
-    python sparse_weight_split_bench.py --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_split_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for method in dense csr split structured; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop \
     --trace=cuda --sample=none -o "$method" \
-    python sparse_weight_split_bench.py --size 4096 --profile "$method"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_split_bench --size 4096 --profile "$method"
   nsys stats --report cuda_gpu_kern_sum --format csv "$method.nsys-rep"
 done
 ```

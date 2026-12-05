@@ -10,7 +10,7 @@ The same Granite checkpoint, group-64 weights, FP16 activations, and 16,384 Wiki
 | 12–23 | 1,230.23 | 42.28 | 19.3432 |
 | Even indices (0, 2, …, 22) | 1,230.23 | 40.30 | 18.8979 |
 
-Even-index selection saves 169.50 MiB relative to all INT8 and gives the smallest perplexity increase among the same-memory candidates on this sample. Use `granite_model_bench.py --mode int4-up --int4-group 64 --int4-layers 0 2 4 6 8 10 12 14 16 18 20 22 --eval-chunks 128` with the pinned model and corpus.
+Even-index selection saves 169.50 MiB relative to all INT8 and gives the smallest perplexity increase among the same-memory candidates on this sample. Use `python -m torch_gpu_optimization.granite.benchmarks.granite_model_bench --mode int4-up --int4-group 64 --int4-layers 0 2 4 6 8 10 12 14 16 18 20 22 --eval-chunks 128` with the pinned model and corpus.
 
 [Per-token predictions](argmax.csv) · [Even-index run](alternate.json) · [All-INT8 control](int8.json)
 

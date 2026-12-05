@@ -1,5 +1,7 @@
 # GEMM row tile size and traversal on RTX 3080
 
+**English** · [한국어](README.ko.md)
+
 The deterministic linear kernel supports output tiles with 16, 32 or 64 rows. Column tiles remain 64 wide, K tiles remain 32 deep, and each program uses four warps. The experiment crosses row tile sizes with traversal groups 1, 4 and 8 and split counts 1 and 4. The Split-K workspace still uses the logical output shape and split count. The default remains the 16-row tile.
 
 The sweep compares the same FP16 tensors, CUDA Graph replay and reused output across methods. PyTorch uses `torch.mm` with its own dispatch and no custom split argument. Each seed runs seven interleaved batches of 50 replays. Outputs are checked against rounded FP64, and each captured graph is checked again after changing the input. Focused FP16 and BF16 tests cover odd dimensions and empty inputs.
@@ -8,13 +10,13 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 
 ```sh
 for seed in 1 2 3; do
-  python linear_raster_bench.py --tile-sweep --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --tile-sweep --seed "$seed" --out "seed-$seed.csv"
 done
 for spec in 16:8 64:4; do
   m=${spec%:*}
   g=${spec#*:}
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "m$m-g$g" python linear_raster_bench.py --profile "$g" --profile-tile-m "$m"
+    -o "m$m-g$g" python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --profile "$g" --profile-tile-m "$m"
 done
 ```
 

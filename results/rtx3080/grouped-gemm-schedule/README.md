@@ -23,6 +23,6 @@ The full packed GEMM suite passed for changed GPU offsets under graph replay, BF
 
 The 32-call result was tested again with eight groups and 1,024 rows at K=320 and N=384. Explicit mapped bundles won 18/18 eager comparisons with a 5.10% median latency reduction. The trial selector won 16/18 with a 3.73% reduction, and the graph results were mixed (9/18 explicit wins, 8/18 selected wins). The tests support explicit reuse for the measured long eager bundles. Keep direct as the default when offsets change between GEMMs and leave the runtime policy unchanged. The caller can build a reusable plan with `build_tile_map(offsets, rows, block_m)` and pass it as `tile_map` to `grouped_gemm_mapped` only while the offsets, row count, and row tile stay the same.
 
-Run `grouped_gemm_schedule_bench.py --out <directory>` for the base sweep. Add `--reuse-counts 1 2 4 8 16 --rows 256 1024 4096 --experts 8 32 --k 320 --n 384 --repeats 3 --iterations 4` for the wider bundle comparison. Each environment JSON records the arguments and versions for its run.
+Run `python -m torch_gpu_optimization.grouped.benchmarks.grouped_gemm_schedule_bench --out <directory>` for the base sweep. Add `--reuse-counts 1 2 4 8 16 --rows 256 1024 4096 --experts 8 32 --k 320 --n 384 --repeats 3 --iterations 4` for the wider bundle comparison. Each environment JSON records the arguments and versions for its run.
 
 [32-call held-out comparison](reuse32-heldout/)

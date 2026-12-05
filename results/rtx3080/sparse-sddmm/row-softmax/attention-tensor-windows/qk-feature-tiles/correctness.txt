@@ -1,0 +1,2 @@
+Tensor Core QK tiles and SIMT tail pass odd-width reference and Graph checks
+Hybrid BF16 output, empty rows, oversized fallback and changed-input replay passed

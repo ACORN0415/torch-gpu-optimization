@@ -19,7 +19,7 @@ The maximum absolute error against PyTorch CSR was 1.34e-5. FP16/BF16 Graph repl
 ```sh
 for phase in 1 2 3; do
   for matrix in ca-GrQc.txt.gz ca-HepTh.txt.gz bcsstk17.tar.gz; do
-    python sparse_spmm_hybrid_bench.py --fill-sweep --matrix "results/local/spmm-matrices/$matrix" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_hybrid_bench --fill-sweep --matrix "results/local/spmm-matrices/$matrix" \
       --width 64 --phase "$phase" --out "results/local/spmm-fill-hybrid/$matrix-v64-$phase"
   done
 done

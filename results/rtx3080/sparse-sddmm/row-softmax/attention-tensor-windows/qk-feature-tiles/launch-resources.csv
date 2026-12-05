@@ -1,0 +1,4 @@
+qk_tile,symbol,grid_x,block_x,registers_per_thread,dynamic_shared_bytes,local_bytes_per_thread,launches
+16,_attention_window_mixed,2123,64,202,24576,0,32
+32,_attention_window_mixed,2123,64,204,24576,0,32
+64,_attention_window_mixed,2123,64,204,24576,0,32

@@ -15,4 +15,4 @@ This is a 2.9% paired latency reduction. Nsight Systems recorded 768 fewer launc
 
 All 51 BF16 logits hashes matched in both orders and in a separate run using the normal model loop. The sample covers prefill and every forced decode step for all three prompts. The normal-loop run is an independent numerical control and is not pooled with the matched runtime comparison.
 
-Use `granite_qkv_decode_bench.py --mode fused --layouts dynamic --prefixes 512 --check-steps 16 --fuse-projection --fuse-rope --fuse-rms-norm --fuse-residual-norm` with the pinned local model and corpus. Select `--interlayer control` or `--interlayer fused` for the matched loop, or `--interlayer off` for the normal model loop.
+Use `python -m torch_gpu_optimization.granite.benchmarks.granite_qkv_decode_bench --mode fused --layouts dynamic --prefixes 512 --check-steps 16 --fuse-projection --fuse-rope --fuse-rms-norm --fuse-residual-norm` with the pinned local model and corpus. Select `--interlayer control` or `--interlayer fused` for the matched loop, or `--interlayer off` for the normal model loop.

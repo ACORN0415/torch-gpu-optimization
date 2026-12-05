@@ -17,7 +17,7 @@ For the larger clustered case, Graph latency fell 54% versus natural order. The 
 
 ```sh
 for phase in 1 2 3; do
-  python sparse_spmm_locality_bench.py --phase "$phase" --out "results/local/spmm-locality/run-$phase"
+  python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench --phase "$phase" --out "results/local/spmm-locality/run-$phase"
 done
 ```
 

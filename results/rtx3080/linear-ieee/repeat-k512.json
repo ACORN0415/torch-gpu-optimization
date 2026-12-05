@@ -1,0 +1,47 @@
+{
+  "source_commit": "4772713ecfc954bc8396bf54685f88441d00ad35",
+  "source_sha256": {
+    "src/torch_gpu_optimization/linear/benchmarks/linear_ieee_bench.py": "5a33c45c9da44b737832b64f3671b35d5fc683648bcf2a05a8fd293bd1b8d9da",
+    "src/torch_gpu_optimization/linear/linear_ieee.py": "7717c034a7bc3770a2a5438b8c665f05c7f6542e025831d2d7d11130c2daa948"
+  },
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "compute_capability": [
+    8,
+    6
+  ],
+  "shapes": [
+    [
+      1,
+      4096,
+      4096
+    ],
+    [
+      8,
+      4096,
+      4096
+    ],
+    [
+      32,
+      4096,
+      4096
+    ]
+  ],
+  "dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "rounds": 9,
+  "calls": 16,
+  "split_k": 512,
+  "order_seed": 719,
+  "driver": [
+    "610.88"
+  ]
+}

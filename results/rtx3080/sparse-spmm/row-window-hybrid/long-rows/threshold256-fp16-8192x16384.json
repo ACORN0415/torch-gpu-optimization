@@ -1,0 +1,57 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "driver": [
+    "610.88"
+  ],
+  "torch": "2.14.1+cu126",
+  "cusparse_version": 12504,
+  "source_sha256": {
+    "sparse_spmm.py": "54d859e683fcbf9f30589a1f63858e4ad190857ef4774080d3fafc0201fe5d1b",
+    "sparse_spmm_hybrid.py": "eec4a62403cf95d9983b7a81c6e3ae872fcd8d3e8afc9e2c50cd113cb65f1eb8",
+    "sparse_spmm_long_rows.py": "d0a728cc63199839373b98ef1a3487c6e75a4da2e9dfac7107ae42de40be470d",
+    "sparse_spmm_long_rows_bench.py": "33e2bc8de3b21a015e7407b692b6731b2aaf63b91bbe71ffc96396d5b348ea21",
+    "sparse_spmm_cusparse.py": "4349acdcc87ac18b911deef6636e84048a3c55fec251417d548cfa5f1331cbd0",
+    "sparse_spmm_balance.py": "845222c81c909c490d8de31b58bf5c60906da6551201fb74b6e06a797ad89e98",
+    "sparse_spmm_locality_bench.py": "6a1057ae6b0ddb9743084623011496029d0e633c312f9b665dbb8f9182c965ec",
+    "linear_gemv_reducer_bench.py": "a40a80515f15e1fab178e0c338036b84a2584c59f581a2e8639eb0909a762d3c",
+    "sparse_weight_residual_tune.py": "7e9639290392b085f20fc6b04720ad5e875358f2c9e3aebc09ef8cb299687b16"
+  },
+  "matrix_sha256": {},
+  "arguments": {
+    "matrices": [
+      "uniform",
+      "skewed"
+    ],
+    "shape": [
+      8192,
+      16384
+    ],
+    "widths": [
+      64,
+      128
+    ],
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "threshold": 256,
+    "segment_sizes": [
+      64,
+      128,
+      256
+    ],
+    "segment_warps": [
+      2
+    ],
+    "wide_k": [
+      16,
+      32,
+      64
+    ],
+    "dtype": "fp16",
+    "rounds": 9,
+    "calls": 16,
+    "profile": null
+  }
+}

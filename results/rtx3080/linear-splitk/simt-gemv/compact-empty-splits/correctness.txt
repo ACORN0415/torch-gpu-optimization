@@ -1,0 +1,6 @@
+torch.float16 zero sizes, one and multiple active partitions, signed zero, five widths and replay passed
+torch.bfloat16 zero sizes, one and multiple active partitions, signed zero, five widths and replay passed
+Invalid compaction and block settings rejected.
+Incremental CUDA allocation, 67x65: 34304 -> 0 bytes
+Incremental CUDA allocation, 257x4099: 131584 -> 17920 bytes
+Incremental CUDA allocation, 191x65539: 49152 -> 25600 bytes

@@ -1,0 +1,3 @@
+24 one-grid SDDMM cases passed exact FP64, output guards and bound replay on a side stream
+96 FP16/BF16 GPU checks passed with heterogeneous edge geometry and NaN pitch padding.
+Fused/separate parity, changed-input graph replay, inherited settings and one-queue fallbacks passed.

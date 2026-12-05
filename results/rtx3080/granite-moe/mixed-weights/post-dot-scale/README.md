@@ -19,6 +19,6 @@ The large gain against the matched 64×128×64 control does not carry over again
 
 With K=64 fixed, the two paths used the same 1,061.07 MiB resident allocation and generated the same output for the single 12-token greedy prompt. Next-token choices matched at 8,131 of 8,192 positions. Perplexity was 21.6655 before-dot and 21.6553 after-dot; logits are not bit-identical. The independent FP32 dequantized reference, FP16/BF16, SwiGLU and changed-route graph replay passed. Existing grouped GEMM, INT4, W8A8 and GEMV regressions also passed.
 
-Run `granite_prefill_tiles_bench.py --stage real --int4-up --lengths 512 2048 --offsets 2048 6144 10240 14336 --tiles tile-9 tile-9-post tile-full-k64 tile-full-k64-post` using the pinned inputs. To reproduce the quality comparison use `granite_model_bench.py --mode int4-up --int4-up-block-k 64 --eval-offset 53248 --eval-chunks 64 --prefill-lengths 128 512 2048` with and without `--int4-up-scale-after-dot`.
+Run `python -m torch_gpu_optimization.granite.benchmarks.granite_prefill_tiles_bench --stage real --int4-up --lengths 512 2048 --offsets 2048 6144 10240 14336 --tiles tile-9 tile-9-post tile-full-k64 tile-full-k64-post` using the pinned inputs. To reproduce the quality comparison use `python -m torch_gpu_optimization.granite.benchmarks.granite_model_bench --mode int4-up --int4-up-block-k 64 --eval-offset 53248 --eval-chunks 64 --prefill-lengths 128 512 2048` with and without `--int4-up-scale-after-dot`.
 
 [Rotated timings](interleaved/) · [Predictions](argmax.csv) · [Regression output](correctness.log)

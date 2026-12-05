@@ -1,5 +1,7 @@
 # Row-aware FP32 CSR SpMM on RTX 3080
 
+[한국어](README.ko.md)
+
 Three processes, five samples per process, pooled medians in µs. All methods use the same 4096 × 4096 CSR inputs and FP32 dense operands within each run. Graph timing uses CUDA events and eager timing includes synchronized wall time.
 
 | Sparsity | Width | Graph PyTorch CSR | Graph row | Graph hybrid | Eager PyTorch CSR | Eager row | Eager hybrid |
@@ -58,3 +60,21 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Direct BF16 stores at both SpMM layer boundaries](bf16-final/)
 
 [FP16 sparse weight decomposition and cuSPARSELt on RTX 3080](weight-split/)
+
+[Native TileSpMM comparison with complete SpMM CUDA Graph replay](tilespmm/)
+
+[Packed short rows for CSR SpMM](packed-short-rows/)
+
+[Measured plan selection for fixed CSR inference](prepared-tuning/)
+
+[Compact unsigned CSR column IDs](compact-column-ids/)
+
+[Automated multi-shape SpMM suite and load balancing](row-window-hybrid/k-buckets/suite/)
+
+[Selective long CSR rows with wider K or multiple CTAs](row-window-hybrid/long-rows/)
+
+[Contiguous empty-run filling with a combined grid](row-window-hybrid/empty-runs/)
+
+[Fixed-buffer launch binding and lower host submission overhead](row-window-hybrid/launch-binding/)
+
+[Native BlockSmith FP16 reproduction](blocksmith/)

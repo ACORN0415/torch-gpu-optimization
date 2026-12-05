@@ -31,7 +31,7 @@ All methods passed comparison against FP64 references rounded at both linear out
 
 ```sh
 for phase in 1 2 3; do
-  python prepared_mlp_bench.py --phase "$phase" --out "results/local/prepared-mlp-inplace/run-$phase"
+  python -m torch_gpu_optimization.linear.benchmarks.prepared_mlp_bench --phase "$phase" --out "results/local/prepared-mlp-inplace/run-$phase"
 done
 ```
 

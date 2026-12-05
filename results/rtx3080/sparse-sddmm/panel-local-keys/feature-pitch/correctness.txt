@@ -1,0 +1,2 @@
+240 FP16/BF16 checks passed with unequal pitches, aligned/misaligned views and poisoned padding.
+Mixed, row-grouped, key-grouped, permuted and all-SIMT schedules, changed-input replay, and layout validation passed.

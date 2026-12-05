@@ -1,0 +1,2 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+100.0,1942857,32,60714.3,60718.0,60223,61183,261.7,_hybrid_spmm

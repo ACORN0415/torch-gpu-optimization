@@ -18,7 +18,7 @@ Nsight Systems captured 32 synthetic Graph replays per layout. Each used one fou
 The largest absolute difference from the FP64-based reference was 1.36e-5. A focused Graph replay test covered all three groups in one plan, reordered window placement, multiple bitmap words, odd QK/V widths and both active and empty SIMT tail rows. [Check log](check.log)
 
 ```bash
-PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/variable-key-tiles/check.py
+PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/variable-key-tiles/check.py
 for phase in 1 2 3; do
   layouts=(fixed adaptive)
   if [ "$phase" -eq 2 ]; then layouts=(adaptive fixed); fi
@@ -30,7 +30,7 @@ for phase in 1 2 3; do
     for layout in "${layouts[@]}"; do
       options=()
       if [ "$layout" = adaptive ]; then options=(--window-adaptive-keys); fi
-      python sparse_row_softmax_bench.py --window-launch-sweep --window-key-tile 128 \
+      python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --window-launch-sweep --window-key-tile 128 \
         --value-dtype bf16 "${input_args[@]}" "${options[@]}" --phase "$phase" \
         --out "results/local/attention-variable-keys/$input-$layout-$phase"
     done

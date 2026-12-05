@@ -26,11 +26,11 @@ The maximum absolute reference error was 7.16e-7. Graph replay covered mixed and
 curl -fL https://snap.stanford.edu/data/wiki-Vote.txt.gz -o results/local/spmm-matrices/wiki-Vote.txt.gz
 for phase in 1 2 3; do
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz email-Eu-core.txt.gz; do
-    python sparse_row_softmax_bench.py --attention-qk-sweep --attention-split-sweep \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention-qk-sweep --attention-split-sweep \
       --attention-pack-sweep --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
       --out "results/local/sddmm-attention-qk/$matrix-$phase"
   done
-  python sparse_row_softmax_bench.py --attention-qk-sweep \
+  python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention-qk-sweep \
     --matrix results/local/spmm-matrices/wiki-Vote.txt.gz --phase "$phase" \
     --out "results/local/sddmm-attention-qk/wiki-Vote.txt.gz-$phase"
 done

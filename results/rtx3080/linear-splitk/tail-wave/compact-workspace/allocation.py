@@ -4,7 +4,7 @@ import csv
 import sys
 import torch
 
-from linear_splitk import linear_tail_splitk
+from torch_gpu_optimization.linear.linear_splitk import linear_tail_splitk
 
 with torch.inference_mode():
     torch.manual_seed(1302)

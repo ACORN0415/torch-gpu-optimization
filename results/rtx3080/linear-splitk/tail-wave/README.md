@@ -21,7 +21,7 @@ All tested outputs passed checks against the FP64 product rounded to FP16 or BF1
 
 ```bash
 for phase in 1 2 3; do
-  python linear_splitk_bench.py --tail-wave --phase "$phase" \
+  python -m torch_gpu_optimization.linear.benchmarks.linear_splitk_bench --tail-wave --phase "$phase" \
     --out "results/local/linear-tail-wave/run-$phase"
 done
 ```

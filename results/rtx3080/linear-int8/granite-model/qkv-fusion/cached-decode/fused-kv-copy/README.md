@@ -13,4 +13,4 @@ All 204 logit checks matched exactly, covering each prefix, all 16 forced steps,
 
 At a 512-token prefix, Nsight Systems recorded 768 K/V copy launches for 16 decode tokens with separate writes and 384 fused copy launches. Total CUDA kernel count fell from 29,936 to 29,552. This did not translate into end-to-end latency or peak allocator savings. Dynamic cache remains the default, and this cache copy variant is opt-in.
 
-Reproduce with `granite_qkv_decode_bench.py --mode fused --layouts prefix prefix-fused --prefixes 512 2048 --check-steps 16` and the pinned model and corpus. Run `granite_kv_copy_check.py` for direct buffer validation.
+Reproduce with `python -m torch_gpu_optimization.granite.benchmarks.granite_qkv_decode_bench --mode fused --layouts prefix prefix-fused --prefixes 512 2048 --check-steps 16` and the pinned model and corpus. Run `python -m torch_gpu_optimization.granite.checks.granite_kv_copy_check` for direct buffer validation.

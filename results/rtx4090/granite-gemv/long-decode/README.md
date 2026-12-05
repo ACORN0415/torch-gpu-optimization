@@ -15,6 +15,6 @@ Each trial timed cached, teacher-forced decode with the same continuation for bo
 
 Ordered GEMV won all 36 paired trials at each checkpoint. The untimed dispatch audit found 48 ordered projections and zero grouped routes at one decode step per prompt and process. The separate quality check covers one prefill and eleven cached positions per prompt and found zero logit error. The [128-token output comparison](../parity/README.md) covers longer output parity separately. The existing FP16/BF16, odd-dimension, changed-route CUDA Graph, and multi-token fallback test passed.
 
-Use the [pinned Granite setup](../../../../README.md#real-granite-moe-checkpoint-validation). Run `granite_decode_bench.py --compare-ordered --decode-steps 64 128 --repeats 1` in three processes with separate outputs. Add `--reverse-first` to the second process.
+Use the [pinned Granite setup](../../../../README.md#real-granite-moe-checkpoint-validation). Run `python -m torch_gpu_optimization.granite.benchmarks.granite_decode_bench --compare-ordered --decode-steps 64 128 --repeats 1` in three processes with separate outputs. Add `--reverse-first` to the second process.
 
 [Run 1](run-1/latency.csv) · [Run 2](run-2/latency.csv) · [Run 3](run-3/latency.csv) · [Dispatch audit](run-1/dispatch.json) · [Correctness](correctness.log) · [Telemetry](../../granite-moe/mixed-masks/gpu-telemetry.csv)

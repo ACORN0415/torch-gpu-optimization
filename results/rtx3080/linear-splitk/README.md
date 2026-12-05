@@ -1,5 +1,7 @@
 # Deterministic split-K linear on RTX 3080
 
+[한국어](README.ko.md)
+
 The inference prototype multiplies contiguous FP16 or BF16 input by the transpose of a contiguous weight. One kernel computes FP32 partial sums for contiguous, disjoint K tiles. When there is more than one split, a second kernel reduces those sums in a fixed order and casts to the input dtype. The same GEMM tile configuration is used for the unsplit Triton control. PyTorch uses `torch.nn.functional.linear` with reduced-precision FP16 and BF16 reductions disabled. The experiment tests conventional Split-K. The aggregate-work strategy in [Stream-K](https://arxiv.org/abs/2301.03598) motivates measuring tile underfill.
 
 CUDA Graph numbers use events. Eager numbers include synchronized wall time, launch overhead and allocation. Three independent processes contributed 18 samples per cell. The table shows pooled medians in µs. The best split column selects the lowest Graph median among splits 2, 4, 8 and 16 for that case. Eager uses the same selected split. Raw CSVs record every measured split.
@@ -25,7 +27,7 @@ Outputs were validated against FP64 matrix multiplication rounded to the request
 
 ```sh
 for phase in 1 2 3; do
-  python linear_splitk_bench.py --phase "$phase" --out "results/local/linear-splitk-final/run-$phase"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_splitk_bench --phase "$phase" --out "results/local/linear-splitk-final/run-$phase"
 done
 ```
 
@@ -56,3 +58,5 @@ done
 [Grouped GEMM tile traversal](tile-raster/)
 
 [Omit empty deterministic Split-K partitions](compact-empty-splits/)
+
+[Native CUTLASS GEMM, Split-K and Stream-K comparison](cutlass/)

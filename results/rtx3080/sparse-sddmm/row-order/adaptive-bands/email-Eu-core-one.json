@@ -1,0 +1,46 @@
+{
+  "source_commit": "c6297f997d94a0599b7a513992a081c4244d3b76",
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/sddmm/benchmarks/sparse_sddmm_row_order_bench.py": "42fbb19dfa61dd088a14ef3c6b31df82d772cd9a59155aa4d686ed39ce72a4fb",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_hybrid.py": "b6422046afc67f402ed3f0d6cf7d856e0a4e2c664f9ef0291d2236b2a26efa58",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_row_order.py": "dc9d2d62751b8114eacff627002919cd71634a37a91f542b5a56ea14894d8388"
+  },
+  "matrix_sha256": "4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f",
+  "bsmr_rows_sha256": null,
+  "adaptive": {
+    "adaptive-natural": {
+      "prepare_ms": 25.685195,
+      "baseline_bands": 6,
+      "exact_bands": 7,
+      "coarse_bands": 3,
+      "baseline_proxy": 96500,
+      "selected_proxy": 88456
+    },
+    "adaptive-rcm": {
+      "prepare_ms": 24.972676,
+      "baseline_bands": 3,
+      "exact_bands": 11,
+      "coarse_bands": 2,
+      "baseline_proxy": 95052,
+      "selected_proxy": 85716
+    }
+  },
+  "row_order_sha256": {
+    "rcm": "12c999c3c2d1bc6576fa1f9fb15b1f7588f02d3a2a9772da23d20b2bf420dff4",
+    "adaptive-natural": "313db1bc20ab54c591e70fca800bcc74b32b54908998489280c49928f1f6ab68",
+    "adaptive-rcm": "9169061f41606a040174a3ad0a810c9c9efa9a6bf9a0028a83cc052ee577681e"
+  },
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "minimum": 64,
+  "one_grid": true,
+  "alpha": 0.3,
+  "order_seed": 719,
+  "rounds": 9,
+  "calls": 16,
+  "preparations": 3,
+  "driver": [
+    "610.88"
+  ]
+}

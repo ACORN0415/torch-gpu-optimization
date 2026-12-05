@@ -1,0 +1,22 @@
+{
+  "source": "3426d990ddb8eb7c6309fee50a4c890f4536790c",
+  "matrix": "bcsstk17.tar.gz",
+  "phase": 3,
+  "rows": 10974,
+  "columns": 10974,
+  "nnz": 428650,
+  "width": 64,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "native_pin": "1985f7a89ba2b08b6ab5c10754be1ea7576743d7",
+  "native_clock": "graph-gpu",
+  "native_matrix_checked": true,
+  "libc": [
+    "glibc",
+    "2.35"
+  ],
+  "tiled_rows": 10403,
+  "plan_bytes": 1894876,
+  "plan_ms": 175.72221299633384,
+  "cold_pack_ms": 323.36171000497416
+}

@@ -25,10 +25,10 @@ All timed outputs passed against FP64 sampled dots. Separate checks cover FP16, 
 
 ```sh
 for phase in 1 2 3; do
-  python sparse_sddmm_reorder_bench.py --csr-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --csr-sweep --phase "$phase" \
     --out "results/local/sddmm-csr-bf16/synthetic-$phase"
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
-    python sparse_sddmm_reorder_bench.py --csr-sweep --matrix "$matrix" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --csr-sweep --matrix "$matrix" --phase "$phase" \
       --out "results/local/sddmm-csr-bf16/$matrix-$phase"
   done
 done

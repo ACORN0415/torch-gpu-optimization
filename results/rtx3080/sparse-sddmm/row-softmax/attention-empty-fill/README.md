@@ -20,7 +20,7 @@ Nsight Systems traced 32 Gnutella calls per mode. Fused empty writes reduced att
 ```sh
 for phase in 1 2 3; do
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
-    python sparse_row_softmax_bench.py --attention --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" --out "results/local/sddmm-attention-fill/$matrix-$phase"
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" --out "results/local/sddmm-attention-fill/$matrix-$phase"
   done
 done
 ```

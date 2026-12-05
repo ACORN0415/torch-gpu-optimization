@@ -1,5 +1,7 @@
 # Packed FP16 residual entries on RTX 3080
 
+[한국어](README.ko.md)
+
 The alternative residual layout stores each unsigned 16-bit column in the low half of a 32-bit word and the original FP16 value bits in the high half. Triton loads one word per entry, masks and shifts to recover the fields, and bitcasts the value back to FP16 before the existing FP32 accumulation. The separate-array comparator has the same four logical bytes per entry and shares the same int32 row offsets. The original CSR tensors are treated as immutable. Time and temporary allocations to build the representation are outside this benchmark.
 
 The packed and separate layouts use the same cuSPARSELt product, read the same residual support and use identical tile configurations within each comparison. Both execute two kernels. The [parent tile study](../tiles/) defines the width-dependent candidate settings. We compared two tiles per workload, at 1024², 3072² and 4096², with RHS widths 8, 32, 64 and 128. Each shape was run in separate processes with seeds 1, 2 and 3. Within each process CUDA Graph replay batches are interleaved and timing excludes preparation. The CSVs log the seven batch measurements per graph. The benchmark asserts zero difference between the two layouts, both eager and with mutated RHS under Graph replay, and validates against FP64 rounded to FP16. A separate focused test exercises the uint16 upper boundary and negative weights, empty rows, odd channel tails, strided tensors and replay. Independent review checked all 65,536 FP16 bit patterns with four representative column indices on CPU.
@@ -7,16 +9,16 @@ The packed and separate layouts use the same cuSPARSELt product, read the same r
 Source commit `76267c1`. RTX 3080, driver 610.88 and Nsight Systems 2025.5.2. PyTorch, Triton and the structured backend are recorded in the CSVs.
 
 ```sh
-python sparse_weight_residual_test.py
+python -m torch_gpu_optimization.sparse.weights.checks.sparse_weight_residual_test
 for size in 1024 3072 4096; do
   for seed in 1 2 3; do
-    python sparse_weight_residual_tune.py --confirm --compare-packing --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --confirm --compare-packing --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none -o separate \
-  python sparse_weight_residual_tune.py --profile-tile 8 64 2
+  python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-tile 8 64 2
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none -o packed \
-  python sparse_weight_residual_tune.py --profile-tile 8 64 2 --profile-packed
+  python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-tile 8 64 2 --profile-packed
 ```
 
 ## Results

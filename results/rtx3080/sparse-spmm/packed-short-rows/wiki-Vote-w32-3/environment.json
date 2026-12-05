@@ -1,0 +1,33 @@
+{
+  "source": "f0a4d760845893bfcba618923d16716ed40691d8",
+  "matrix": "wiki-Vote.txt.gz",
+  "phase": 3,
+  "rows": 8298,
+  "columns": 8298,
+  "nnz": 103689,
+  "width": 32,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "native_pin": "1985f7a89ba2b08b6ab5c10754be1ea7576743d7",
+  "native_clock": "graph-gpu",
+  "native_matrix_checked": true,
+  "libc": [
+    "glibc",
+    "2.35"
+  ],
+  "tiled_rows": 0,
+  "plan_bytes": 33192,
+  "plan_ms": 35.2451810031198,
+  "cold_pack_ms": 0.0959330063778907,
+  "packed_plan_ms": {
+    "4": 0.5132229998707771,
+    "8": 0.33238701871596277,
+    "16": 0.30192898702807724
+  },
+  "packed_short_rows": {
+    "4": 3766,
+    "8": 4328,
+    "16": 4863
+  },
+  "packed_plan_bytes": 33192
+}

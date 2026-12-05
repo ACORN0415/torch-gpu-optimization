@@ -1,5 +1,7 @@
 # Odd-K operand packing with changing activations
 
+**English** · [한국어](README.ko.md)
+
 `pack_linear_rows` returns a CUDA FP16/BF16 row view with 256-byte alignment by default. It returns the original tensor when aligned or empty and otherwise copies only its logical elements into padded storage. The GEMV packing wrapper uses the same helper with its existing 128-byte alignment.
 
 We compare odd-K FP16 GEMM using one split, row group 4, column tile 64, full-K tail isolation and a reused output. Row tile sizes are 32 for M=65 and 64 for M=129. The original, both-packed and activation-copy methods use K tile 32. The cached-weight and per-use weight-pack methods use K tile 128 for M=65 and 64 for M=129; `original-weight-tile` controls for exactly that tile size. PyTorch uses `torch.mm` and chooses its own kernel.
@@ -13,11 +15,11 @@ The CSVs record per-layout storage and the median of nine interleaved batches of
 
 ```sh
 for seed in 1 2 3; do
-  python linear_gemm_pack_bench.py --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_pack_bench --seed "$seed" --out "seed-$seed.csv"
 done
 for mode in cached-both copy-input pack-weight; do
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$mode" python linear_gemm_pack_bench.py --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_pack_bench --profile "$mode"
 done
 ```
 

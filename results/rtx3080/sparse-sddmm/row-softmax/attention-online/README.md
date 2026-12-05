@@ -27,7 +27,7 @@ for phase in 1 2 3; do
     if [[ "$matrix" != wiki-Vote.txt.gz ]]; then
       flags+=(--attention-pack-sweep --attention-split-sweep)
     fi
-    python sparse_row_softmax_bench.py --attention-online-sweep "${flags[@]}" \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention-online-sweep "${flags[@]}" \
       --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
       --out "results/local/sddmm-attention-online/$matrix-$phase"
   done

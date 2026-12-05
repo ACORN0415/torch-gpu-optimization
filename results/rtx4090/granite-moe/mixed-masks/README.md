@@ -14,7 +14,7 @@ Both masks save **169.50 MiB** of resident model allocation and have similar per
 
 ## Reproduce
 
-Use the [pinned Granite setup](../../../../README.md#real-granite-moe-checkpoint-validation) at `909e773`. Run `granite_model_bench.py` in a fresh process per row with `--eval-offset 45056 --eval-chunks 64 --repeats 5 --long-greedy 64` and separate output files. Use `--mode int8` for the control and `--mode int4-up --int4-group 64 --int4-layers` followed by one of these masks.
+Use the [pinned Granite setup](../../../../README.md#real-granite-moe-checkpoint-validation) at `909e773`. Run `python -m torch_gpu_optimization.granite.benchmarks.granite_model_bench` in a fresh process per row with `--eval-offset 45056 --eval-chunks 64 --repeats 5 --long-greedy 64` and separate output files. Use `--mode int8` for the control and `--mode int4-up --int4-group 64 --int4-layers` followed by one of these masks.
 
 - Even indices: `0 2 4 6 8 10 12 14 16 18 20 22`
 - Ranked: `3 4 6 8 10 12 13 14 15 16 18 20`

@@ -4,10 +4,10 @@ import csv
 import sys
 import torch
 
-from grouped_gemm_schedule_bench import capture
-from linear_gemv_pitched_bench import CASES
-from linear_gemv_split import pack_gemv_weight, prepare_gemv_split
-from linear_splitk_bench import inputs
+from torch_gpu_optimization.grouped.benchmarks.grouped_gemm_schedule_bench import capture
+from torch_gpu_optimization.linear.benchmarks.linear_gemv_pitched_bench import CASES
+from torch_gpu_optimization.linear.linear_gemv_split import pack_gemv_weight, prepare_gemv_split
+from torch_gpu_optimization.linear.benchmarks.linear_splitk_bench import inputs
 
 with torch.inference_mode():
     torch.manual_seed(4421)

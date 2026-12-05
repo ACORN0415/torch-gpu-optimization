@@ -24,7 +24,7 @@ At 1,024 tokens and top-8, the standalone preweighted FP16 reducers were effecti
 
 ## Reproduce
 
-Use the pinned [vLLM source and CUDA setup](../../rtx4090/coverage/README.md), setting `TORCH_CUDA_ARCH_LIST=8.6` for RTX 3080. The local run used NVIDIA's 12.6.3 redistributables for NVCC, CUDART and CCCL, Ninja 1.13.2, and the cuBLAS headers from the PyTorch environment. Run `moe_vllm_combine_bench.py --vllm-source <source> --out <directory>` for the baseline. Add `--down-only --chunk-widths 64 128 256 512` for the stripe comparison.
+Use the pinned [vLLM source and CUDA setup](../../rtx4090/coverage/README.md), setting `TORCH_CUDA_ARCH_LIST=8.6` for RTX 3080. The local run used NVIDIA's 12.6.3 redistributables for NVCC, CUDART and CCCL, Ninja 1.13.2, and the cuBLAS headers from the PyTorch environment. Run `python -m torch_gpu_optimization.moe.benchmarks.moe_vllm_combine_bench --vllm-source <source> --out <directory>` for the baseline. Add `--down-only --chunk-widths 64 128 256 512` for the stripe comparison.
 
 [Baseline CSVs](baseline/) · [Stripe-width sweep](widths/)
 

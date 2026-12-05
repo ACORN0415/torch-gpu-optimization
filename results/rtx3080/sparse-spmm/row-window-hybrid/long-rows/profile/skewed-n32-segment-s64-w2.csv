@@ -1,0 +1,4 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+40.2,84135,32,2629.2,2560.0,2528,3425,210.0,_long_row_partials
+31.5,65861,32,2058.2,1984.0,1952,2752,210.3,_hybrid_spmm
+28.2,59047,32,1845.2,1824.0,1792,2049,60.7,_long_row_combine

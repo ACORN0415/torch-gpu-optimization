@@ -1,5 +1,7 @@
 # Software pipeline depth for linear GEMM on RTX 3080
 
+**English** · [한국어](README.ko.md)
+
 The optional `stages` parameter controls Triton's software pipeline depth for the GEMM kernel. It is omitted by default, which selects three stages with the tested NVIDIA backend. The reduction kernel and its workspace are independent of this choice.
 
 Each shape and split count uses fixed tile sizes and traversal. The 65-row case uses a 32×64×32 tile and the other shapes use 64×64×32, each with a four-row-tile group and four warps. The benchmark compares FP16 inputs against PyTorch with a reused output. Results are medians across three independent seeded processes, each timing seven interleaved batches of 50 CUDA Graph replays. All overrides match the default bit-for-bit on the same inputs. The sweep tests changed-input replay and compares results to FP64 rounded to FP16. The focused test also covers BF16 and odd or empty operands.
@@ -8,11 +10,11 @@ The RTX 3080 profile uses 512×4096×4096 with one split and the same 64-row til
 
 ```sh
 for seed in 1 2 3; do
-  python linear_raster_bench.py --stage-sweep --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --stage-sweep --seed "$seed" --out "seed-$seed.csv"
 done
 for stage in 1 2 3 5; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "stage-$stage" python linear_raster_bench.py --profile 4 --profile-tile-m 64 --profile-stages "$stage"
+    -o "stage-$stage" python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --profile 4 --profile-tile-m 64 --profile-stages "$stage"
 done
 ```
 

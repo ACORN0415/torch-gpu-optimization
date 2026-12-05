@@ -1,0 +1,55 @@
+{
+  "base_commit": "3c6d9d693bf709ec41e18819dafb9d39e55880da",
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_hybrid.py": "a20db37c9c446acebd57418d5cee545d0795a20620aa3541f8dc67b4b7e4123e",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_launch_bind_bench.py": "94d9b2ebe2e7edbabef653077e36797ef60368b4ed666095cc4db0b6ef2e5a73",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm.py": "b0d1b35ea5569f56233465b2f6731d19bdd989ec3dbe44484a7f429f6f727f49"
+  },
+  "fixture_sha256": {
+    "bcsstk17.tar.gz": "70657d5cab62f2947e861842013aff43e380bd37205701978016e30412d054e6",
+    "email-Eu-core.txt.gz": "4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f",
+    "wiki-Vote.txt.gz": "7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc"
+  },
+  "gpu_driver": "NVIDIA GeForce RTX 3080, 610.88",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "input_dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "output_dtype": "fp32",
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "rounds": 9,
+  "calls": 16,
+  "synthetic_shapes": [
+    [
+      1024,
+      2048
+    ],
+    [
+      4096,
+      8192
+    ]
+  ],
+  "synthetic_widths": [
+    [
+      17,
+      64,
+      73,
+      128
+    ],
+    [
+      73,
+      128
+    ]
+  ],
+  "real_widths": [
+    64,
+    73,
+    128
+  ]
+}

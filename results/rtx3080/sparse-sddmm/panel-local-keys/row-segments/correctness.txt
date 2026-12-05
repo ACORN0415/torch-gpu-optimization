@@ -1,0 +1,2 @@
+144 FP16/BF16 GPU comparisons passed with poisoned pitch padding, both edge orders and mixed/all-SIMT plans.
+CPU segment reconstruction, short final segments, changed-input graph replay, empty plans and validation passed.
