@@ -326,13 +326,14 @@ def deep_splitk_config(m: int, n: int, k: int, sm_count: int):
     return dict(tile_n=tile_n, tile_k=tile_k, splits=min(desired, max_splits), compact_splits=True)
 
 
-def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, bias=None, gelu=None, residual=None, out=None, workspace=None, compact_splits=False, balanced_splits=False, direct_single_split=False, narrow_reduce=False):
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, producer_warps=4, full_k=False, bias=None, gelu=None, residual=None, out=None, workspace=None, compact_splits=False, balanced_splits=False, direct_single_split=False, narrow_reduce=False):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output.
 
     Optional out accepts padded rows with unit inner stride and must not alias inputs.
     group_m interleaves row tiles that consume the same weight tile.
     tile_m sets the number of output rows per tile.
     stages optionally overrides Triton's software pipeline depth.
+    producer_warps changes the GEMM launch width while leaving reduction fixed.
     Input matrices can have padded row strides with unit inner strides.
     bias is added to the FP32 accumulation before the output rounding.
     gelu optionally applies "none" (exact) or "tanh" after rounding the linear result.
@@ -358,6 +359,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         raise ValueError("Expected a tile row group size of 1, 2, 4, or 8")
     if stages is not None and (type(stages) is not int or stages not in (1, 2, 3, 4, 5)):
         raise ValueError("Expected a pipeline depth between 1 and 5")
+    if type(producer_warps) is not int or producer_warps not in (1, 2, 4, 8):
+        raise ValueError("Expected 1, 2, 4 or 8 producer warps")
     if any(type(flag) is not bool for flag in (full_k, compact_splits, balanced_splits, direct_single_split, narrow_reduce)):
         raise ValueError("Expected boolean full_k and split scheduling settings")
     if gelu not in (None, "none", "tanh"):
@@ -406,7 +409,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         if kernel_splits > 1:
             partial = workspace if workspace is not None else a.new_empty((active, m, n), dtype=torch.float32)
         _partial[(triton.cdiv(m, tile_m) * triton.cdiv(n, tile_n), active)](
-            a, weight, partial, m, n, k, tile_m, tile_n, tile_k, kernel_splits, GROUP_M=group_m, num_warps=4,
+            a, weight, partial, m, n, k, tile_m, tile_n, tile_k, kernel_splits, GROUP_M=group_m,
+            num_warps=producer_warps,
             a_pitch=a.stride(0) if not a.is_contiguous() else None,
             w_pitch=weight.stride(0) if not weight.is_contiguous() else None, FULL_K=full_k,
             out_pitch=out_pitch if kernel_splits == 1 else None,
@@ -427,7 +431,7 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
 
 
 @torch.no_grad()
-def prepare_deep_splitk(a, weight, *, splits=None, pack_input=False, out=None):
+def prepare_deep_splitk(a, weight, *, splits=None, producer_warps=4, pack_input=False, out=None):
     """Bind small-M, long-K inference with aligned weights and reusable scratch.
 
     Update activation values in place. Treat weights as fixed for the life of
@@ -439,6 +443,8 @@ def prepare_deep_splitk(a, weight, *, splits=None, pack_input=False, out=None):
     """
     if type(pack_input) is not bool:
         raise ValueError("Expected a boolean pack_input setting")
+    if type(producer_warps) is not int or producer_warps not in (1, 2, 4, 8):
+        raise ValueError("Expected 1, 2, 4 or 8 producer warps")
     if out is not None and out.requires_grad:
         raise ValueError("Expected an inference output without gradients")
     m, n, k, output = _validate(a, weight, 32, 64, out, allow_input_pitch=True,
@@ -462,7 +468,8 @@ def prepare_deep_splitk(a, weight, *, splits=None, pack_input=False, out=None):
     def run():
         if packed_a is not a:
             packed_a.copy_(a)
-        linear_splitk(packed_a, packed_weight, full_k=True, workspace=workspace, out=bound_output, **settings)
+        linear_splitk(packed_a, packed_weight, producer_warps=producer_warps,
+                      full_k=True, workspace=workspace, out=bound_output, **settings)
         return output
 
     return run
