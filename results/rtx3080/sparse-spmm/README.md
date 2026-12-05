@@ -72,3 +72,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Automated multi-shape SpMM suite and load balancing](row-window-hybrid/k-buckets/suite/)
 
 [Selective long CSR rows with wider K or multiple CTAs](row-window-hybrid/long-rows/)
+
+[Contiguous empty-run filling with a combined grid](row-window-hybrid/empty-runs/)

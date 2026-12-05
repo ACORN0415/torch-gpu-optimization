@@ -19,3 +19,5 @@
 [Tensor Core K 패딩 축소 및 로드 밸런싱 실험](row-window-hybrid/k-buckets/suite/README.ko.md)
 
 [긴 CSR 행의 K 타일 확대와 다중 CTA 분할](row-window-hybrid/long-rows/README.ko.md)
+
+[연속 빈 행을 통합 그리드에서 초기화](row-window-hybrid/empty-runs/README.ko.md)

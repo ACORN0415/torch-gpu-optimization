@@ -37,6 +37,22 @@ def _zero_spmm_rows(out, empty_rows, count, N: tl.constexpr,
 
 
 @triton.jit
+def _fill_empty_run_tile(tile, bounds, out, BLOCK: tl.constexpr, BOUNDARY_ALIGNMENT: tl.constexpr):
+    tile = tile.to(tl.int64)
+    start = tl.multiple_of(tl.load(bounds + tile * 2), BOUNDARY_ALIGNMENT)
+    stop = tl.multiple_of(tl.load(bounds + tile * 2 + 1), BOUNDARY_ALIGNMENT)
+    base = tl.multiple_of(start // BLOCK * BLOCK, BLOCK)
+    offsets = base + tl.arange(0, BLOCK)
+    if BOUNDARY_ALIGNMENT * out.dtype.element_ty.primitive_bitwidth >= 128:
+        tl.store(out + offsets, 0.0, (offsets >= start) & (offsets < stop))
+    else:
+        if start == base and stop == base + BLOCK:
+            tl.store(out + offsets, 0.0)
+        else:
+            tl.store(out + offsets, 0.0, (offsets >= start) & (offsets < stop))
+
+
+@triton.jit
 def _sum_csr_spmm_range(cols, values, dense, start, stop, channels, width, N: tl.constexpr,
                         block_k: tl.constexpr, block_n: tl.constexpr):
     offset = tl.arange(0, block_k)

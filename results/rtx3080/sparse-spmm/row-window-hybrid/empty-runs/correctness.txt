@@ -1,0 +1,2 @@
+48 FP16/BF16 case-method pairs passed exact FP64 reference, guard and changed-input graph checks
+26 FP16/BF16 case-method pairs passed exact dyadic FP64 checks and 78 changed-input graph replays

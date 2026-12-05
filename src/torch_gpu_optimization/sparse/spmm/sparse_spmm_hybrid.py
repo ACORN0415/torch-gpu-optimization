@@ -8,7 +8,7 @@ import triton
 import triton.language as tl
 
 from torch_gpu_optimization.linear.linear_splitk import _storage_alias
-from torch_gpu_optimization.sparse.spmm.sparse_spmm import _CSR_COLUMN_DTYPES, _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
+from torch_gpu_optimization.sparse.spmm.sparse_spmm import _fill_empty_run_tile, _CSR_COLUMN_DTYPES, _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
 from torch_gpu_optimization.sparse.spmm.sparse_spmm_packed import _packed_short_channel
 
 
@@ -395,36 +395,44 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                   DENSE_STRIDE: tl.constexpr = 0, TAIL_N: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0, bias=None, RELU: tl.constexpr = False,
                   short_count=0, packed_ctas=0, PACK_ROWS: tl.constexpr = 0, MAX_SHORT: tl.constexpr = 0,
                   count16=0, count32=0, UNIFORM_K: tl.constexpr = 64, work_order=None,
-                  LONG_K: tl.constexpr = 0, LONG_MIN_DEGREE: tl.constexpr = 0):
+                  LONG_K: tl.constexpr = 0, LONG_MIN_DEGREE: tl.constexpr = 0,
+                  run_bounds=None, regular_tasks=0, run_tasks=0, RUN_BLOCK: tl.constexpr = 0,
+                  RUN_ALIGNMENT: tl.constexpr = 0):
     pid = tl.program_id(0)
-    if work_order is not None:
-        pid = tl.load(work_order + pid)
     channel = tl.program_id(1)
-    if TAIL_N:
-        if channel == N // BLOCK_N:
-            _hybrid_channel_tile(pid, N // BLOCK_N * BLOCK_N // TAIL_N, offsets, cols, values, dense, out,
-                                 bases, neighbors, mapping, residual, tile_count, M, N, tile_rows,
-                                 COMPACT, PREPARED, ONLY_TILES, ONLY_RESIDUAL,
-                                 empty_rows, empty_count, residual_count, TAIL_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
-                                 short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K,
-                                 LONG_K, LONG_MIN_DEGREE)
+    if run_bounds is not None and pid >= regular_tasks:
+        run_x = tl.cdiv(run_tasks, tl.cdiv(N, BLOCK_N))
+        tile = (pid - regular_tasks).to(tl.int64) + channel.to(tl.int64) * run_x
+        if tile < run_tasks:
+            _fill_empty_run_tile(tile, run_bounds, out, RUN_BLOCK, RUN_ALIGNMENT)
+    else:
+        if work_order is not None:
+            pid = tl.load(work_order + pid)
+        if TAIL_N:
+            if channel == N // BLOCK_N:
+                _hybrid_channel_tile(pid, N // BLOCK_N * BLOCK_N // TAIL_N, offsets, cols, values, dense, out,
+                                     bases, neighbors, mapping, residual, tile_count, M, N, tile_rows,
+                                     COMPACT, PREPARED, ONLY_TILES, ONLY_RESIDUAL,
+                                     empty_rows, empty_count, residual_count, TAIL_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
+                                     short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K,
+                                     LONG_K, LONG_MIN_DEGREE)
+            else:
+                _hybrid_channel_tile(pid, channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
+                                     residual, tile_count, M, N, tile_rows, COMPACT, PREPARED,
+                                     ONLY_TILES, ONLY_RESIDUAL, empty_rows, empty_count, residual_count,
+                                     BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
+                                     short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K,
+                                     LONG_K, LONG_MIN_DEGREE)
         else:
             _hybrid_channel_tile(pid, channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
-                                 residual, tile_count, M, N, tile_rows, COMPACT, PREPARED,
-                                 ONLY_TILES, ONLY_RESIDUAL, empty_rows, empty_count, residual_count,
-                                 BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
+                                 residual, tile_count, M, N, tile_rows, COMPACT, PREPARED, ONLY_TILES,
+                                 ONLY_RESIDUAL, empty_rows, empty_count, residual_count, BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
                                  short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K,
                                  LONG_K, LONG_MIN_DEGREE)
-    else:
-        _hybrid_channel_tile(pid, channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
-                             residual, tile_count, M, N, tile_rows, COMPACT, PREPARED, ONLY_TILES,
-                             ONLY_RESIDUAL, empty_rows, empty_count, residual_count, BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
-                             short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K,
-                             LONG_K, LONG_MIN_DEGREE)
 
 
 def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64, small_tail=False, output_alignment=1, bias=None, relu=False,
-                output_dtype=torch.float32, out=None, work_order=None, long_row_block_k=0, long_row_min_degree=128):
+                output_dtype=torch.float32, out=None, work_order=None, long_row_block_k=0, long_row_min_degree=128, _empty_run_fill=None):
     """Multiply finite low-precision operands with FP32 output.
 
     Supply the unmodified plan prepared from these CSR indices. Columns
@@ -543,7 +551,13 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
                   plan.mapping.dtype == torch.int8, plan.mapping.dtype == values.dtype)
         with torch.cuda.device(dense.device):
             if residual_warps is None:
-                _hybrid_spmm[(windows + residual + fill, channels)](
+                tasks = windows + residual + fill
+                if _empty_run_fill is not None:
+                    bounds, block, alignment = _empty_run_fill
+                    packing.update(run_bounds=bounds, regular_tasks=tasks, run_tasks=bounds.shape[0],
+                                   RUN_BLOCK=block, RUN_ALIGNMENT=alignment)
+                    tasks += triton.cdiv(bounds.shape[0], channels)
+                _hybrid_spmm[(tasks, channels)](
                     *operands, windows, *layout, empty_rows=empty_rows,
                     empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, work_order=work_order, num_warps=num_warps, **packing,
                 )

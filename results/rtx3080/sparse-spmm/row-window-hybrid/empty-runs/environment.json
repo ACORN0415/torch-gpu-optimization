@@ -1,0 +1,90 @@
+{
+  "source_commit": "18ad79ae3d9d5170aad509682f0e007b2b71ed28",
+  "source_sha256_before_binding": {
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm.py": "f636f0288c2d75febf7aef9411923ff70507f84ac436d1e25a107acddbbb5249",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_hybrid.py": "db757b4f073161ab2b9eefc54c557fd80d556707c2ccef66b5fc9e8c278623fb",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_packed.py": "3c654c7b1af721f1a31e1f41b33a833fdfcc38d9a8c0b9c58e3aa30c49d7a891",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_empty_runs.py": "ac9b45a565a75cdc56dca5a2d4aa1dc8af0616af1c63f0a9a1404feb5d5d0590",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_empty_runs_bench.py": "7b0183639947be25fa69217e3693c5be437eb6c2b25540aca95732ffe5c8ba35",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_locality_bench.py": "4a3675f3de889ed84b27c864f92197d07bad778791899bf807018b3b9396c453",
+    "src/torch_gpu_optimization/linear/linear_gemv_reducer_bench.py": "f36409421053dcabde1900ad0de57a3c6a665bc83b665bb60300600c94b4eadd",
+    "src/torch_gpu_optimization/sparse/weights/sparse_weight_residual_tune.py": "4387b885e6c2ab982a33e4fd36206774796ab246d85a21c9b9983b7b01f8e7dd"
+  },
+  "matrix_sha256": {
+    "ca-GrQc.txt.gz": "a254442cdf5d684712578b630c2e0d7543518ab154ef2341cabb607572ce7230",
+    "ca-HepTh.txt.gz": "7235c7e11887f8a32dfd03a3aa0c77efdf89d41591a959c7d6e4ca11b1299bb5",
+    "p2p-Gnutella31.txt.gz": "20cf3b0642718e7628c7aa15a41b21e663aea872946878d5b9abc80ee360f869",
+    "wiki-Vote.txt.gz": "7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc"
+  },
+  "driver_gpu": "NVIDIA GeForce RTX 3080, 610.88",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "full_suite": {
+    "matrix": [
+      "tail",
+      "runs",
+      "dispersed",
+      "ca-GrQc.txt.gz",
+      "ca-HepTh.txt.gz",
+      "p2p-Gnutella31.txt.gz",
+      "wiki-Vote.txt.gz"
+    ],
+    "synthetic_shape": [
+      65536,
+      32768
+    ],
+    "out_width": [
+      64,
+      67,
+      128
+    ],
+    "input_dtype": [
+      "fp16",
+      "bf16"
+    ],
+    "output_dtype": "fp32",
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "blocks": [
+      1024,
+      2048,
+      4096
+    ],
+    "min_run": 8,
+    "rounds": 9,
+    "calls": 16
+  },
+  "source_sha256_final_binding": {
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm.py": "f636f0288c2d75febf7aef9411923ff70507f84ac436d1e25a107acddbbb5249",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_hybrid.py": "db757b4f073161ab2b9eefc54c557fd80d556707c2ccef66b5fc9e8c278623fb",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_packed.py": "3c654c7b1af721f1a31e1f41b33a833fdfcc38d9a8c0b9c58e3aa30c49d7a891",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_empty_runs.py": "2b001bbb0e639e95bee76c71ab1bec9779798cd99ddc520168948475ed9875f4",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_empty_runs_bench.py": "70e265f4df25c09ce861eba2244470cc6a29eadc8d5d9771cd42e3bec561cd61",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_locality_bench.py": "4a3675f3de889ed84b27c864f92197d07bad778791899bf807018b3b9396c453",
+    "src/torch_gpu_optimization/linear/linear_gemv_reducer_bench.py": "f36409421053dcabde1900ad0de57a3c6a665bc83b665bb60300600c94b4eadd",
+    "src/torch_gpu_optimization/sparse/weights/sparse_weight_residual_tune.py": "4387b885e6c2ab982a33e4fd36206774796ab246d85a21c9b9983b7b01f8e7dd"
+  },
+  "binding_suite": {
+    "matrix": [
+      "tail",
+      "runs",
+      "ca-GrQc.txt.gz",
+      "ca-HepTh.txt.gz",
+      "wiki-Vote.txt.gz"
+    ],
+    "blocks": [
+      2048
+    ],
+    "same_settings_as_full_sweep": [
+      "out_width",
+      "input_dtype",
+      "output_dtype",
+      "seeds",
+      "rounds",
+      "calls"
+    ]
+  }
+}
