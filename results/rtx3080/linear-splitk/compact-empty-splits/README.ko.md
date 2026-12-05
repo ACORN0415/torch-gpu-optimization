@@ -28,3 +28,5 @@ for mode in full compact; do
     -o "$mode" python linear_compact_splits_bench.py --profile "$mode"
 done
 ```
+
+[활성 분할 하나를 출력에 직접 쓰기](single-active/README.ko.md)

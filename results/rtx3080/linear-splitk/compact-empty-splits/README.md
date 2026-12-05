@@ -32,3 +32,5 @@ Graph latency in µs, medians across three processes. Scratch bytes describe the
 The Nsight case uses 99 output tiles. It retains two kernels per call, with the GEMM grid's split dimension dropping from 64 to 3. The option targets an existing fixed split count and is compared with that same count throughout. It remains opt-in.
 
 [Balanced contiguous Split-K partitions](balanced/)
+
+[Direct output for a single active partition](single-active/)
