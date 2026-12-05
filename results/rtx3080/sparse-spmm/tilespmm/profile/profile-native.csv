@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+50.3,10681584,1000,10681.6,10657.0,10305,12353,156.6,"void stir_spmm_cuda_kernel_v8<(int)8, (int)16>(int, const __half *, int, const unsigned int *, const int *, const __half *, float *, const int *)"
+49.7,10558445,1000,10558.4,10529.0,10145,12321,166.1,"void stir_spmm_cuda_kernel_v16<(int)16, (int)16>(int, const __half *, int, const unsigned int *, const int *, const __half *, float *, const int *)"
