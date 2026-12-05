@@ -91,6 +91,7 @@ def main():
     parser.add_argument("--width", type=int, choices=(32, 64), default=64)
     parser.add_argument("--with-tune", action="store_true")
     parser.add_argument("--profile", choices=("baseline", "vectorized"))
+    parser.add_argument("--profile-method", default="hybrid-packed-8")
     args = parser.parse_args()
     if args.profile and not args.with_tune:
         parser.error("GPU profiling requires --with-tune")
@@ -140,9 +141,21 @@ def main():
                                    atol=0, rtol=0)
         meta["selected"] = {name: method.method for name, method in prepared.items()}
         if args.profile:
+            original = tune_module.make_spmm_tiles
+            tune_module.make_spmm_tiles = planners[args.profile]
+            try:
+                candidates = tune_module._spmm_candidates(offsets, columns, values, args.width)
+            finally:
+                tune_module.make_spmm_tiles = original
+            if args.profile_method not in candidates:
+                parser.error("the fixed profile method is unavailable for this matrix")
+            method = candidates[args.profile_method]
+            meta["profile_method"] = args.profile_method
+            method(dense)
+            torch.cuda.synchronize()
             graph = torch.cuda.CUDAGraph()
             with torch.cuda.graph(graph):
-                retained = prepared[args.profile](dense)
+                retained = method(dense)
             expected = retained.new_empty(retained.shape)
             expected.copy_(prepared["baseline"](dense))
             retained.fill_(float("nan"))
