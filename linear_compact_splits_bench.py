@@ -16,12 +16,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out")
-    parser.add_argument("--profile", choices=("full", "compact", "balanced", "single"))
+    parser.add_argument("--profile", choices=("full", "compact", "balanced", "single", "narrow"))
     parser.add_argument("--balanced-sweep", action="store_true")
     parser.add_argument("--profile-uneven", action="store_true")
     parser.add_argument("--single-sweep", action="store_true")
+    parser.add_argument("--narrow-sweep", action="store_true")
     args = parser.parse_args()
-    if args.single_sweep and args.balanced_sweep:
+    if sum((args.single_sweep, args.balanced_sweep, args.narrow_sweep)) > 1:
         parser.error("select one sweep at a time")
     if (args.out is None) == (args.profile is None):
         parser.error("select exactly one of --out and --profile")
@@ -39,14 +40,16 @@ def main():
                  (129, 1025, 32, 16), (129, 1025, 33, 16))
     if args.balanced_sweep and not args.profile:
         cases += ((65, 129, 513, 16), (129, 1025, 960, 8))
+    if args.narrow_sweep and not args.profile:
+        cases += ((129, 1025, 993, 64), (129, 1025, 1025, 64))
     for m, n, k, splits in cases:
         a, w = (torch.randn(r, k, device="cuda", dtype=torch.float16) for r in (m, n))
         out = a.new_empty((m, n))
 
-        def run(compact, balanced=False, direct=False):
+        def run(compact, balanced=False, direct=False, narrow=False):
             return linear_splitk(a, w, tile_m=32, group_m=4, splits=splits,
                                  compact_splits=compact, balanced_splits=balanced,
-                                 direct_single_split=direct, out=out)
+                                 direct_single_split=direct, narrow_reduce=narrow, out=out)
 
         controls = {"full": lambda: run(False), "compact": lambda: run(True)}
         if args.balanced_sweep or args.profile == "balanced":
@@ -54,6 +57,8 @@ def main():
         if args.single_sweep or args.profile == "single":
             controls["single"] = lambda: run(True, direct=True)
             controls["unsplit"] = lambda: linear_splitk(a, w, tile_m=32, group_m=4, out=out)
+        if args.narrow_sweep or args.profile == "narrow":
+            controls["narrow"] = lambda: run(True, narrow=True)
         if args.profile:
             call = controls[args.profile]
             call()
@@ -75,7 +80,7 @@ def main():
         results = {}
         for name, call in controls.items():
             result = call()
-            if name in ("balanced", "unsplit"):
+            if name in ("balanced", "unsplit", "narrow"):
                 torch.testing.assert_close(result, reference, rtol=.002, atol=.125)
             else:
                 torch.testing.assert_close(result, expected, rtol=0, atol=0)
@@ -106,9 +111,14 @@ def main():
         active = (blocks + chunk - 1) // chunk
         for name, times in timings.items():
             allocated_splits = {"compact": active, "balanced": min(blocks, splits), "full": splits,
-                                "single": 0 if blocks == 1 else active, "unsplit": 0}[name]
+                                "single": 0 if blocks == 1 else active, "unsplit": 0, "narrow": active}[name]
+            reduce_width = (1 << (active - 1).bit_length() if name == "narrow" else splits)
+            if name == "unsplit" or (name == "single" and blocks == 1):
+                reduce_width = 0
             rows.append(dict(m=m, n=n, k=k, seed=args.seed, mode=name, splits=splits,
+                             reduce_width=reduce_width,
                              allocated_splits=allocated_splits, workspace_bytes=allocated_splits*m*n*4,
+                             max_abs_from_full=(results[name].float()-expected.float()).abs().max().item(),
                              incremental_peak_bytes=peaks[name], graph_us=statistics.median(times),
                              rounds_us=" ".join(f"{v:.5f}" for v in times)))
     with open(args.out, "w", newline="") as stream:
