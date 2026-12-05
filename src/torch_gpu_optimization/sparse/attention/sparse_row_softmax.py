@@ -251,10 +251,11 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                       empty_rows, empty_count, active_grid,
                       ONLINE: tl.constexpr = 0, FULL_V: tl.constexpr = 0, work=None, first_slot=0, SPLIT_ABOVE: tl.constexpr = 0, slot_rows=None, row_slots=None, split_row_start=0,
                       WORK_STRIDE: tl.constexpr = 0, STATS_OFFSET: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0,
-                      A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None, V_PITCH: tl.constexpr = None, program=None):
+                      A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None, V_PITCH: tl.constexpr = None, program=None, SHORT_F: tl.constexpr = None):
     a_pitch: tl.constexpr = K if A_PITCH is None else A_PITCH
     b_pitch: tl.constexpr = K if B_PITCH is None else B_PITCH
     v_pitch: tl.constexpr = N if V_PITCH is None else V_PITCH
+    short_f: tl.constexpr = F if SHORT_F is None else SHORT_F
     pid = (tl.program_id(0) if program is None else program) - PID_OFFSET
     grid_begin = 0
     row_begin = 0
@@ -265,7 +266,7 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
             if TILES[band] <= LIMIT:
                 index = row_begin + (pid - grid_begin).to(tl.int64) * R
                 _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, row_end,
-                                   R, TILES[band], K, F, N, V, SCALE, a_pitch, b_pitch, v_pitch)
+                                   R, TILES[band], K, short_f, N, V, SCALE, a_pitch, b_pitch, v_pitch)
             else:
                 local = pid - grid_begin
                 if work is not None and TILES[band] > SPLIT_ABOVE:
@@ -294,7 +295,7 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                                           ONLINE, K, F, N, FULL_V, SCALE, a_pitch, b_pitch, v_pitch)
                 else:
                     _write_row(a, b, None, cols, out, row, start, stop, TILES[band],
-                               K, F, SCALE, True, v, N, V, a_pitch, b_pitch, v_pitch)
+                               K, short_f, SCALE, True, v, N, V, a_pitch, b_pitch, v_pitch)
         grid_begin = grid_end
         row_begin = row_end
     if empty_rows is not None:
@@ -472,7 +473,7 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
 def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None,
                           rows_per_cta=1, pack_degree=16, block_qk=None, online_edges=None, parallel_edges=False,
                           split_above=None, edge_slots=None, output_dtype=torch.float32, aligned_workspace=False, merge_warps=4,
-                          _reserved_rows=0):
+                          _reserved_rows=0, short_qk_tile=None):
     """Return softmax(QK) @ V for the fixed CSR mask in plan.
 
     Query, key and value features can use independent row strides with
@@ -492,6 +493,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     online_edges optionally streams rows in larger degree bands with an
     online softmax and a full-width value accumulator. It shares a launch
     with ordinary short rows and cannot be combined with split_degree.
+    short_qk_tile optionally sets the feature tile for those short rows.
     parallel_edges optionally computes long-row tiles in independent CTAs
     and merges their normalized outputs in a second launch. split_above
     restricts parallel splitting to degree bands above that cutoff.
@@ -538,6 +540,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         raise ValueError("Expected a QK feature tile of 16, 32 or 64")
     if online_edges is not None and (type(online_edges) is not int or online_edges not in (32, 64, 128)):
         raise ValueError("Expected an online edge tile of 32, 64 or 128")
+    if short_qk_tile is not None and (type(short_qk_tile) is not int or short_qk_tile not in (16, 32, 64)):
+        raise ValueError("Expected a short-row QK tile of 16, 32 or 64")
     if type(parallel_edges) is not bool or (parallel_edges and online_edges is None):
         raise ValueError("Parallel edge tiles require an online edge size")
     if split_above is not None and (
@@ -565,6 +569,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         value_tile = min(block_v, value_tile)
     degree_tile = _row_tile(plan.max_degree, plan.nnz)
     online_tile = online_edges if online_edges is not None and degree_tile > online_edges else 0
+    short_feature_tile = (min(short_qk_tile, triton.next_power_of_2(a.shape[1]))
+                          if online_tile and short_qk_tile is not None else feature_tile)
     parallel_cutoff = max(online_edges or 0, split_above or 0)
     if edge_slots is not None and (
         not parallel_edges or edge_slots.edge_tile != online_edges or edge_slots.cutoff != parallel_cutoff
@@ -586,7 +592,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     out = allocate(shape, device=a.device, dtype=output_dtype)
     empty_count = empty_rows.numel() if empty_rows is not None else 0
     zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
-    pack_limit = min(pack_degree, 32768 // (rows_per_cta * max(feature_tile, value_tile)))
+    pack_limit = min(pack_degree, 32768 // (rows_per_cta * max(short_feature_tile, value_tile)))
     if rows_per_cta == 1:
         pack_limit = 0
     if online_tile:
@@ -629,7 +635,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                 edge_slots.slot_rows if work is not None and edge_slots is not None else None,
                 edge_slots.row_slots if work is not None and edge_slots is not None else None, first_row,
                 work_stride, stats_offset,
-                A_PITCH=a.stride(0), B_PITCH=b.stride(0), V_PITCH=values.stride(0), num_warps=num_warps,
+                A_PITCH=a.stride(0), B_PITCH=b.stride(0), V_PITCH=values.stride(0),
+                SHORT_F=short_feature_tile if short_feature_tile != feature_tile else None, num_warps=num_warps,
             )
             if parts:
                 _merge_attention_partials[(active_count - first_row,)](
