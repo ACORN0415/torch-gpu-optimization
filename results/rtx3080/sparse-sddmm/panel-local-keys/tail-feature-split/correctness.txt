@@ -1,0 +1,2 @@
+288 FP16/BF16 comparisons passed, with CSR and tile order, raw and compact plans.
+Power-of-two paths were identical. Suffix-only graph replays and option validation passed.

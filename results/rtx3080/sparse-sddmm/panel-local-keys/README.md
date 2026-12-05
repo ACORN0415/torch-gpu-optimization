@@ -50,3 +50,5 @@ nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cu
 [SIMT tail index compression and timing](compact-tail/)
 
 [SIMT tail launch geometry sweep](tail-geometry/)
+
+[SIMT feature splitting on non-power-of-two widths](tail-feature-split/)
