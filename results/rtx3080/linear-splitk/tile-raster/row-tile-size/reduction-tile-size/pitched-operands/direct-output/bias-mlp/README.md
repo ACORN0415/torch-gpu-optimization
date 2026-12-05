@@ -32,3 +32,5 @@ CUDA Graph latency in µs, median across three independently seeded processes.
 | 129 | 1025 | 4097 | 4 | 174.41 | 88.31 |
 
 The maximum absolute replay deviation from the reference is 0.0078125 at 65 rows and 0.015625 at 129 rows for both workflows. The single-split fused profile consists of two GEMM kernels. Four splits add one reduction per GEMM. The separate GELU and residual operations are absent from both fused traces.
+
+[Caller-owned Split-K workspace reuse](workspace-reuse/)

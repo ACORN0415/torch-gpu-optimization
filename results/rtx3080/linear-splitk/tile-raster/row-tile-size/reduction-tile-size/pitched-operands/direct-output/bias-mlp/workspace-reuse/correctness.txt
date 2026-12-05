@@ -1,0 +1,2 @@
+Passed exact FP16/BF16 results with shared scratch, empty split chunks and workspace alias, shape and split rejection.
+Passed rejection of actual dtype-reinterpreted workspace overlap.
