@@ -1,0 +1,7 @@
+    raise error_metas[0].to_error(msg)
+AssertionError: Tensor-likes are not close!
+
+Mismatched elements: 4 / 1349 (0.3%)
+Greatest absolute difference: 0.0126018226146698 at index (54, 0) (up to 0.005 allowed)
+Greatest relative difference: 0.07351551204919815 at index (31, 16) (up to 0.01 allowed)
+exit_code=1
