@@ -251,11 +251,11 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                       empty_rows, empty_count, active_grid,
                       ONLINE: tl.constexpr = 0, FULL_V: tl.constexpr = 0, work=None, first_slot=0, SPLIT_ABOVE: tl.constexpr = 0, slot_rows=None, row_slots=None, split_row_start=0,
                       WORK_STRIDE: tl.constexpr = 0, STATS_OFFSET: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0,
-                      A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None, V_PITCH: tl.constexpr = None):
+                      A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None, V_PITCH: tl.constexpr = None, program=None):
     a_pitch: tl.constexpr = K if A_PITCH is None else A_PITCH
     b_pitch: tl.constexpr = K if B_PITCH is None else B_PITCH
     v_pitch: tl.constexpr = N if V_PITCH is None else V_PITCH
-    pid = tl.program_id(0) - PID_OFFSET
+    pid = (tl.program_id(0) if program is None else program) - PID_OFFSET
     grid_begin = 0
     row_begin = 0
     for band in tl.static_range(len(TILES)):

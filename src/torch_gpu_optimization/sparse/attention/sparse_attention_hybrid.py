@@ -156,11 +156,11 @@ def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: 
                       BV: tl.constexpr, KEYS: tl.constexpr, FIRST: tl.constexpr = 0,
                       KEY_BASE: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0,
                       QK: tl.constexpr = 32, Q_PITCH: tl.constexpr = None, K_PITCH: tl.constexpr = None,
-                      PEEL_QK: tl.constexpr = False, V_PITCH: tl.constexpr = None):
+                      PEEL_QK: tl.constexpr = False, V_PITCH: tl.constexpr = None, program=None):
     q_pitch: tl.constexpr = D if Q_PITCH is None else Q_PITCH
     k_pitch: tl.constexpr = D if K_PITCH is None else K_PITCH
     v_pitch: tl.constexpr = W if V_PITCH is None else V_PITCH
-    tile = (tl.program_id(0) - PID_OFFSET).to(tl.int64)
+    tile = ((tl.program_id(0) if program is None else program) - PID_OFFSET).to(tl.int64)
     lane = tl.arange(0, 16)
     row = tl.load(starts + FIRST + tile).to(tl.int64) + lane
     slot = tl.arange(0, KEYS)
@@ -200,27 +200,35 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
                             D: tl.constexpr, F: tl.constexpr, W: tl.constexpr, V: tl.constexpr,
                             BV: tl.constexpr, GROUPS: tl.constexpr, QK: tl.constexpr,
                             Q_PITCH: tl.constexpr, K_PITCH: tl.constexpr, PEEL_QK: tl.constexpr,
-                            ONLINE: tl.constexpr, FULL_V: tl.constexpr, V_PITCH: tl.constexpr):
-    if tl.program_id(0) < WINDOWS:
+                            ONLINE: tl.constexpr, FULL_V: tl.constexpr, V_PITCH: tl.constexpr,
+                            HEAVY_COUNT: tl.constexpr, HEAVY_START: tl.constexpr):
+    program = tl.program_id(0)
+    if HEAVY_COUNT:
+        # Move the high-degree suffix ahead of the window and shorter CSR CTAs.
+        # Empty-row tiles keep their physical positions.
+        program = tl.where(program < HEAVY_COUNT, program + WINDOWS + HEAVY_START,
+                           tl.where(program < WINDOWS + active_grid, program - HEAVY_COUNT, program))
+    if program < WINDOWS:
         for group in tl.static_range(len(GROUPS)):
-            if ((tl.program_id(0) >= GROUPS[group][2])
-                    & (tl.program_id(0) < GROUPS[group][2] + GROUPS[group][1])):
+            if ((program >= GROUPS[group][2])
+                    & (program < GROUPS[group][2] + GROUPS[group][1])):
                 _attention_window(
                     q, k, v, starts, columns, masks, out, D, W, BV, GROUPS[group][0],
-                    GROUPS[group][2], GROUPS[group][3], GROUPS[group][2], QK, Q_PITCH, K_PITCH, PEEL_QK, V_PITCH,
+                    GROUPS[group][2], GROUPS[group][3], GROUPS[group][2], QK, Q_PITCH, K_PITCH, PEEL_QK, V_PITCH, program,
                 )
     else:
         _packed_attention(
             q, k, v, offsets, remaining, out, rows, row_ends, grid_ends,
             TILES, 4, LIMIT, D, F, W, V, D ** -0.5,
             empty, empty_count, active_grid, ONLINE=ONLINE, FULL_V=FULL_V,
-            PID_OFFSET=WINDOWS, A_PITCH=Q_PITCH, B_PITCH=K_PITCH, V_PITCH=V_PITCH,
+            PID_OFFSET=WINDOWS, A_PITCH=Q_PITCH, B_PITCH=K_PITCH, V_PITCH=V_PITCH, program=program,
         )
 
 
 def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                                  single_launch=False, remainder_warps=2, output_dtype=torch.float32,
-                                 qk_tile=32, peel_qk=False, remainder_schedule="auto"):
+                                 qk_tile=32, peel_qk=False, remainder_schedule="auto",
+                                 heavy_first_degree=None):
     """Run a window plan with finite BF16 features and FP32 accumulation.
 
     Store the final output directly in FP32 or BF16. Query, key and value
@@ -232,6 +240,8 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     of 32,768 elements when the padded degree is at least 512. Above the
     limit it keeps the existing two-pass fallback. "online" streams rows
     longer than 32 edges. "whole" uses the whole-row schedule and fallback.
+    heavy_first_degree moves residual bands at or above that padded degree
+    to the front of an eligible single mixed grid.
     """
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
@@ -253,6 +263,10 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         raise ValueError("Expected a boolean peel_qk option")
     if type(remainder_schedule) is not str or remainder_schedule not in ("auto", "whole", "online"):
         raise ValueError("Expected an auto, whole or online remainder schedule")
+    if heavy_first_degree is not None and (
+        not single_launch or type(heavy_first_degree) is not int or heavy_first_degree not in (128, 256)
+    ):
+        raise ValueError("Heavy-first scheduling requires a single mixed grid and a degree cutoff of 128 or 256")
     windows = plan.starts.numel()
     width = v.shape[1]
     shape = (q.shape[0], width)
@@ -273,9 +287,11 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         if padded_elements <= 32768:
             limit = min(32, 32768 // (4 * max(feature_tile, value_tile)))
             tiles, row_ends, grid_ends = [], [], []
-            grid = 0
+            grid = heavy_start = 0
             for tile, begin, count in plan.buckets.bands:
                 grid += triton.cdiv(count, 4 if tile <= limit else 1)
+                if heavy_first_degree is not None and tile < heavy_first_degree:
+                    heavy_start = grid
                 tiles.append(tile)
                 row_ends.append(begin + count)
                 grid_ends.append(grid)
@@ -289,7 +305,9 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     plan.empty_rows if zero_tiles else None, empty_count, grid,
                     windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
                     max(16, full_value_tile), plan.tile_groups, qk_tile, q.stride(0), k.stride(0), peel_qk,
-                    online_edges, full_value_tile if online else 0, v.stride(0), num_warps=remainder_warps,
+                    online_edges, full_value_tile if online else 0, v.stride(0),
+                    grid - heavy_start if heavy_first_degree is not None else 0, heavy_start,
+                    num_warps=remainder_warps,
                 )
             return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
