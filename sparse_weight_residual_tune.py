@@ -49,9 +49,15 @@ def main():
     parser.add_argument("--profile-tile", nargs=3, type=int, metavar=("BK", "BN", "WARPS"))
     parser.add_argument("--profile-width", type=int, default=128)
     parser.add_argument("--confirm", action="store_true")
+    parser.add_argument("--compare-packing", action="store_true")
+    parser.add_argument("--profile-packed", action="store_true")
     args = parser.parse_args()
     if (args.out is None) == (args.profile_tile is None):
         parser.error("select exactly one of --out and --profile-tile")
+    if args.profile_packed and args.profile_tile is None:
+        parser.error("--profile-packed requires --profile-tile")
+    if args.compare_packing and (args.profile_tile is not None or not args.confirm):
+        parser.error("--compare-packing requires a confirmation sweep")
     if args.size <= 0 or args.size % 32 or args.size > 65536 or args.profile_width <= 0:
         parser.error("size must be a positive multiple of 32 up to 65536; width must be positive")
     generator = torch.Generator(device="cuda").manual_seed(args.seed)
@@ -59,7 +65,9 @@ def main():
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     weights, structured = make_weights(args.size, "random", generator)
     packed = torch.sparse.to_sparse_semi_structured(structured)
-    residual = PreparedResidual(int32_csr(weights - structured))
+    csr = int32_csr(weights - structured)
+    residual = PreparedResidual(csr, packed=args.profile_packed)
+    packed_residual = PreparedResidual(csr, packed=True) if args.compare_packing else None
     if args.profile_tile is not None:
         rhs = torch.randn(args.size, args.profile_width, device="cuda", dtype=torch.float16,
                           generator=generator)
@@ -89,12 +97,22 @@ def main():
 
             torch.testing.assert_close(run(), reference, atol=0.125, rtol=0.002)
             runners[tile] = capture(run)
+            if packed_residual is not None:
+                def run_packed():
+                    return packed_residual._add_to_fresh_output(rhs, packed @ rhs, tile=tile)
+
+                torch.testing.assert_close(run_packed(), run(), atol=0, rtol=0)
+                runners[("packed", *tile)] = capture(run_packed)
         runners["dense"] = capture(lambda: weights @ rhs)
         rhs.neg_()
         replay_reference = -reference
         for graph, output in runners.values():
             graph.replay()
             torch.testing.assert_close(output, replay_reference, atol=0.125, rtol=0.002)
+        if packed_residual is not None:
+            for tile in tiles:
+                torch.testing.assert_close(runners[("packed", *tile)][1], runners[tile][1],
+                                           atol=0, rtol=0)
         samples = {key: [] for key in runners}
         for graph, _ in runners.values():
             for _ in range(10):

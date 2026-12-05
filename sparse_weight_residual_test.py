@@ -12,8 +12,8 @@ def main():
     weights[2, 32768] = -3
     weights[3, 100:117] = 1
     csr = int32_csr(weights)
-    for compact in (True, False):
-        residual = PreparedResidual(csr, compact=compact)
+    for compact, packed in ((True, False), (False, False), (True, True)):
+        residual = PreparedResidual(csr, compact=compact, packed=packed)
         for tile in ((16, 32, 4), (32, 32, 4), (16, 32, 2), (8, 64, 2)):
             check_tile(weights, residual, tile)
     print("Passed uint16 boundary, empty row and width, odd channel tail, strided views and changed-input replay")
