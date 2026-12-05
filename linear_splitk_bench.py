@@ -14,6 +14,8 @@ from linear_splitk import _compact_tail_span, _partial, linear_splitk, linear_st
 
 SPLITS = (1, 2, 4, 8, 16)
 STREAM_METHODS = {"stream1": 1, "stream2": 2}
+COMPACT_STREAM_METHODS = {"compact-stream1": 1, "compact-stream2": 2}
+DEEP_SPLITS = (32, 64, 128)
 TAIL_METHODS = {f"{layout}{s}": s for layout in ("tail", "compact") for s in (2, 4, 8)}
 SINGLE_TILES = {
     f"n{n}-d{k}": (n, k) for n, k in ((16, 32), (16, 64), (32, 32), (32, 64), (64, 64))
@@ -114,8 +116,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
-    parser.add_argument("--profile", choices=("torch", *(f"k{s}" for s in SPLITS), *TAIL_METHODS, *STREAM_METHODS, *SINGLE_TILES, *BUFFER_METHODS))
+    parser.add_argument("--profile", choices=("torch", *(f"k{s}" for s in (*SPLITS, *DEEP_SPLITS)), *TAIL_METHODS, *STREAM_METHODS, *COMPACT_STREAM_METHODS, *SINGLE_TILES, *BUFFER_METHODS))
     parser.add_argument("--stream-work", action="store_true")
+    parser.add_argument("--stream-deep", action="store_true")
     parser.add_argument("--tail-wave", action="store_true")
     parser.add_argument("--tail-profile-case", type=int, choices=range(7), default=2)
     parser.add_argument("--single-tiles", action="store_true")
@@ -126,7 +129,10 @@ def main():
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     check_edges()
-    stream_sweep = args.stream_work or args.profile in STREAM_METHODS
+    deep = args.stream_deep or args.profile in COMPACT_STREAM_METHODS
+    stream_sweep = deep or args.stream_work or args.profile in STREAM_METHODS
+    stream_methods = {**STREAM_METHODS, **COMPACT_STREAM_METHODS} if deep else STREAM_METHODS
+    split_counts = (*SPLITS, *DEEP_SPLITS) if deep else SPLITS
     tail_sweep = args.tail_wave or args.profile in TAIL_METHODS or stream_sweep
     wave_size = torch.cuda.get_device_properties("cuda").multi_processor_count
     if tail_sweep:
@@ -139,7 +145,9 @@ def main():
               (16, 64 * wave_size + 1, 4099), (16, 64 * (wave_size + 8), 4096),
               (16, 64 * (wave_size + 24), 4096), (17, 64 * wave_size + 1, 4099),
               (1, 64 * wave_size + 1, 4099)) if tail_sweep else SHAPES
-    if stream_sweep and not args.profile:
+    if deep:
+        shapes = ((1, 63, 131075), (1, 191, 65539), (4, 383, 32771), (16, 1536, 16384))
+    elif stream_sweep and not args.profile:
         shapes += ((16, 1536, 16384),)
     env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                phase=args.phase, profile=args.profile, reduced_precision_reduction=False, wave_size=wave_size,
@@ -156,7 +164,7 @@ def main():
             for m, n, k in ((shapes[args.tail_profile_case if tail_sweep else 2],) if args.profile else shapes):
                 a, w = inputs((m, n, k), dtype)
                 methods = {"torch": lambda: torch.nn.functional.linear(a, w)}
-                methods.update({f"k{s}": lambda s=s: linear_splitk(a, w, splits=s) for s in SPLITS})
+                methods.update({f"k{s}": lambda s=s: linear_splitk(a, w, splits=s) for s in split_counts})
                 if tail_sweep:
                     methods.update({
                         name: lambda s=s, compact=name.startswith("compact"): linear_tail_splitk(
@@ -166,8 +174,10 @@ def main():
                     })
                 if stream_sweep:
                     methods.update({
-                        name: lambda p=p: linear_streamk(a, w, programs=p * wave_size)
-                        for name, p in STREAM_METHODS.items()
+                        name: lambda p=p, compact=name.startswith("compact-"): linear_streamk(
+                            a, w, programs=p * wave_size, compact_workspace=compact,
+                        )
+                        for name, p in stream_methods.items()
                     })
                 if args.single_tiles or args.reuse_output or args.profile in (*SINGLE_TILES, *BUFFER_METHODS):
                     for name, (tile_n, tile_k) in SINGLE_TILES.items():
@@ -227,12 +237,13 @@ def main():
                                 if residue and name.startswith("compact"):
                                     span = _compact_tail_span(m, n, tiles - residue, 64)
                                 workspace = TAIL_METHODS[name] * span * 4
-                            if name in STREAM_METHODS:
+                            if name in stream_methods:
                                 tiles = triton.cdiv(m, 16) * triton.cdiv(n, 64)
                                 blocks = triton.cdiv(k, 32)
-                                workers = min(tiles * blocks, STREAM_METHODS[name] * wave_size)
+                                workers = min(tiles * blocks, stream_methods[name] * wave_size)
                                 if workers > 1 and blocks > 1 and tiles % workers:
-                                    workspace = workers * 2 * 16 * 64 * 4
+                                    slot = min(m, 16) * min(n, 64) if name.startswith("compact-") else 16 * 64
+                                    workspace = workers * 2 * slot * 4
                             writer.writerow((m, n, k, str(dtype), clock, name, repeat + 1, round(elapsed, 4), workspace))
                 file.flush()
                 print(m, n, k, dtype, "passed", flush=True)
