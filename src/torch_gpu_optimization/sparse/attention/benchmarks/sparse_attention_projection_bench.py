@@ -40,8 +40,10 @@ def mixed_fixture(size, window_keys=32):
     return offsets, torch.cat(columns), (size, size)
 
 
-def choose_rows(offsets, cols, seed):
+def choose_rows(offsets, cols, seed, *, required_rows=None):
     selected = torch.randperm(len(offsets) - 1, generator=torch.Generator().manual_seed(seed))[:64].sort().values
+    if required_rows is not None:
+        selected = torch.cat((selected, required_rows)).unique()
     lengths = offsets.diff()[selected].long()
     starts = offsets[selected].repeat_interleave(lengths)
     sampled = torch.arange(int(lengths.sum())) + starts - (lengths.cumsum(0) - lengths).repeat_interleave(lengths)

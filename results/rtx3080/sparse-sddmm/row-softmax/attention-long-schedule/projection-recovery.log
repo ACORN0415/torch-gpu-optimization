@@ -1,0 +1,2 @@
+ca-AstroPh.txt.gz 33 32 101 {'separate-k32-split': 670.72, 'separate-k32-mixed': 641.392, 'separate-k64-split': 1027.808, 'separate-k64-mixed': 670.784, 'packed-copy-k32-split': 1058.592, 'packed-copy-k32-mixed': 1053.648, 'packed-copy-k64-split': 1055.632, 'packed-copy-k64-mixed': 838.528, 'packed-direct-k32-split': 482.336, 'packed-direct-k32-mixed': 698.32, 'packed-direct-k64-split': 693.616, 'packed-direct-k64-mixed': 696.16}
+process_elapsed_s=12.841
