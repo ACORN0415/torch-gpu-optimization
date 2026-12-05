@@ -64,7 +64,12 @@ export PYTHONPATH="$repo/src${PYTHONPATH:+:$PYTHONPATH}"
 bash run.sh "$out"
 (
   cd "$out"
-  for module in grouped.grouped_mm_probe grouped.grouped_gemm_test grouped.grouped_gemm_bench       grouped.grouped_gemm_graph_bench grouped.grouped_gemm_gather_bench moe.moe_forward_bench       moe.moe_combine_bench moe.moe_route_bench moe.moe_router_bench moe.moe_linear_router_bench; do
+  modules=(
+    grouped.grouped_mm_probe grouped.grouped_gemm_test grouped.grouped_gemm_bench
+    grouped.grouped_gemm_graph_bench grouped.grouped_gemm_gather_bench moe.moe_forward_bench
+    moe.moe_combine_bench moe.moe_route_bench moe.moe_router_bench moe.moe_linear_router_bench
+  )
+  for module in "${modules[@]}"; do
     "$python" -m "torch_gpu_optimization.$module"
   done
   "$python" -m torch_gpu_optimization.grouped.reference.test_grouped_gemm

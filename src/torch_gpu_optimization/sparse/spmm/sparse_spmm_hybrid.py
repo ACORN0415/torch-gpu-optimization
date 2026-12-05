@@ -347,7 +347,8 @@ def _hybrid_channel_tile(pid, channel, offsets, cols, values, dense, out, bases,
                   ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False,
                   empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64, DENSE_STRIDE: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0, bias=None, RELU: tl.constexpr = False,
                   short_count=0, packed_ctas=0, PACK_ROWS: tl.constexpr = 0, MAX_SHORT: tl.constexpr = 0,
-                  count16=0, count32=0, UNIFORM_K: tl.constexpr = 64):
+                  count16=0, count32=0, UNIFORM_K: tl.constexpr = 64,
+                  LONG_K: tl.constexpr = 0, LONG_MIN_DEGREE: tl.constexpr = 0):
     if ONLY_TILES or (not ONLY_RESIDUAL and pid < tile_count):
         dense_tile = pid.to(tl.int64)
         if UNIFORM_K:
@@ -382,7 +383,7 @@ def _hybrid_channel_tile(pid, channel, offsets, cols, values, dense, out, bases,
                 residual += short_count
             tile = index * tl.cdiv(N, BLOCK_N) + channel
             _compute_spmm_tile(tile, offsets, cols, values, dense, out, None, residual, DENSE_STRIDE,
-                               N, BLOCK_N, 8, 0, True, OUT_STRIDE, bias, RELU)
+                               N, BLOCK_N, 8, 0, True, OUT_STRIDE, bias, RELU, LONG_K, LONG_MIN_DEGREE)
 
 
 @triton.jit
@@ -393,7 +394,8 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                   empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64,
                   DENSE_STRIDE: tl.constexpr = 0, TAIL_N: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0, bias=None, RELU: tl.constexpr = False,
                   short_count=0, packed_ctas=0, PACK_ROWS: tl.constexpr = 0, MAX_SHORT: tl.constexpr = 0,
-                  count16=0, count32=0, UNIFORM_K: tl.constexpr = 64, work_order=None):
+                  count16=0, count32=0, UNIFORM_K: tl.constexpr = 64, work_order=None,
+                  LONG_K: tl.constexpr = 0, LONG_MIN_DEGREE: tl.constexpr = 0):
     pid = tl.program_id(0)
     if work_order is not None:
         pid = tl.load(work_order + pid)
@@ -404,22 +406,25 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                                  bases, neighbors, mapping, residual, tile_count, M, N, tile_rows,
                                  COMPACT, PREPARED, ONLY_TILES, ONLY_RESIDUAL,
                                  empty_rows, empty_count, residual_count, TAIL_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
-                                 short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K)
+                                 short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K,
+                                 LONG_K, LONG_MIN_DEGREE)
         else:
             _hybrid_channel_tile(pid, channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
                                  residual, tile_count, M, N, tile_rows, COMPACT, PREPARED,
                                  ONLY_TILES, ONLY_RESIDUAL, empty_rows, empty_count, residual_count,
                                  BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
-                                 short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K)
+                                 short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K,
+                                 LONG_K, LONG_MIN_DEGREE)
     else:
         _hybrid_channel_tile(pid, channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
                              residual, tile_count, M, N, tile_rows, COMPACT, PREPARED, ONLY_TILES,
                              ONLY_RESIDUAL, empty_rows, empty_count, residual_count, BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
-                             short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K)
+                             short_count, packed_ctas, PACK_ROWS, MAX_SHORT, count16, count32, UNIFORM_K,
+                             LONG_K, LONG_MIN_DEGREE)
 
 
 def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64, small_tail=False, output_alignment=1, bias=None, relu=False,
-                output_dtype=torch.float32, out=None, work_order=None):
+                output_dtype=torch.float32, out=None, work_order=None, long_row_block_k=0, long_row_min_degree=128):
     """Multiply finite low-precision operands with FP32 output.
 
     Supply the unmodified plan prepared from these CSR indices. Columns
@@ -439,6 +444,10 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     A plan from bucket_spmm_tile_k uses a smaller Tensor Core K tile when possible.
     For a combined launch, work_order may be an unmodified GPU permutation
     from make_spmm_work_order for this plan. It maps the first grid axis.
+    In a combined launch, long_row_block_k optionally widens the reduction
+    tile to 16, 32 or 64 for residual rows of at least long_row_min_degree
+    entries. Each row still uses one CTA per output tile and no workspace.
+    Different reduction tile sizes can change floating-point rounding.
     Optional out has the requested output alignment and does not alias inputs.
     """
     packed_residual = plan if isinstance(plan, PackedResidualSpMM) else None
@@ -460,6 +469,11 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
         raise ValueError("Expected two or four warps")
     if residual_warps is not None and (type(residual_warps) is not int or residual_warps not in (1, 2, 4)):
         raise ValueError("Expected one, two or four residual warps")
+    if type(long_row_block_k) is not int or long_row_block_k not in (0, 16, 32, 64):
+        raise ValueError("Expected an optional wider residual tile of 16, 32 or 64 entries")
+    if long_row_block_k and (residual_warps is not None or type(long_row_min_degree) is not int
+                             or not long_row_block_k <= long_row_min_degree <= torch.iinfo(torch.int32).max):
+        raise ValueError("Wider residual tiles require a combined launch and a valid minimum row degree")
     if type(block_n) is not int or block_n not in (16, 32, 64, 128):
         raise ValueError("Expected an output tile of 16, 32, 64 or 128 columns")
     rows, width = offsets.numel() - 1, dense.shape[1]
@@ -494,6 +508,8 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
                            PACK_ROWS=rows_per_cta, MAX_SHORT=max_short)
     empty = plan.empty_rows.numel()
     fill = triton.cdiv(empty, 16)
+    if long_row_block_k and plan.residual.numel() > (packed_residual.short_count if packed_residual else 0):
+        packing.update(LONG_K=long_row_block_k, LONG_MIN_DEGREE=long_row_min_degree)
     if work_order is not None and (
         residual_warps is not None or not isinstance(work_order, torch.Tensor)
         or work_order.shape != (windows + residual + fill,) or work_order.dtype != torch.int32

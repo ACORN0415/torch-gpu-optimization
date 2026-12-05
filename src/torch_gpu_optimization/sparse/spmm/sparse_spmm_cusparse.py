@@ -74,7 +74,11 @@ def cusparse_version():
 
 @contextmanager
 def cusparse_spmm(method, offsets, columns, values, dense, output):
-    """Yield a launch using fixed tensor addresses and its workspace byte count."""
+    """Yield a fixed-address launch and the external workspace size.
+
+    Finish launches and graph replays inside this context. Order writes on
+    other streams before launch, including any preprocessing work.
+    """
     inputs = offsets, columns, values, dense, output
     if (not dense.is_cuda or any(t.device != dense.device or not t.is_contiguous() for t in inputs)
             or offsets.dtype != torch.int32 or columns.dtype != torch.int32

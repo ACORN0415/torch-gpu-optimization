@@ -1,0 +1,4 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+72.5,336765,32,10523.9,10400.0,10241,12161,439.1,"void cusparse::csrmm_alg2_kernel<cusparse::CsrMMPolicy<int, cusparse::ReducedPrec<__half>, cusparse::ReducedPrec<__half>, float, float>, (bool)0, (bool)0, (bool)0, int, int, int, int, cusparse::ReducedPrec<__half>, cusparse::ReducedPrec<__half>, float, float>(T5, T5, T6, T5, int, int, cusparse::KernelCoeffs<T12>, int, int, const T5 *, const T8 *, const T7 *, const T9 *, long, const T10 *, T5, long, T11 *, T5, long)"
+17.3,80167,32,2505.2,2432.0,2432,3552,266.6,"void cusparse::csrmm_alg2_partition_kernel<(int)128, int, int>(const T3 *, T2, T3, T3, int, T2 *)"
+10.2,47268,32,1477.1,1472.0,1440,1536,18.3,"void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, (bool)1, long, float, float>(T3, T3, T3, long, cusparse::KernelCoeff<T4>, T5 *)"

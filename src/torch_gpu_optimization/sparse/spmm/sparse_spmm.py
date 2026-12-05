@@ -37,8 +37,24 @@ def _zero_spmm_rows(out, empty_rows, count, N: tl.constexpr,
 
 
 @triton.jit
+def _sum_csr_spmm_range(cols, values, dense, start, stop, channels, width, N: tl.constexpr,
+                        block_k: tl.constexpr, block_n: tl.constexpr):
+    offset = tl.arange(0, block_k)
+    accumulator = tl.zeros((block_k, block_n), tl.float32)
+    for i in range(start, stop, block_k):
+        entry = i + offset
+        column = tl.load(cols + entry, entry < stop, 0).to(tl.int64)
+        value = tl.load(values + entry, entry < stop, 0).to(tl.float32)
+        x = tl.load(dense + column[:, None] * width + channels[None, :],
+                    (entry[:, None] < stop) & (channels[None, :] < N), 0).to(tl.float32)
+        accumulator += value[:, None] * x
+    return tl.sum(accumulator, axis=0)
+
+
+@triton.jit
 def _compute_spmm_tile(tile, row_ptr, cols, values, dense, out, segments, row_order, width, N: tl.constexpr,
-              block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr, ordered: tl.constexpr, out_stride: tl.constexpr = None, bias=None, RELU: tl.constexpr = False):
+              block_n: tl.constexpr, block_k: tl.constexpr, segment_size: tl.constexpr, ordered: tl.constexpr, out_stride: tl.constexpr = None, bias=None, RELU: tl.constexpr = False,
+              LONG_K: tl.constexpr = 0, LONG_MIN_DEGREE: tl.constexpr = 0):
     tiles = tl.cdiv(N, block_n)
     pid = tile // tiles
     channel_tile = tile % tiles
@@ -54,16 +70,14 @@ def _compute_spmm_tile(tile, row_ptr, cols, values, dense, out, segments, row_or
         start = tl.load(row_ptr + row).to(tl.int64)
         stop = tl.load(row_ptr + row + 1).to(tl.int64)
     channels = channel_tile * block_n + tl.arange(0, block_n)
-    offset = tl.arange(0, block_k)
-    accumulator = tl.zeros((block_k, block_n), tl.float32)
-    for i in range(start, stop, block_k):
-        entry = i + offset
-        column = tl.load(cols + entry, entry < stop, 0).to(tl.int64)
-        value = tl.load(values + entry, entry < stop, 0).to(tl.float32)
-        x = tl.load(dense + column[:, None] * width + channels[None, :],
-                    (entry[:, None] < stop) & (channels[None, :] < N), 0).to(tl.float32)
-        accumulator += value[:, None] * x
-    result = tl.sum(accumulator, axis=0)
+    if LONG_K:
+        tl.static_assert(segment_size == 0)
+        if stop - start >= LONG_MIN_DEGREE:
+            result = _sum_csr_spmm_range(cols, values, dense, start, stop, channels, width, N, LONG_K, block_n)
+        else:
+            result = _sum_csr_spmm_range(cols, values, dense, start, stop, channels, width, N, block_k, block_n)
+    else:
+        result = _sum_csr_spmm_range(cols, values, dense, start, stop, channels, width, N, block_k, block_n)
     if bias is not None or RELU:
         tl.static_assert(segment_size == 0)
         shift = tl.load(bias + channels, channels < N, 0) if bias is not None else None
