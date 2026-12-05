@@ -14,6 +14,6 @@ For FP16 K=1,024, N=4,096 and M=1, 8, or 32, the isolated profiler recorded two 
 
 The correctness checks cover FP16 and BF16, odd or empty dimensions, erf GELU and tanh GELU, and output comparison with PyTorch eager in every timed case.
 
-Run `linear_gelu_bench.py --out <directory>` for the initial sweep. Reproduce the focused autotuned cases with `--static-compile --compile-mode max-autotune-no-cudagraphs --batches 8 32 --widths 512 1024`. Use `--audit` for the isolated profile.
+Run `python -m torch_gpu_optimization.linear.linear_gelu_bench --out <directory>` for the initial sweep. Reproduce the focused autotuned cases with `--static-compile --compile-mode max-autotune-no-cudagraphs --batches 8 32 --widths 512 1024`. Use `--audit` for the isolated profile.
 
 [Autotune run 1](autotune/latency.csv) · [Run 2](autotune-2/latency.csv) · [Run 3](autotune-3/latency.csv) · [Kernel and allocator audit](audit/audit.json)

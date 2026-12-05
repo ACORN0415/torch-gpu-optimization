@@ -13,4 +13,4 @@ The pooled latency reduction was 1.9%. Nsight Systems observed 384 fewer launche
 
 All 51 logits comparisons matched bitwise. The direct epilogue check additionally verifies BF16 weighted rows before summation with odd tails, a non-contiguous probability view and a zero probability. These results cover the pinned checkpoint and measured RTX 3080 configuration.
 
-Use the direct expert benchmark from the parent report with `--paired-experts --paired-down`. For standalone comparison start with `--fuse-expert-gate` and add `--fuse-expert-down-weight` for the candidate. Run `granite_down_weight_check.py` to verify the weighted rows directly.
+Use the direct expert benchmark from the parent report with `--paired-experts --paired-down`. For standalone comparison start with `--fuse-expert-gate` and add `--fuse-expert-down-weight` for the candidate. Run `python -m torch_gpu_optimization.granite.granite_down_weight_check` to verify the weighted rows directly.

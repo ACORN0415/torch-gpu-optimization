@@ -134,7 +134,7 @@ The [comparison harness](src/torch_gpu_optimization/moe/moe_vllm_bench.py) calls
 
 Values are medians across three runs. Wall timings include route preparation and host dispatch. Graph timings use CUDA events during replay. The project used less peak PyTorch allocated memory in all eight cases, and timing rankings varied by shape and measurement mode. This is an expert-forward benchmark with precomputed top-k assignments.
 
-With a separate Python 3.12 environment that has vLLM 0.34.0 installed, run `moe_vllm_bench.py` from the desired output directory. [Three-run CSV](results/rtx3080/moe-vllm.csv)
+With a separate Python 3.12 environment that has vLLM 0.34.0 installed, run `python -m torch_gpu_optimization.moe.moe_vllm_bench` from the desired output directory. [Three-run CSV](results/rtx3080/moe-vllm.csv)
 
 #### Tuning the two projections separately
 
@@ -326,7 +326,7 @@ Each mode runs in a separate process. The default evaluates 8,192 WikiText token
 
 Pass `single_token_gemv=True` to `moe_forward` to opt into GEMV for a single token with INT8 weights, per-output scales, fused SwiGLU, and ordered combination. The grouped path handles longer inputs and configurations that do not use this combination. The option defaults to off. Reduction GEMV uses the grouped path when either projection K exceeds 4,096. Select `single_token_gemv="ordered"` to use the grouped GEMM accumulation order with direct assignment. Benchmark outputs record local input hashes and runtime versions.
 
-After preparing the pinned Granite inputs above, run `granite_decode_gemv_test.py` and add `--gemv --greedy` to `granite_decode_bench.py` to compare cached decode latency, fixed-continuation logit error, and free-running greedy choices. [RTX 4090 experiment](results/rtx4090/granite-gemv/README.md)
+After preparing the pinned Granite inputs above, run `python -m torch_gpu_optimization.granite.granite_decode_gemv_test` and add `--gemv --greedy` to `python -m torch_gpu_optimization.granite.granite_decode_bench` to compare cached decode latency, fixed-continuation logit error, and free-running greedy choices. [RTX 4090 experiment](results/rtx4090/granite-gemv/README.md)
 
 [RTX 3080 runtime validation](results/rtx3080/granite-gemv/README.md) measured an 8.1–9.2% decode latency reduction and identical greedy continuations for all 12 prompts at 12 generated tokens. At 128 generated tokens, 11 of 12 matched in full.
 

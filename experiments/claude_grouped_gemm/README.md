@@ -3,9 +3,9 @@
 Independent Claude prototype for the [grouped GEMM plan](../../GROUPED_GEMM_PLAN.md). The coordinator ran the full correctness suite on RTX 3080 and recorded [benchmark results](../../results/rtx3080/claude-grouped-gemm.csv).
 
 Files:
-- `grouped_gemm.py`: kernels and wrappers. It uses the `grouped_mm` contract: `a [M,K]`, `b [E,K,N]` with any strides, and int32 GPU `offs` holding cumulative row ends.
-- `test_grouped_gemm.py`: correctness tests, a BF16 check, and a CUDA Graph replay with changed offsets.
-- `bench_grouped_gemm.py`: timing for the packed-input comparators.
+- [`grouped_gemm.py`](../../src/torch_gpu_optimization/grouped/reference/grouped_gemm.py): kernels and wrappers. It uses the `grouped_mm` contract: `a [M,K]`, `b [E,K,N]` with any strides, and int32 GPU `offs` holding cumulative row ends.
+- [`test_grouped_gemm.py`](../../src/torch_gpu_optimization/grouped/reference/test_grouped_gemm.py): correctness tests, a BF16 check, and a CUDA Graph replay with changed offsets.
+- [`bench_grouped_gemm.py`](../../src/torch_gpu_optimization/grouped/reference/bench_grouped_gemm.py): timing for the packed-input comparators.
 
 ## Run (coordinator, sequentially)
 

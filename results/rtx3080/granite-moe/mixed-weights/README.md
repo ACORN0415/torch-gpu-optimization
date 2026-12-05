@@ -15,7 +15,7 @@ The gate/up group-64 configuration saves 339 MiB, or 24.2%, relative to all INT8
 
 The mixed path is explicit through `moe_forward`'s `int4_group` for gate/up and `down_int4_group` for down. Set either group to zero for INT8 and pass the corresponding per-output scales. Omitting the down override keeps the shared-group behavior. The references cover FP16/BF16, odd K, both projection orders, different INT4 group sizes, ordered/chunked/atomic combine and changed-route graph replay. These measurements keep all INT8 as the general comparison point and characterize mixed weights as a capacity option.
 
-Use the [pinned setup](../../../../README.md#real-granite-moe-checkpoint-validation) and run `granite_model_bench.py --mode int4-up --int4-group 64 --eval-chunks 64 --repeats 5` with a model, corpus, and output path. Add `--eval-offset 8192` for the second quality sample; use `int4-down` to change the other projection. The report JSON files hold timing samples and provenance, and `argmax.csv` holds the per-token predictions.
+Use the [pinned setup](../../../../README.md#real-granite-moe-checkpoint-validation) and run `python -m torch_gpu_optimization.granite.granite_model_bench --mode int4-up --int4-group 64 --eval-chunks 64 --repeats 5` with a model, corpus, and output path. Add `--eval-offset 8192` for the second quality sample; use `int4-down` to change the other projection. The report JSON files hold timing samples and provenance, and `argmax.csv` holds the per-token predictions.
 
 [Initial summary](initial/summary.csv) · [Held-out summary](held-out/summary.csv) · [Correctness](correctness.log)
 

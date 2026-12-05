@@ -15,6 +15,6 @@ Table values are pooled medians across the 12 samples per mode and row. Ordered 
 
 An untimed cached step per prompt confirmed 48 ordered projections and zero grouped routes. A separate 12-position check, including one common prefill position and 11 cached decode positions, measured zero logit error throughout. The [previous 128-token evaluation](../README.md) covers longer output parity. The long timed runs establish single-token Granite performance with the tested software and GPU. Ordered remains opt-in.
 
-Use the pinned [Granite setup](../../../../../README.md#real-granite-moe-checkpoint-validation). Run `granite_decode_bench.py --compare-ordered --decode-steps 64 128 --repeats 1` in three fresh processes, each with its own output directory. Add `--reverse-first` to the second process.
+Use the pinned [Granite setup](../../../../../README.md#real-granite-moe-checkpoint-validation). Run `python -m torch_gpu_optimization.granite.granite_decode_bench --compare-ordered --decode-steps 64 128 --repeats 1` in three fresh processes, each with its own output directory. Add `--reverse-first` to the second process.
 
 [Run 1 latency](run-1/latency.csv) · [Run 2 latency](run-2/latency.csv) · [Run 3 latency](run-3/latency.csv)

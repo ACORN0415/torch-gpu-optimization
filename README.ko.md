@@ -133,7 +133,7 @@ RTX 3080에서 동일한 64×128 타일로 비교한 16개 조건 모두에서 �
 
 세 번 실행한 결과의 중앙값입니다. 전체 시간에는 라우팅 준비와 호스트 호출이 포함되며, Graph 시간은 재실행 중 CUDA 이벤트로 측정했습니다. 8개 조건 모두에서 프로젝트의 PyTorch 피크 할당량이 낮았고, 속도 순위는 입력 크기와 측정 방식에 따라 달랐습니다. 테스트는 미리 계산된 top-k 배정에서 전문가 순방향 출력까지입니다.
 
-vLLM 0.34.0을 설치한 별도 Python 3.12 환경에서 결과를 저장할 디렉터리로 이동한 뒤 `moe_vllm_bench.py`를 실행합니다. [3회 측정 CSV](results/rtx3080/moe-vllm.csv)
+vLLM 0.34.0을 설치한 별도 Python 3.12 환경에서 결과를 저장할 디렉터리로 이동한 뒤 `python -m torch_gpu_optimization.moe.moe_vllm_bench`를 실행합니다. [3회 측정 CSV](results/rtx3080/moe-vllm.csv)
 
 #### 두 행렬곱의 타일을 따로 튜닝
 
@@ -325,7 +325,7 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 
 `moe_forward`에서 `single_token_gemv=True`를 지정하면 INT8 가중치, 출력 채널별 스케일, 융합 SwiGLU, 고정 순서 병합을 사용하는 단일 토큰 입력에 GEMV를 적용합니다. 여러 토큰 입력과 다른 구성은 기존 grouped 경로를 사용합니다. 기본값은 꺼짐입니다. 두 투영 중 하나라도 K가 4,096을 넘으면 reduction GEMV는 기존 grouped 경로를 사용합니다. `single_token_gemv="ordered"`는 grouped GEMM의 누산 순서를 유지하면서 할당을 직접 처리합니다. 벤치마크는 입력 파일 해시와 런타임 버전을 기록합니다.
 
-위 절차로 Granite 입력을 준비한 뒤 `granite_decode_gemv_test.py`를 실행하고, `granite_decode_bench.py`에 `--gemv --greedy`를 추가하면 캐시를 사용한 디코드 지연, 동일 후속 토큰에서의 로짓 오차, 자유 생성 토큰을 비교할 수 있습니다. [RTX 4090 실험](results/rtx4090/granite-gemv/README.md)
+위 절차로 Granite 입력을 준비한 뒤 `python -m torch_gpu_optimization.granite.granite_decode_gemv_test`를 실행하고, `python -m torch_gpu_optimization.granite.granite_decode_bench`에 `--gemv --greedy`를 추가하면 캐시를 사용한 디코드 지연, 동일 후속 토큰에서의 로짓 오차, 자유 생성 토큰을 비교할 수 있습니다. [RTX 4090 실험](results/rtx4090/granite-gemv/README.md)
 
 [RTX 3080 공용 경로 검증](results/rtx3080/granite-gemv/README.md)에서 디코드 지연이 8.1–9.2% 줄었고, 12토큰 자유 생성은 프롬프트 12개 모두 일치했고, 128토큰 생성은 12개 중 11개가 완전히 일치했습니다.
 

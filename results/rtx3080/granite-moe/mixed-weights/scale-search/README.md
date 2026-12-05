@@ -12,7 +12,7 @@ The Granite runs used INT4 group 64 for gate/up and INT8 for down, with INT4 on 
 | Even gate/up INT4, absmax | 1,230.51 | 16.7887 | 0/6 | 148/384 |
 | Even gate/up INT4, MSE | 1,230.51 | 16.8335 | 1/6 | 139/384 |
 
-Lower weight reconstruction error did not consistently improve model perplexity or greedy agreement. Absmax remains the default. Use `granite_model_bench.py --mode int4-up --int4-scale-method mse --eval-offset 45056 --eval-chunks 64 --long-greedy 64` to reproduce with the pinned model and corpus.
+Lower weight reconstruction error did not consistently improve model perplexity or greedy agreement. Absmax remains the default. Use `python -m torch_gpu_optimization.granite.granite_model_bench --mode int4-up --int4-scale-method mse --eval-offset 45056 --eval-chunks 64 --long-greedy 64` to reproduce with the pinned model and corpus.
 
 [Model predictions](argmax.csv) · [All-gate/up MSE timing and generation](all-mse.json) · [Packing checks](weights.log)
 
@@ -31,4 +31,4 @@ A follow-up used the all-INT8 model to accumulate each routed channel's squared 
 
 Each evaluation contains 8,192 targets outside calibration. The activation-weighted method increased perplexity versus absmax in both windows. Reconstruction-error and routing-aware weights did not establish an improvement in model quality. The validation suite checks the corresponding reconstruction objectives, unchanged layout, zero and invalid importance inputs, mixed modes and changed-route graph replay.
 
-Run `granite_activation_scales.py --model <model-directory> --corpus <parquet> --out <json>` with the pinned inputs. [Evaluation and predictions](activation-weighted/) · [Regression output](activation-weighted/weighted-check.log)
+Run `python -m torch_gpu_optimization.granite.granite_activation_scales --model <model-directory> --corpus <parquet> --out <json>` with the pinned inputs. [Evaluation and predictions](activation-weighted/) · [Regression output](activation-weighted/weighted-check.log)

@@ -13,4 +13,4 @@ The paired latency fell by 5.9%. The Nsight Systems trace showed 768 fewer CUDA 
 
 The 51 BF16 logits hashes per run were identical in all four runs. Direct checks also found identical BF16 residual and normalized bits versus separate residual operations and the same fused RMSNorm, across three widths and three scale values. This wrapper is an opt-in experiment for the freshly loaded Granite model in inference mode.
 
-Use `granite_qkv_decode_bench.py --mode fused --layouts dynamic --prefixes 512 --check-steps 16 --fuse-projection --fuse-rope --fuse-rms-norm` with the pinned local model and corpus. Add `--fuse-residual-norm` for the experimental path.
+Use `python -m torch_gpu_optimization.granite.granite_qkv_decode_bench --mode fused --layouts dynamic --prefixes 512 --check-steps 16 --fuse-projection --fuse-rope --fuse-rms-norm` with the pinned local model and corpus. Add `--fuse-residual-norm` for the experimental path.

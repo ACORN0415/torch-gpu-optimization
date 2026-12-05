@@ -36,6 +36,6 @@ W8A16 retained the best memory and quality tradeoff in this run. Smaller INT4 gr
 
 ## Reproduce
 
-Use the [pinned Granite and WikiText setup](../../../../README.md#real-granite-moe-checkpoint-validation) with PyTorch 2.14.1+cu126 and torchao 0.18.0 in an isolated dependency path. Run `moe_torchao_bench.py --model <model-dir> --corpus <parquet> --out <directory>`. Add `--layer 12 --phase 1` for the second layer, or `--compile-experts --tokens 1 128` for the compiled comparison. For the full model, use `granite_model_bench.py --mode int4 --int4-group 32 --eval-chunks 64 --repeats 5` with the same model, corpus, and a JSON output path.
+Use the [pinned Granite and WikiText setup](../../../../README.md#real-granite-moe-checkpoint-validation) with PyTorch 2.14.1+cu126 and torchao 0.18.0 in an isolated dependency path. Run `python -m torch_gpu_optimization.moe.moe_torchao_bench --model <model-dir> --corpus <parquet> --out <directory>`. Add `--layer 12 --phase 1` for the second layer, or `--compile-experts --tokens 1 128` for the compiled comparison. For the full model, use `python -m torch_gpu_optimization.granite.granite_model_bench --mode int4 --int4-group 32 --eval-chunks 64 --repeats 5` with the same model, corpus, and a JSON output path.
 
 [torchao workflow](https://docs.pytorch.org/ao/stable/workflows/inference.html) · [Compiled layer 0 data](compiled/latency.csv) · [Compiled layer 12 data](compiled-layer-12/latency.csv) · [Full INT4 group 32](granite-int4-g32.json)

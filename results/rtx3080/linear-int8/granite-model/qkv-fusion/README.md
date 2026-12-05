@@ -14,6 +14,6 @@ Timing is synchronized no-cache prefill and returns the last logits only. The IN
 | Separate INT8 QKV | 74.74 | 77.96 | 76.65 | 2485.37 | 2521.72 |
 | Fused INT8 QKV | 68.27 | 69.07 | 68.17 | 2485.18 | 2521.53 |
 
-Run the Granite model benchmark with `--mode smooth --qkv separate` and `--mode smooth --qkv fused`. Run `granite_qkv_parity.py --model <local-model>` for the cache test.
+Run the Granite model benchmark with `--mode smooth --qkv separate` and `--mode smooth --qkv fused`. Run `python -m torch_gpu_optimization.granite.granite_qkv_parity --model <local-model>` for the cache test.
 
 [Cached decode comparison with dynamic, static and append-only layouts](cached-decode/)
