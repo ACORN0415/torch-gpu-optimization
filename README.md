@@ -38,6 +38,7 @@ Tested on Linux with Python 3.10, PyTorch 2.14.1+cu126, and Triton 3.8.0.
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install 'torch==2.14.1' --index-url https://download.pytorch.org/whl/cu126
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 bash run.sh results/local
 .venv/bin/python -m torch_gpu_optimization.probes.compile_targets
 ```

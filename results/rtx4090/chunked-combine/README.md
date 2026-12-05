@@ -18,14 +18,15 @@ Each figure is the median across three processes. The 128-column option cuts pea
 
 ## Reproduce
 
-Use the [CUDA 12.6 environment](../../../README.md#reproduce-the-benchmark) at source revision `832c8fa`. From the repository root:
+The recorded measurements used source revision `832c8fa`. To rerun from the repository root, use the [CUDA 12.6 environment](../../../README.md#reproduce-the-benchmark).
 
 ```bash
 repo="$PWD"
+export PYTHONPATH="$repo/src${PYTHONPATH:+:$PYTHONPATH}"
 for run in 1 2 3; do
   out="$repo/results/local/chunked-combine/run-$run"
   mkdir -p "$out"
-  (cd "$out" && "$repo/.venv/bin/python" "$repo/moe_chunked_combine_bench.py")
+  (cd "$out" && "$repo/.venv/bin/python" -m torch_gpu_optimization.moe.moe_chunked_combine_bench)
 done
 .venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
 ```

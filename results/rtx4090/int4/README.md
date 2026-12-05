@@ -40,12 +40,13 @@ From the repository root, set up the [PyTorch CUDA 12.6 environment](../../../RE
 
 ```bash
 repo="$PWD"
+export PYTHONPATH="$repo/src${PYTHONPATH:+:$PYTHONPATH}"
 out="$repo/results/local-int4"
 for group in 64 32 128; do
   for run in 1 2 3; do
     target="$out/group-$group/run-$run"
     mkdir -p "$target"
-    (cd "$target" && "$repo/.venv/bin/python" "$repo/moe_int4_bench.py" --group-size "$group")
+    (cd "$target" && "$repo/.venv/bin/python" -m torch_gpu_optimization.moe.moe_int4_bench --group-size "$group")
   done
 done
 .venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
