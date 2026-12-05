@@ -295,6 +295,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                 tiles.append(tile)
                 row_ends.append(begin + count)
                 grid_ends.append(grid)
+            heavy_count = grid - heavy_start if heavy_first_degree is not None else 0
             empty_count = plan.empty_rows.numel()
             zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
             result = torch.empty(shape, device=q.device, dtype=output_dtype)
@@ -306,7 +307,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
                     max(16, full_value_tile), plan.tile_groups, qk_tile, q.stride(0), k.stride(0), peel_qk,
                     online_edges, full_value_tile if online else 0, v.stride(0),
-                    grid - heavy_start if heavy_first_degree is not None else 0, heavy_start,
+                    heavy_count, heavy_start if heavy_count else 0,
                     num_warps=remainder_warps,
                 )
             return result
