@@ -1,5 +1,6 @@
 """Density-based Tensor Core and SIMT dispatch for static CSR sampled dots."""
 
+from functools import partial
 from typing import NamedTuple
 
 import numpy as np
@@ -7,6 +8,7 @@ import torch
 import triton
 import triton.language as tl
 
+from torch_gpu_optimization.linear.linear_splitk import _storage_alias
 from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import _compact_columns_for_max, _encode_row_tiles, _sampled_dot
 
 
@@ -532,7 +534,8 @@ def _sampled_dot_selective(a, b, rows, cols, out, nnz_flat, flat_programs, segme
 
 def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False,
                        tail_edges_per_program=TAIL_EDGES, tail_num_warps=4, tail_split_features=False,
-                       tail_fuse_queues=False, tail_segment_edges_per_program=None, tail_segment_num_warps=None):
+                       tail_fuse_queues=False, tail_segment_edges_per_program=None, tail_segment_num_warps=None,
+                       out=None, _bind_launch=False):
     """Sample FP16/BF16 features to FP32 values in the original CSR order.
 
     Supply a plan from make_hybrid_plan whose index tensors have not been
@@ -546,13 +549,16 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     Tail feature splitting reduces the power-of-two prefix and remaining
     features separately in the same kernel, with FP32 accumulation.
     Row-pitched features can use different row strides, with consecutive
-    columns and no overlap between rows.
+    columns and no overlap between rows. Materialize lazy negation before use.
+    Optional out is a contiguous FP32 vector of plan.nnz samples on the same
+    device. Its storage must not alias feature, plan or group tensors.
     """
     indices = (plan.blocks, plan.mapping, plan.destinations, plan.row_order, plan.col_order)
     if (a.ndim != 2 or b.ndim != 2 or (a.shape[0], b.shape[0]) != plan.shape
             or a.shape[1] != b.shape[1] or not 1 <= a.shape[1] <= 1024
             or not a.is_cuda or b.device != a.device or b.dtype != a.dtype
             or a.dtype not in (torch.float16, torch.bfloat16)
+            or a.is_neg() or b.is_neg()
             or any(not t.is_contiguous() and (t.stride(1) != 1 or t.stride(0) < t.shape[1]) for t in (a, b))
             or any(t.device != a.device or t.dtype != torch.int32 or not t.is_contiguous() for t in indices)):
         raise ValueError("Expected matching CUDA FP16/BF16 features and a CUDA int32 tile plan")
@@ -633,7 +639,17 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                               or pairs.device != a.device or pairs.dtype != torch.int32
                               or not pairs.is_contiguous()):
         raise ValueError("Expected a CUDA int32 group schedule for the tile plan")
-    out = torch.empty(plan.nnz, dtype=torch.float32, device=a.device)
+    if out is None:
+        if _bind_launch:
+            raise ValueError("Binding sampled dots requires a preallocated output")
+        out = torch.empty(plan.nnz, dtype=torch.float32, device=a.device)
+    elif (not isinstance(out, torch.Tensor) or out.layout != torch.strided or out.shape != (plan.nnz,)
+          or out.dtype != torch.float32 or out.device != a.device or not out.is_contiguous()
+          or out.requires_grad or out.is_neg()
+          or any(t is not None and _storage_alias(out, t) for t in (a, b, *plan[2:], pairs))):
+        raise ValueError("Expected a non-aliasing contiguous CUDA FP32 CSR output vector")
+    if _bind_launch:
+        launches = []
     k = a.shape[1]
     a_pitch, b_pitch = (k if t.is_contiguous() else t.stride(0) for t in (a, b))
     with torch.cuda.device(a.device):
@@ -649,11 +665,19 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                 x_pitch, y_pitch = b_pitch, a_pitch
                 m, n = n, m
                 row_order, col_order = col_order, row_order
-            _tile_sddmm[(programs,)](
-                x, y, plan.blocks, plan.mapping, plan.map_offsets, out, m, n, k, x_pitch, y_pitch,
-                row_order, col_order, tile_columns,
-                pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
-            )
+            if _bind_launch:
+                launches.append(partial(
+                    _tile_sddmm[(programs,)],
+                    x, y, plan.blocks, plan.mapping, plan.map_offsets, out, m, n, k, x_pitch, y_pitch,
+                    row_order, col_order, tile_columns,
+                    pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
+                ))
+            else:
+                _tile_sddmm[(programs,)](
+                    x, y, plan.blocks, plan.mapping, plan.map_offsets, out, m, n, k, x_pitch, y_pitch,
+                    row_order, col_order, tile_columns,
+                    pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
+                )
         if nnz_tail:
             features = triton.next_power_of_2(k)
             suffix = 0
@@ -664,22 +688,81 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
             flat_programs = triton.cdiv(nnz_flat, tail_edges_per_program)
             segment_programs = 0 if segments is None else segments.shape[0] - sentinel
             if tail_fuse_queues and flat_programs and segment_programs:
-                _sampled_dot_selective[(flat_programs + segment_programs,)](
-                    a, b, tail_rows, tail_cols, out, nnz_flat, flat_programs, segments, k, tail_edges_per_program,
-                    segment_edges, features, suffix, a_pitch, b_pitch, gapped, TAIL_EDGES, destinations,
-                    tail_bases, flat_edges,
-                    num_warps=tail_num_warps,
-                )
+                if _bind_launch:
+                    launches.append(partial(
+                        _sampled_dot_selective[(flat_programs + segment_programs,)],
+                        a, b, tail_rows, tail_cols, out, nnz_flat, flat_programs, segments, k, tail_edges_per_program,
+                        segment_edges, features, suffix, a_pitch, b_pitch, gapped, TAIL_EDGES, destinations,
+                        tail_bases, flat_edges, num_warps=tail_num_warps,
+                    ))
+                else:
+                    _sampled_dot_selective[(flat_programs + segment_programs,)](
+                        a, b, tail_rows, tail_cols, out, nnz_flat, flat_programs, segments, k, tail_edges_per_program,
+                        segment_edges, features, suffix, a_pitch, b_pitch, gapped, TAIL_EDGES, destinations,
+                        tail_bases, flat_edges,
+                        num_warps=tail_num_warps,
+                    )
             else:
                 if flat_programs:
-                    _sampled_dot[(flat_programs,)](
-                        a, b, tail_rows, tail_cols, out, nnz_flat, k, tail_edges_per_program, features, destinations,
-                        row_bases=tail_bases, ROW_GROUP=TAIL_EDGES, SUFFIX=suffix, A_PITCH=a_pitch, B_PITCH=b_pitch,
-                        edge_indices=flat_edges, num_warps=tail_num_warps,
-                    )
+                    if _bind_launch:
+                        launches.append(partial(
+                            _sampled_dot[(flat_programs,)],
+                            a, b, tail_rows, tail_cols, out, nnz_flat, k, tail_edges_per_program, features, destinations,
+                            row_bases=tail_bases, ROW_GROUP=TAIL_EDGES, SUFFIX=suffix, A_PITCH=a_pitch, B_PITCH=b_pitch,
+                            edge_indices=flat_edges, num_warps=tail_num_warps,
+                        ))
+                    else:
+                        _sampled_dot[(flat_programs,)](
+                            a, b, tail_rows, tail_cols, out, nnz_flat, k, tail_edges_per_program, features, destinations,
+                            row_bases=tail_bases, ROW_GROUP=TAIL_EDGES, SUFFIX=suffix, A_PITCH=a_pitch, B_PITCH=b_pitch,
+                            edge_indices=flat_edges, num_warps=tail_num_warps,
+                        )
                 if segment_programs:
-                    _sampled_dot_row_segments[(segment_programs,)](
-                        a, b, tail_cols, segments, out, k, segment_edges, features, suffix, a_pitch, b_pitch,
-                        destinations, GAPPED=gapped, num_warps=segment_warps,
-                    )
+                    if _bind_launch:
+                        launches.append(partial(
+                            _sampled_dot_row_segments[(segment_programs,)],
+                            a, b, tail_cols, segments, out, k, segment_edges, features, suffix, a_pitch, b_pitch,
+                            destinations, GAPPED=gapped, num_warps=segment_warps,
+                        ))
+                    else:
+                        _sampled_dot_row_segments[(segment_programs,)](
+                            a, b, tail_cols, segments, out, k, segment_edges, features, suffix, a_pitch, b_pitch,
+                            destinations, GAPPED=gapped, num_warps=segment_warps,
+                        )
+    if _bind_launch:
+        return _bind_sampled_dot_launches(tuple(launches), out)
     return out
+
+
+def _bind_sampled_dot_launches(launches, out):
+    if not launches:
+        return lambda: out
+    device = out.device
+
+    def run():
+        with torch.cuda.device(device):
+            for launch in launches:
+                launch()
+        return out
+
+    return run
+
+
+def bind_sampled_dot_hybrid(a, b, plan, *, out, pairs=None, key_groups=None, key_row_major=False,
+                            tail_edges_per_program=TAIL_EDGES, tail_num_warps=4, tail_split_features=False,
+                            tail_fuse_queues=False, tail_segment_edges_per_program=None, tail_segment_num_warps=None):
+    """Validate and bind the fixed SDDMM launch sequence without launching it.
+
+    The zero-argument callable uses the bound device's current PyTorch stream
+    and returns out. Warm it before CUDA Graph capture. Keep the callable and
+    buffers alive until queued launches and replays complete. Input features may change in place while
+    tensor shapes, strides, dtypes, devices and storage addresses stay fixed.
+    Keep plan and group metadata unchanged. Rebind and recapture when any
+    fixed buffer changes. Synchronize shared output reuse across streams.
+    """
+    return sampled_dot_hybrid(a, b, plan, out=out, pairs=pairs, key_groups=key_groups,
+                              key_row_major=key_row_major, tail_edges_per_program=tail_edges_per_program,
+                              tail_num_warps=tail_num_warps, tail_split_features=tail_split_features,
+                              tail_fuse_queues=tail_fuse_queues,
+                              tail_segment_edges_per_program=tail_segment_edges_per_program,
+                              tail_segment_num_warps=tail_segment_num_warps, _bind_launch=True)

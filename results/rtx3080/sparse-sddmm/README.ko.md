@@ -10,3 +10,5 @@ SDDMM은 CSR 패턴이 지정한 위치의 내적만 계산합니다. 비교 대
 - [압축 목적지를 직접 생성하고 CPU 버킷으로 집계](compact-tile-map/direct-plan/bucketed/README.ko.md)
 
 [SDDMM 행 패널별 열 묶기](panel-local-keys/README.ko.md)
+
+[고정 출력 버퍼와 SDDMM 실행 사전 바인딩](fixed-launch/README.ko.md)
