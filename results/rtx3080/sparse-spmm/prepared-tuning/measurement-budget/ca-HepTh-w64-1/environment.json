@@ -1,0 +1,35 @@
+{
+  "matrix": "ca-HepTh.txt.gz",
+  "phase": 1,
+  "width": 64,
+  "rows": 68746,
+  "columns": 68746,
+  "nnz": 51971,
+  "modes": {
+    "single": {
+      "rounds": 5,
+      "replays": 50,
+      "products_per_graph": 1
+    },
+    "bundled": {
+      "rounds": 5,
+      "replays": 50,
+      "products_per_graph": 10
+    },
+    "quick-single": {
+      "rounds": 3,
+      "replays": 20,
+      "products_per_graph": 1
+    },
+    "quick": {
+      "rounds": 3,
+      "replays": 20,
+      "products_per_graph": 10
+    }
+  },
+  "profile": null,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "baseline_sha256": "8aa041f11181b5bcc11d7da04d29b3bb14b4a22d0b789ea1885ce67b0818681a",
+  "torch": "2.14.1+cu126",
+  "source": "8d1863a17e843dd500d42643aabc7323afee9ecd"
+}

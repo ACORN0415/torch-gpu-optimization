@@ -53,3 +53,5 @@ Run Nsight Systems with `--trace=cuda --cuda-graph-trace=node --capture-range=cu
 [Focused correctness checks](correctness.txt)
 
 [Vectorized CPU construction of Tensor Core tile plans](vectorized-planner/)
+
+[Shorter CUDA Graph measurement budgets](measurement-budget/)

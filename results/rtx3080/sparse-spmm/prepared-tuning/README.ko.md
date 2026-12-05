@@ -30,3 +30,5 @@ Nsight에서 bcsstk17의 선택된 하이브리드와 p2p-Gnutella31의 선택�
 [사용 예와 재현 명령](README.md) · [정확도 검사](correctness.txt)
 
 [Tensor Core 타일의 CPU 계획 생성 벡터화](vectorized-planner/README.ko.md)
+
+[CUDA Graph 튜닝 측정 횟수 축소](measurement-budget/README.ko.md)
