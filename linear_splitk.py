@@ -220,12 +220,13 @@ def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False):
     return m, n, k, output
 
 
-def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, out=None):
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, out=None):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output.
 
     Optional out must be contiguous and must not share storage with the inputs.
     group_m interleaves row tiles that consume the same weight tile.
     tile_m sets the number of output rows per tile.
+    stages optionally overrides Triton's software pipeline depth.
     """
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16, 32, 64, 128):
         raise ValueError("Expected a power-of-two split count between 1 and 128")
@@ -233,6 +234,9 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         raise ValueError("Expected a row tile size of 16, 32, or 64")
     if type(group_m) is not int or group_m not in (1, 2, 4, 8):
         raise ValueError("Expected a tile row group size of 1, 2, 4, or 8")
+    if stages is not None and (type(stages) is not int or stages not in (1, 2, 3, 4, 5)):
+        raise ValueError("Expected a pipeline depth between 1 and 5")
+    launch_options = {} if stages is None else {"num_stages": stages}
     m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
     if not m or not n:
         return output
@@ -242,6 +246,7 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         partial = a.new_empty((splits, m, n), dtype=torch.float32) if splits > 1 else output
         _partial[(triton.cdiv(m, tile_m) * triton.cdiv(n, tile_n), splits)](
             a, weight, partial, m, n, k, tile_m, tile_n, tile_k, splits, GROUP_M=group_m, num_warps=4,
+            **launch_options,
         )
         if splits > 1:
             _reduce[(triton.cdiv(m * n, 256),)](partial, output, m * n, splits, 256, num_warps=4)

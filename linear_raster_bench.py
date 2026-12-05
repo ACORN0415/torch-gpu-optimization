@@ -19,9 +19,15 @@ def main():
     parser.add_argument("--profile", type=int, choices=(1, 4, 8))
     parser.add_argument("--profile-tile-m", type=int, default=16, choices=(16, 32, 64))
     parser.add_argument("--tile-sweep", action="store_true")
+    parser.add_argument("--profile-stages", type=int, choices=(1, 2, 3, 4, 5))
+    parser.add_argument("--stage-sweep", action="store_true")
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None):
         parser.error("select exactly one of --out and --profile")
+    if args.tile_sweep and args.stage_sweep:
+        parser.error("select one sweep at a time")
+    if args.profile and (args.tile_sweep or args.stage_sweep):
+        parser.error("use explicit tile and stage settings for profiling")
     torch.manual_seed(args.seed)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     cases = ((512, 4096, 4096),) if args.profile else (
@@ -35,16 +41,16 @@ def main():
         out = torch.empty((m, n), device=a.device, dtype=a.dtype)
         reference = (a.double() @ w.double().T).half() if not args.profile else None
         for splits in ((1,) if args.profile else (1, 4)):
-            def run(group, tile_m=16):
-                return linear_splitk(a, w, splits=splits, group_m=group, tile_m=tile_m, out=out)
+            def run(group, tile_m=16, stages=None):
+                return linear_splitk(a, w, splits=splits, group_m=group, tile_m=tile_m, stages=stages, out=out)
 
             if args.profile:
-                run(args.profile, args.profile_tile_m)
+                run(args.profile, args.profile_tile_m, args.profile_stages)
                 torch.cuda.synchronize()
                 torch.cuda.cudart().cudaProfilerStart()
                 try:
                     for _ in range(32):
-                        run(args.profile, args.profile_tile_m)
+                        run(args.profile, args.profile_tile_m, args.profile_stages)
                     torch.cuda.synchronize()
                 finally:
                     torch.cuda.cudart().cudaProfilerStop()
@@ -53,18 +59,29 @@ def main():
             torch.testing.assert_close(original, reference, atol=0.125, rtol=0.002)
             graphs = {}
             controls = {}
-            configs = [(16, g) for g in (1, 2, 4, 8)]
+            configs = [(16, g, None) for g in (1, 2, 4, 8)]
             if args.tile_sweep:
-                configs = [(tile_m, group) for tile_m in (16, 32, 64) for group in (1, 4, 8)]
-            for tile_m, group in configs:
-                result = run(group, tile_m)
+                configs = [(tile_m, group, None) for tile_m in (16, 32, 64) for group in (1, 4, 8)]
+            if args.stage_sweep:
+                width = 32 if m < 128 else 64
+                configs = [(width, 4, stages) for stages in (None, 1, 2, 3, 4, 5)]
+            stage_control = None
+            for tile_m, group, stages in configs:
+                result = run(group, tile_m, stages)
+                if args.stage_sweep:
+                    if stage_control is None:
+                        stage_control = result.clone()
+                    else:
+                        torch.testing.assert_close(result, stage_control, atol=0, rtol=0)
                 if tile_m == 16:
                     torch.testing.assert_close(result, original, atol=0, rtol=0)
                 else:
                     torch.testing.assert_close(result, reference, atol=0.125, rtol=0.002)
                 name = f"{tile_m}:{group}" if args.tile_sweep else str(group)
+                if args.stage_sweep:
+                    name = str(stages) if stages is not None else "default"
                 controls[name] = result.clone()
-                graphs[name], _ = capture(lambda: run(group, tile_m))
+                graphs[name], _ = capture(lambda: run(group, tile_m, stages))
             graphs["torch"], _ = capture(lambda: torch.mm(a, w.T, out=out))
             a.neg_()
             for name, graph in graphs.items():
