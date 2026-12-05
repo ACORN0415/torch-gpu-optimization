@@ -190,6 +190,11 @@ def prepare_linear_ieee(a, weight, *, split_k=512, out=None):
                         and n % 128 != 0 and weight.stride(1) % 128 == 0 and weight.data_ptr() % 16 == 0)
     if pitched_interior:
         bk, warps = 16, 2
+    # A single short K span can write directly to the output. Two warps per
+    # CTA allow more row/column tiles to run concurrently without extra scratch.
+    if (sm86_packed and split_k == 512 and 17 <= m <= 64 and 3584 <= n <= 12288 and 256 <= k <= 512
+            and a.stride(0) == k and weight.stride(1) == n):
+        bn, warps = (64 if m > 32 and n >= 6144 else 32), 2
     if single_row:
         rows, columns = packed_columns, m
     else:

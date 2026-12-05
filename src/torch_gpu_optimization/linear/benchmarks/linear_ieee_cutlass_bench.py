@@ -27,20 +27,25 @@ from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tun
 
 CUTLASS_PIN = "afa1772203677c5118fcd82537a9c8fefbcc7008"
 DEFAULT_TILES = {
-    "triton-32x16-w4": (32, 16, 4),
-    "triton-32x32-w2": (32, 32, 2),
-    "triton-64x32-w2": (64, 32, 2),
-    "triton-128x16-w2": (128, 16, 2),
-    "triton-128x32-w4": (128, 32, 4),
+    "triton-32x16-w4": (16, 32, 16, 4),
+    "triton-32x32-w2": (16, 32, 32, 2),
+    "triton-64x32-w2": (16, 64, 32, 2),
+    "triton-128x16-w2": (16, 128, 16, 2),
+    "triton-128x32-w4": (16, 128, 32, 4),
 }
 METHODS = ("cutlass-simt", "triton-policy", *DEFAULT_TILES)
 TILES = {
     **DEFAULT_TILES,
-    "triton-16x16-w2": (16, 16, 2),
-    "triton-32x16-w2": (32, 16, 2),
-    "triton-64x16-w2": (64, 16, 2),
-    "triton-64x16-w4": (64, 16, 4),
-    "triton-128x16-w4": (128, 16, 4),
+    "triton-16x16-w2": (16, 16, 16, 2),
+    "triton-32x16-w2": (16, 32, 16, 2),
+    "triton-64x16-w2": (16, 64, 16, 2),
+    "triton-64x16-w4": (16, 64, 16, 4),
+    "triton-128x16-w4": (16, 128, 16, 4),
+    "triton-8x32x16-w2": (8, 32, 16, 2),
+    "triton-8x64x16-w2": (8, 64, 16, 2),
+    "triton-8x64x16-w4": (8, 64, 16, 4),
+    "triton-32x32x16-w4": (32, 32, 16, 4),
+    "triton-32x64x16-w4": (32, 64, 16, 4),
 }
 PITCHED_METHODS = ("cutlass-pitched", "triton-pitched-masked", "triton-pitched-policy")
 
@@ -88,10 +93,10 @@ def create_methods(a, weight, span, cutlass, names):
         if name in ("cutlass-simt", "cutlass-pitched"):
             producer = cutlass.bind(a, operand, partials, span)
         else:
-            bn, bk, warps = TILES["triton-128x16-w2"] if name == "triton-pitched-masked" else TILES[name]
-            grid = (triton.cdiv(m, 16), triton.cdiv(n, bn), splits)
+            bm, bn, bk, warps = TILES["triton-128x16-w2"] if name == "triton-pitched-masked" else TILES[name]
+            grid = (triton.cdiv(m, bm), triton.cdiv(n, bn), splits)
             producer = partial(_ieee_partials[grid], a, operand, partials, m, n, k, a.stride(0), operand.stride(1),
-                               16, bn, bk, span, PACKED_WEIGHT=True, num_warps=warps, num_stages=1)
+                               bm, bn, bk, span, PACKED_WEIGHT=True, num_warps=warps, num_stages=1)
 
         def run(produce=producer, parts=partials, out=output):
             produce()
@@ -134,7 +139,7 @@ def main():
     if args.profile and any(len(x) != 1 for x in (args.shapes, args.dtypes, args.seeds)):
         parser.error("profiling uses one shape, dtype and seed")
     names = (args.profile,) if args.profile else tuple(dict.fromkeys(("cutlass-simt", "triton-32x16-w4", *args.methods)))
-    min_bn = min((TILES[name][0] for name in names if name in TILES), default=32)
+    min_bn = min((TILES[name][1] for name in names if name in TILES), default=32)
     if any(max(m, n, k) >= 2**31 or triton.cdiv(m, 16) > 65_535
            or triton.cdiv(n, min_bn) > 65_535 or triton.cdiv(k, args.split_k) > 65_535
            for m, n, k in args.shapes):

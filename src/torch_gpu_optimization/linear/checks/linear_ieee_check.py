@@ -87,6 +87,28 @@ def check_aligned_weights():
     equal_bits(reference, linear_ieee(a, aligned))
 
 
+def check_short_packed_weights():
+    device = "cuda"
+    shapes = ((16, 3584, 256), (17, 3584, 255), (17, 3584, 256), (25, 4609, 496),
+              (33, 6143, 512), (33, 6144, 512), (33, 6144, 513), (64, 12288, 511))
+    for (m, n, k), dtype in product(shapes, (torch.float16, torch.bfloat16)):
+        a = torch.randn((m, k), device=device).mul_(k**-0.5)
+        weight = torch.randn((n, k), dtype=dtype, device=device)
+        packed = pack_linear_ieee_weight(weight)
+        reference = prepare_linear_ieee(a, weight)
+        run = prepare_linear_ieee(a, packed)
+        out = run()
+        equal_bits(reference(), out)
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            run()
+        a.neg_()
+        out.fill_(float("nan"))
+        graph.replay()
+        equal_bits(reference(), out)
+
+
 def check_edges():
     a = torch.ones((2, 3), device="cuda", dtype=torch.float32)
     w = torch.ones((2, 3), device="cuda", dtype=torch.bfloat16)
@@ -130,8 +152,10 @@ def main():
         verify_shape(m, n, k, dtype, 512 if n >= 1024 else 128)
     check_edges()
     check_aligned_weights()
+    check_short_packed_weights()
     print("Sixteen packed and row-major replay cases, flattened grids, and empty, signed-zero and negative views passed")
     print("Aligned packed weights passed FP16/BF16 replay, NaN padding and K-tail parity")
+    print("Short packed weights passed FP16/BF16 bitwise parity and graph replay across tile boundaries")
 
 
 if __name__ == "__main__":
