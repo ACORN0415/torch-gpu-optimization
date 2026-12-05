@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+52.2,5969162,128,46634.1,39379.5,38755,948425,80337.8,void cutlass::Kernel2<cutlass_75_tensorop_bf16_s1688gemm_bf16_64x64_nn_align1>(T1::Params)
+47.8,5475913,128,42780.6,34115.0,33858,601999,68739.5,_tile_and_tail_sddmm
