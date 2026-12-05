@@ -1,5 +1,7 @@
 # Balanced contiguous Split-K partitions
 
+[한국어](README.ko.md)
+
 `balanced_splits=True` divides the logical K tiles into contiguous ranges whose lengths differ by at most one. If there are B tiles and S requested splits, the first B mod S partitions get one extra tile. Combined with `compact_splits=True`, it executes min(B,S) nonempty splits with positive K. The original ceil-chunk policy can use fewer active splits. Both reducers use the requested width; balanced partitions can change FP32 accumulation grouping across splits.
 
 The sweep compares the original full grid, the original partition scheme without empty splits, and balanced partitions without empty splits. All variants use matched FP16 inputs, output reuse, a 32×64×32 tile and group four. CUDA Graph timing uses nine interleaved batches of 50 replays in three processes. Balanced outputs are checked against FP64 rounded to FP16, and each replay is checked against its own eager result after changing the input. Focused tests also cover FP16/BF16, empty reductions, caller-owned workspace and fused epilogues.

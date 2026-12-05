@@ -1,5 +1,7 @@
 # RHS and K tile tuning for the fused residual
 
+[한국어](README.ko.md)
+
 Each graph executes the same prepared cuSPARSELt product and fused residual with unsigned 16-bit columns. Tiles are recorded as (entries per K tile, RHS channels per tile, warps). Widths below the configured RHS tile use the effective width shown in the CSV. Duplicate effective combinations are removed.
 
 We screened the 4096² seed-1 matrix and confirmed the selected candidates on seeds 2 and 3 at 1024², 3072² and 4096². Timings are CUDA event medians of seven randomized rounds of 50 replays per graph, after 10 warmup replays. The table takes the median of the two independent confirmation runs. Matrices have independent retention probability 0.5. We checked each candidate against the rounded FP64 reference, then updated the captured RHS in place and checked replay outputs, including dense. Focused checks also cover odd-width tails and strided buffers.

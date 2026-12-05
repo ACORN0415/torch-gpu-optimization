@@ -1,5 +1,7 @@
 # Reusing a caller-owned Split-K workspace
 
+[한국어](README.ko.md)
+
 The standalone GEMM optionally takes contiguous FP32 storage of shape `(splits, M, N)`. It rejects invalid strides, sizes, devices, dtypes and storage aliases with any operands or outputs. The kernels are unchanged. The MLP benchmark uses two views of one arena sized for the larger GEMM. The two GEMMs are ordered on one CUDA stream, and the first reduction finishes reading before the second GEMM writes. A caller must keep the storage alive through execution and graph replay and order any reuse across streams.
 
 The comparison uses the same two biased linear layers with GELU and residual as the parent experiment, with four splits per layer. The fused baseline allocates scratch in each call. The alternate supplies the same resident arena on every call. CUDA Graph and synchronized wall time both use interleaved 50-call batches; the wall measurement includes Python dispatch and validation. Each configuration was measured in three processes with separate seeds. The eager incremental PyTorch allocator peak is the change above the existing allocations. It excludes preallocated workspace, which is listed separately. Both workspaces are retained in the benchmark as needed; no device-wide peak is inferred.

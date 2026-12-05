@@ -1,5 +1,7 @@
 # Software pipeline depth for linear GEMM on RTX 3080
 
+**English** · [한국어](README.ko.md)
+
 The optional `stages` parameter controls Triton's software pipeline depth for the GEMM kernel. It is omitted by default, which selects three stages with the tested NVIDIA backend. The reduction kernel and its workspace are independent of this choice.
 
 Each shape and split count uses fixed tile sizes and traversal. The 65-row case uses a 32×64×32 tile and the other shapes use 64×64×32, each with a four-row-tile group and four warps. The benchmark compares FP16 inputs against PyTorch with a reused output. Results are medians across three independent seeded processes, each timing seven interleaved batches of 50 CUDA Graph replays. All overrides match the default bit-for-bit on the same inputs. The sweep tests changed-input replay and compares results to FP64 rounded to FP16. The focused test also covers BF16 and odd or empty operands.

@@ -1,5 +1,7 @@
 # Complete K tiles with an isolated masked tail
 
+**English** · [한국어](README.ko.md)
+
 The deterministic Split-K GEMM can use `full_k=True` to read complete K tiles with row and column bounds only. The one partial tile at the end of logical K runs with its K mask in the split that owns it. A split with no tiles writes a zero partial. The split intervals, tile order, FP32 accumulator, and output type remain unchanged. The option changes loop control and can change the generated software pipeline.
 
 The benchmark compares the default and full-K forms on identical physical operands, with original, weight-pitched, and both-pitched layouts. All pitched storage has NaN padding and keeps the same logical K. The benchmark holds four warps, group 4, tile N 64, and the default software pipeline fixed, and uses tile M 32 and 64 for its two shapes. Each process interleaves seven batches of 50 CUDA Graph replays; the sweep has three independently seeded processes. FP64-rounded reference checks and changed-input replay run before timing. Operand storage and reduction workspace do not change between matched variants.

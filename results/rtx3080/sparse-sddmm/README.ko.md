@@ -1,0 +1,10 @@
+# RTX 3080 희소 샘플 행렬곱 SDDMM
+
+[English](README.md)
+
+SDDMM은 CSR 패턴이 지정한 위치의 내적만 계산합니다. 비교 대상은 PyTorch CSR, 직접 샘플 내적, 밀도에 따라 Tensor Core와 SIMT를 함께 쓰는 경로입니다. 후속 실험에서는 쿼리·키 블록 재사용, 목적지 매핑의 저장량과 CPU 준비 비용을 측정했습니다. [기존 실험의 전체 표와 재현 정보](README.md)
+
+- [쿼리 블록을 공유하는 타일 묶음](paired-tiles/README.ko.md)
+- [키 그룹에서 행 우선 누산과 원래 CSR 순서 저장](paired-tiles/key-groups/row-major/README.ko.md)
+- [Tensor Core 타일의 CSR 목적지 압축](compact-tile-map/README.ko.md)
+- [압축 목적지를 직접 생성하고 CPU 버킷으로 집계](compact-tile-map/direct-plan/bucketed/README.ko.md)

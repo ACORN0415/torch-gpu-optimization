@@ -1,5 +1,7 @@
 # SDDMM query tile reuse on RTX 3080
 
+[한국어](README.ko.md)
+
 [Ziggs (PACT 2026)](https://pact2026.github.io/program/papers/pact26-final141.pdf) groups attention blocks and schedules reuse of both operands in shared memory. This experiment adapts the same-query reuse idea to the existing Triton hybrid SDDMM. Two selected 16×16 tiles that share a query block can share the query load in a 16×32 tensor core tile. The key columns can be noncontiguous. Every score uses its existing mapping to the original CSR position. Singleton tiles use the 16×16 path inside the paired kernel. The edge fallback and its launch are identical for both methods. The plan uses stable row grouping and an optional two-column tile-pair list.
 
 Three seeds run in separate processes at sizes 1024, 4096 and 8192, with BF16 input widths 64 and 128 and FP32 scores. The band pattern has eight neighboring dense tiles per block row. The mixed pattern has five randomly selected dense tiles and eight additional candidate edge draws per row. Singleton uses one dense tile per block row. The dense-tile classifier, feature inputs, output order and reference are shared. Graph batches are interleaved over seven rounds of 50 replays. Planning and upload are outside Graph timing. The CSV records CPU pair-build time and additional pair bytes. Both paths create the same number of score output elements.

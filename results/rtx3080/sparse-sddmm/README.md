@@ -1,5 +1,7 @@
 # Fused FP32 sampled dot on RTX 3080
 
+[한국어](README.ko.md)
+
 The Triton kernel loads FP32 feature rows and reduces one dot product for each CSR entry, directly writing values in CSR order. The comparison uses identical 4096 × 4096 masks and feature inputs with an FP64 sampled-dot reference. Three processes contributed five samples each. The table reports pooled medians in µs.
 
 | Pattern | Features | Graph PyTorch CSR | Graph Triton | Eager PyTorch CSR | Eager Triton |

@@ -1,0 +1,9 @@
+# RTX 3080 희소-밀집 행렬곱 SpMM
+
+[English](README.md)
+
+기존 FP32 실험은 행 길이와 분포가 서로 다른 CSR 입력에서 PyTorch CUDA CSR과 Triton 행 단위 경로를 비교합니다. 후속 FP16 실험은 2:4 텐서 코어 경로와 비정형 잔여 CSR을 조합하고, 잔여 커널의 저장 형식과 실행 비용을 측정합니다. [기존 실험의 전체 표와 재현 정보](README.md)
+
+- [FP16 가중치 분할과 cuSPARSELt](weight-split/README.ko.md)
+- [정렬된 2:4 출력에 잔여 CSR을 직접 융합](weight-split/fused-residual/README.ko.md)
+- [잔여 타일 크기와 주소 계산, 패킹 비교](weight-split/fused-residual/tiles/README.ko.md)

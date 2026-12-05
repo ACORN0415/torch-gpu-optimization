@@ -1,5 +1,7 @@
 # Direct compact SDDMM plan construction
 
+[한국어](README.ko.md)
+
 `make_hybrid_plan(..., compact_mapping=True)` builds the same representation as making the original CSR tile plan and applying `compact_tile_mapping`. Full tiles with unpermuted columns use row bases without first allocating the 256-entry destination table. For a column permutation, decreasing original column order rules out compression, consecutive increasing original columns qualify, and increasing columns with gaps are checked against actual CSR destinations. Mixed plans write each compressed or explicit tile directly at its final offset. Both builders keep explicit maps where compression would increase resident bytes.
 
 The CPU benchmark measures the complete warmed plan build, including any post-transform, with no device transfer. Each process interleaves seven timed builds per method. Three processes use different seeds. `tracemalloc` separately records a whole-build peak of Python and registered allocator memory, including NumPy allocations. It does not measure process RSS, device memory or total allocation traffic. Plan tensors, their dtypes and contents are checked for equality. Tests also cover ascending column gaps, odd dimensions, permutations, both SIMT tail orders, and CUDA Graph replay with different inputs.

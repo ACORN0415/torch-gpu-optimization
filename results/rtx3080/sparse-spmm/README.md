@@ -1,5 +1,7 @@
 # Row-aware FP32 CSR SpMM on RTX 3080
 
+[한국어](README.ko.md)
+
 Three processes, five samples per process, pooled medians in µs. All methods use the same 4096 × 4096 CSR inputs and FP32 dense operands within each run. Graph timing uses CUDA events and eager timing includes synchronized wall time.
 
 | Sparsity | Width | Graph PyTorch CSR | Graph row | Graph hybrid | Eager PyTorch CSR | Eager row | Eager hybrid |

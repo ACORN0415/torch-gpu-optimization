@@ -1,5 +1,7 @@
 # Aligned weight pitch for prepared SIMT GEMV
 
+[한국어](README.ko.md)
+
 The packed layout aligns weight row starts to 128 bytes. The logical K and all matrix values stay the same. The GEMV kernel uses an explicit weight stride and masks by logical K. An already aligned view is returned unchanged. When packing makes a copy, update the packed tensor in place or repack if the original weights change.
 
 RTX 3080 CUDA Graph medians in µs, FP16 / BF16. Each cell pools 36 batches from three processes with 12 calls per batch. Both SIMT paths prebind the same kernel settings and output buffers. Both PyTorch controls use a preallocated output and fixed transpose view.

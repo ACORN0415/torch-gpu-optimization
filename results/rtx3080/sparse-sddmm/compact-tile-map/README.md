@@ -1,5 +1,7 @@
 # Compact tile-to-CSR destination maps on RTX 3080
 
+[한국어](README.ko.md)
+
 The hybrid SDDMM normally stores 256 int32 destinations per 16×16 tensor-core tile. If all 16 positions in each row are consecutive and present, the compact format stores only the 16 row bases and reconstructs each index as base plus column lane. This keeps the original CSR order, including grouped query tiles and both key-group accumulator layouts. Tile order, feature order, routing to tensor cores, and the SIMT tail are unchanged.
 
 When all selected tiles qualify, the map uses 64 bytes per tile and needs no per-tile offset. In the mixed representation, a signed 64-bit offset per tile identifies either its row bases or its 256 explicit destinations in one data tensor. A negative entry encodes `-start-1`. The planner keeps the original representation if the mixed encoding would save no bytes. Permutations are evaluated on actual CSR destinations, so an occupied but nonconsecutive row cannot take the compact path. The optional CPU transform runs before upload. Its resident bytes exclude CPU temporaries that are used to inspect the dense map.

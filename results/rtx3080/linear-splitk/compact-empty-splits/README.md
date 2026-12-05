@@ -1,5 +1,7 @@
 # Omit empty deterministic Split-K partitions
 
+[한국어](README.ko.md)
+
 With `compact_splits=True`, the standalone linear kernel launches only the nonempty prefix of its requested partitions. For positive K, the original partition size is `ceil(ceil(K / tile_k) / splits)` K tiles, and the active prefix length is the number of those partitions required to cover K. The reducer keeps the original power-of-two width and supplies zeros for omitted lanes. Each retained program covers the same interval as in the regular kernel. The scratch tensor has shape `(active, M, N)` under this option. For zero K the epilogue fast path is unchanged, and a supplied scratch tensor uses the requested split count for validation.
 
 Each FP16 case uses matched inputs, output buffers, tiles (32×64×32), row group 4, and requested split counts. CUDA Graph timings use nine interleaved batches of 50 replays in each of three seeded processes. Incremental allocator peaks and logical scratch bytes are recorded separately. Both paths are checked against the rounded FP64 reference and against each other exactly after mutating the input. Supplemental tests exercise BF16, caller-owned scratch, epilogues, one active split, empty K and invalid workspace rejection.

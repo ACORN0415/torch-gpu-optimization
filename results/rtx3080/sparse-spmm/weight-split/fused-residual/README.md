@@ -1,5 +1,7 @@
 # Fused FP16 residual SpMM on RTX 3080
 
+[한국어](README.ko.md)
+
 The residual Triton kernel computes FP32 products and sums for a row and up to 32 RHS columns. It reads the existing FP16 cuSPARSELt output and updates it in place, eliminating the standalone residual output and the tensor add. The kernel expects a fresh output with unique addresses and no input aliases. The 16-bit variant supports up to 65,536 input columns. Both variants keep 32-bit row pointers and use 64-bit address arithmetic.
 
 The benchmark compares the PyTorch split, fused int32, and fused uint16 using the same matrix, structured packing, and residual support. Fused int32 versus uint16 changes the column representation. PyTorch split versus fused also changes both the implementation of the residual multiply and the rounding sequence. Fused accumulates and adds the residual in FP32 to the already rounded FP16 structured result, then stores FP16.

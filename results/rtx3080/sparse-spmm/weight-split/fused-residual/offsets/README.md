@@ -1,5 +1,7 @@
 # Guarded 32-bit offsets for fused residual SpMM
 
+[한국어](README.ko.md)
+
 This variant computes the element offsets of dense RHS and output tiles in signed 32-bit arithmetic before adding them to the device pointers. It uses Python integers to prove that strides and the last possible tile address fit, including channels masked in the tail. It falls back to the original 64-bit addressing if either operand requires it. CSR entry offsets remain 64-bit in both variants. The prepared weight representation and output size are identical.
 
 We compare the complete split path, consisting of the same cuSPARSELt product and the same residual tile, with separate FP16 values and uint16 columns. The sweep uses the default and confirmation tile configurations from the [tile study](../tiles/), square 1024² and 4096² weights, RHS widths 8, 32, 64 and 128, and three independent processes. Times are medians across process medians from seven randomized rounds of 50 CUDA Graph replays. The profiler checks that operands fit the requested narrow path before capture. Both paths use two kernels per call. Graph timings exclude Python dispatch and the range check.

@@ -1,5 +1,7 @@
 # Row-major accumulators for key-grouped SDDMM on RTX 3080
 
+[한국어](README.ko.md)
+
 The key groups retain one key block while loading up to four query blocks. This variant changes the tensor-core accumulator to the original query-by-key orientation. In the four-tile case it computes a 64×16 result instead of the transposed 16×64 result. The final mapping lookup follows the query/key axes, and output stays in the original CSR order. The transpose-oriented comparator and row-major variant use the same group records, features, boundaries, and tail kernel. The benchmark measures all changes in lowering and output address layout together.
 
 The [parent workloads](../) are used unchanged. The sweep covers 1024², 4096² and 8192² masks with BF16 feature widths 64 and 128. Each shape runs in three separate processes. Values are medians across process medians, with seven interleaved batches of 50 CUDA Graph replays per process. Scheduling and representative setup are outside timed replay. The CSVs include independent, pair, and query-group controls. Prepared schedule size and result storage are equal between the two key variants.

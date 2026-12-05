@@ -1,5 +1,7 @@
 # Bounded histogram grouping for compact SDDMM plans
 
+[한국어](README.ko.md)
+
 `make_hybrid_plan(..., compact_mapping=True, bucket_tiles=True)` can count tiles by their encoded ID with a CPU histogram. The bounded path is used only when the full tile grid has no more positions than the CSR has entries. Larger grids use the sorted grouping. A minimum reduction records the first CSR position per tile. The dense tile list is sorted by that position, and a stable sort preserves order within each SIMT tail tile. The no-dense-tiles fast path retains the original CSR order. The finished plan, including all destination maps, matches the sorted planner.
 
 The benchmark compares CPU construction with direct compact maps in both cases. Three processes with different seeds each time seven interleaved plan builds per method. Timed runs exclude device upload. Python and NumPy tracked allocation peaks are collected in separate runs with `tracemalloc`. These peaks exclude process RSS, device allocations and untracked allocator memory. All timed bucket fixtures meet the tile-grid bound. Focused checks cover a sparse sorted fallback, a bounded all-tail input, both tail orders, permutations, partial tiles and changed-input CUDA Graph replay.
