@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+96.2,1316555,32,41142.3,41042.5,40707,43842,535.0,_partial
+3.8,52675,32,1646.1,1632.0,1568,1761,51.4,_reduce
