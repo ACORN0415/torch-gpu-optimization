@@ -1,0 +1,1 @@
+Passed FP16/BF16 GELU modes, shifted output, guard lanes, empty shapes and Split-K.
