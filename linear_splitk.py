@@ -8,28 +8,44 @@ from linear_gelu import _gelu
 
 
 @triton.jit
+def _dot_step(a, w, rows, cols, depth, m, n, k, a_pitch, w_pitch, result,
+              MASK_K: tl.constexpr):
+    row_mask = rows[:, None] < m
+    col_mask = cols[None, :] < n
+    if MASK_K:
+        row_mask = row_mask & (depth[None, :] < k)
+        col_mask = col_mask & (depth[:, None] < k)
+    x = tl.load(a + rows[:, None].to(tl.int64) * a_pitch + depth[None, :], row_mask, 0)
+    y = tl.load(w + cols[None, :].to(tl.int64) * w_pitch + depth[:, None], col_mask, 0)
+    return tl.dot(x, y, result)
+
+
+@triton.jit
 def _dot(a, w, rows, cols, m, n, k, first, end,
-         BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, a_pitch=None, w_pitch=None):
+         BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, a_pitch=None, w_pitch=None,
+         FULL_K: tl.constexpr = False):
     if a_pitch is None:
         a_pitch = k
     if w_pitch is None:
         w_pitch = k
     inner = tl.arange(0, BK)
     result = tl.full((BM, BN), 0, tl.float32)
-    for block in range(first, end):
-        depth = block * BK + inner
-        x = tl.load(a + rows[:, None].to(tl.int64) * a_pitch + depth[None, :],
-                    (rows[:, None] < m) & (depth[None, :] < k), 0)
-        y = tl.load(w + cols[None, :].to(tl.int64) * w_pitch + depth[:, None],
-                    (cols[None, :] < n) & (depth[:, None] < k), 0)
-        result = tl.dot(x, y, result)
+    loop_end = tl.minimum(end, k // BK) if FULL_K else end
+    for block in range(first, loop_end):
+        result = _dot_step(a, w, rows, cols, block * BK + inner, m, n, k,
+                           a_pitch, w_pitch, result, not FULL_K)
+    if FULL_K:
+        full = k // BK
+        if first <= full and full < end:
+            result = _dot_step(a, w, rows, cols, full * BK + inner, m, n, k,
+                               a_pitch, w_pitch, result, True)
     return result
 
 
 @triton.jit
 def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
              SPLITS: tl.constexpr, bias=None, GELU: tl.constexpr = None, residual=None,
-             GROUP_M: tl.constexpr = 1, a_pitch=None, w_pitch=None):
+             GROUP_M: tl.constexpr = 1, a_pitch=None, w_pitch=None, FULL_K: tl.constexpr = False):
     tile = tl.program_id(0)
     n_tiles = tl.cdiv(n, BN)
     if GROUP_M == 1:
@@ -48,7 +64,7 @@ def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.cons
     blocks = tl.cdiv(k, BK)
     chunk = tl.cdiv(blocks, SPLITS)
     result = _dot(a, w, rows, cols, m, n, k, split * chunk,
-                  tl.minimum((split + 1) * chunk, blocks), BM, BN, BK, a_pitch, w_pitch)
+                  tl.minimum((split + 1) * chunk, blocks), BM, BN, BK, a_pitch, w_pitch, FULL_K)
     if bias is not None:
         tl.static_assert(SPLITS == 1)
         result += tl.load(bias + cols, cols < n, 0).to(tl.float32)[None, :]
@@ -226,7 +242,7 @@ def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False, allow
     return m, n, k, output
 
 
-def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, out=None):
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, out=None):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output.
 
     Optional out must be contiguous and must not share storage with the inputs.
@@ -234,6 +250,7 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     tile_m sets the number of output rows per tile.
     stages optionally overrides Triton's software pipeline depth.
     Input matrices can have padded row strides with unit inner strides.
+    full_k specializes the complete reduction tiles without K masks.
     """
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16, 32, 64, 128):
         raise ValueError("Expected a power-of-two split count between 1 and 128")
@@ -243,6 +260,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         raise ValueError("Expected a tile row group size of 1, 2, 4, or 8")
     if stages is not None and (type(stages) is not int or stages not in (1, 2, 3, 4, 5)):
         raise ValueError("Expected a pipeline depth between 1 and 5")
+    if type(full_k) is not bool:
+        raise ValueError("Expected a boolean full_k setting")
     launch_options = {} if stages is None else {"num_stages": stages}
     m, n, k, output = _validate(a, weight, tile_n, tile_k, out,
                                     allow_input_pitch=True, allow_weight_pitch=True, max_tile_k=128)
@@ -255,7 +274,7 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         _partial[(triton.cdiv(m, tile_m) * triton.cdiv(n, tile_n), splits)](
             a, weight, partial, m, n, k, tile_m, tile_n, tile_k, splits, GROUP_M=group_m, num_warps=4,
             a_pitch=a.stride(0) if not a.is_contiguous() else None,
-            w_pitch=weight.stride(0) if not weight.is_contiguous() else None,
+            w_pitch=weight.stride(0) if not weight.is_contiguous() else None, FULL_K=full_k,
             **launch_options,
         )
         if splits > 1:

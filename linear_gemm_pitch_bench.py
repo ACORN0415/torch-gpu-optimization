@@ -26,9 +26,13 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--profile", choices=("original", "input", "weight", "both"))
     parser.add_argument("--profile-tile-k", type=int, default=128, choices=(32, 64, 128))
+    parser.add_argument("--full-k-sweep", action="store_true")
+    parser.add_argument("--profile-full-k", action="store_true")
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None):
         parser.error("select exactly one of --out and --profile")
+    if (args.full_k_sweep and args.profile) or (args.profile_full_k and not args.profile):
+        parser.error("use sweep or profile options in their corresponding mode")
     torch.manual_seed(args.seed)
     order = random.Random(args.seed)
     rows = []
@@ -37,14 +41,18 @@ def main():
         aligned_a, aligned_w = pitched(a), pitched(w)
         layouts = {"original": (a, w), "input": (aligned_a, w),
                    "weight": (a, aligned_w), "both": (aligned_a, aligned_w)}
+        if args.full_k_sweep:
+            layouts = {name: layouts[name] for name in ("original", "weight", "both")}
+            layouts.update({name + "-full": operands for name, operands in layouts.copy().items()})
         out = a.new_empty((m, n))
         reference = (a.double() @ w.double().T).half() if not args.profile else None
         for splits in ((1,) if args.profile else (1, 4)):
             for bk in ((args.profile_tile_k,) if args.profile else (32, 64, 128)):
                 def run(layout):
-                    left, right = layouts[layout]
+                    left, right = layouts[layout.removesuffix("-full")]
+                    full = args.profile_full_k if args.profile else layout.endswith("-full")
                     return linear_splitk(left, right, tile_m=32 if m == 65 else 64, tile_k=bk,
-                                         group_m=4, splits=splits, out=out)
+                                         group_m=4, splits=splits, full_k=full, out=out)
 
                 if args.profile:
                     run(args.profile)
