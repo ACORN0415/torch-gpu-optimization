@@ -46,3 +46,5 @@ CUDA Graph times in µs, median across three independent process medians.
 At size 4096 and width 128 on the band mask, Nsight Systems records one CUDA kernel per call and a kernel median of 18.32 → 13.31 µs over 32 calls. The 2048 original tile programs become 1024 two-tile programs, using 8 KiB of additional schedule metadata. Pairing adds overhead where every tile is alone, so the optional schedule is explicitly supplied. The comparison measures this static SDDMM stage with synthetic masks.
 
 [Query reuse with four tiles per program](four-tiles/)
+
+[Reuse along the key axis with original CSR output order](key-groups/)

@@ -1,0 +1,2 @@
+Passed rectangular key-group tests with odd dimensions, independent permutations, 1/2/4 groups, SIMT tail, FP16/BF16, and mutated-input replay.
+Passed explicit rejection of raw key tensors, combined schedules and key schedules in the row argument.
