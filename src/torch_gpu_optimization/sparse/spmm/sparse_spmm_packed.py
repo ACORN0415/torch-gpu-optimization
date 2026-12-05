@@ -232,5 +232,5 @@ def natural_csr_spmm(offsets, columns, values, dense, *, output_dtype=torch.floa
     block_n, num_warps = (16 if width <= 16 else 32), 2
     if (width <= 8 and values.dtype == dense.dtype and dense.dtype in (torch.float16, torch.bfloat16)
             and torch.cuda.get_device_capability(dense.device) == (8, 6)):
-        block_n, num_warps = 8, 1 if width == 8 else 2
+        block_n, num_warps = triton.next_power_of_2(width), 1 if width == 8 else 2
     return _launch_natural_csr_spmm(offsets, columns, values, dense, out, block_n, num_warps)

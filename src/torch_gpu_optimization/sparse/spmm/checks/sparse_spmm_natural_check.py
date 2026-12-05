@@ -20,7 +20,7 @@ def reference(bounds, columns, values, dense):
 
 @torch.inference_mode()
 def main():
-    widths = (1, 4, 7, 8, 9, 16, 17, 67)
+    widths = (1, 2, 3, 4, 6, 7, 8, 9, 16, 17, 67)
     dtypes = (torch.float16, torch.bfloat16, torch.float32)
     index_types = (torch.uint8, torch.uint16, torch.int32)
     for width, dtype, index_dtype in product(widths, dtypes, index_types):
@@ -69,7 +69,8 @@ def main():
     column = torch.zeros(1, device="cuda", dtype=torch.int32)
     val = torch.ones(1, device="cuda")
     torch.testing.assert_close(natural_csr_spmm(offsets((1,)), column, val, wide), wide, atol=0, rtol=0)
-    print("Natural CSR SpMM passed 72 exact FP64 and changed-CSR Graph cases, high indices and a flattened grid")
+    count = len(widths) * len(dtypes) * len(index_types)
+    print(f"Natural CSR SpMM passed {count} exact FP64 and changed-CSR Graph cases, high indices and a flattened grid")
 
 
 if __name__ == "__main__":

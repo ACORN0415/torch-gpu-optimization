@@ -31,9 +31,11 @@ from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tun
 
 DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16}
 METHODS = ("natural", "csr-w1", "csr-w2", "packed", "cusparse-alg2", "cusparse-alg3-prepared")
+EXACT_WIDTH_CONTROLS = ("natural-eight-cols", "natural-width-rounded")
 
 
-def bind(resources, offsets, columns, values, dense, out, host_offsets, compare_narrow=False):
+def bind(resources, offsets, columns, values, dense, out, host_offsets,
+         compare_narrow=False, compare_exact_width=False):
     rows, width = out.shape
     tile = 16 if width <= 16 else 32
     launch = _csr_spmm[(rows * triton.cdiv(width, tile),)]
@@ -43,6 +45,11 @@ def bind(resources, offsets, columns, values, dense, out, host_offsets, compare_
         "csr-w1": (partial(launch, *args, num_warps=1), 0, 0.0),
         "csr-w2": (partial(launch, *args, num_warps=2), 0, 0.0),
     }
+    if compare_exact_width:
+        warps = 1 if width == 8 else 2
+        for name, block in zip(EXACT_WIDTH_CONTROLS, (8, triton.next_power_of_2(width))):
+            methods[name] = (partial(_launch_natural_csr_spmm, offsets, columns, values, dense, out, block, warps),
+                             0, 0.0)
     if compare_narrow:
         methods["natural-prior"] = (partial(_launch_natural_csr_spmm, offsets, columns, values, dense, out, tile, 2),
                                     0, 0.0)
@@ -110,12 +117,16 @@ def main():
     parser.add_argument("--order-seed", type=int, default=7801)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--compare-narrow", action="store_true", help="Compare with the previous natural tile")
-    parser.add_argument("--profile", choices=(*METHODS, "natural-prior"))
+    parser.add_argument("--compare-exact-width", action="store_true", help="Compare matched eight-column and width-rounded tiles")
+    parser.add_argument("--profile", choices=(*METHODS, "natural-prior", *EXACT_WIDTH_CONTROLS))
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or min(*args.widths, args.rounds, args.calls) < 1:
         parser.error("choose CSV output or profiling, with positive dimensions and repeat counts")
     if args.profile and any(len(x) != 1 for x in (args.matrices, args.widths, args.dtypes, args.seeds)):
         parser.error("profiling takes one matrix, width, dtype and seed")
+    compare_exact = args.compare_exact_width or args.profile in EXACT_WIDTH_CONTROLS
+    if compare_exact and max(args.widths) > 8:
+        parser.error("exact-width comparison requires widths between one and eight")
     torch.set_num_threads(2)
     rng = random.Random(args.order_seed)
     records = []
@@ -137,7 +148,8 @@ def main():
             expected = torch.sparse.mm(csr, dense.double())
             with ExitStack() as resources:
                 methods = bind(resources, offsets, columns, values, dense, out, host_offsets,
-                               compare_narrow=args.compare_narrow or args.profile == "natural-prior")
+                               compare_narrow=args.compare_narrow or args.profile == "natural-prior",
+                               compare_exact_width=compare_exact)
                 for row in sample_case(methods, out, dense, expected, args, rng):
                     records.append(dict(matrix=path.name, rows=rows, inner=inner, nnz=columns.numel(), width=width,
                                         dtype=dtype, seed=seed, groups=groups.numel(), short_groups=short_groups,
