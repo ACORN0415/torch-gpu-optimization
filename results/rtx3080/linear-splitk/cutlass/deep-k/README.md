@@ -46,3 +46,5 @@ nsys stats --report cuda_gpu_kern_sum --format csv /tmp/deep-k-profile.nsys-rep
 [Seed 1](seed-1.csv) · [Seed 2](seed-2.csv) · [Seed 3](seed-3.csv)
 
 [Narrow output tiles with matching wide K64 controls](narrow-tiles/)
+
+[Shape-based Split-K selection on new inputs](shape-policy/)

@@ -29,3 +29,5 @@
 [환경과 재현 명령](README.md#reproduce) · [시드 1](seed-1.csv) · [시드 2](seed-2.csv) · [시드 3](seed-3.csv)
 
 [좁은 출력 열 타일과 동일 K 타일 대조군](narrow-tiles/README.ko.md)
+
+[새 입력에서 검증한 Split-K 크기 기반 선택 규칙](shape-policy/README.ko.md)
