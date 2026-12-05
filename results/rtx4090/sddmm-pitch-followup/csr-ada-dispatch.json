@@ -1,0 +1,51 @@
+{
+  "source_commit": "7b414585347ed378b44fe8fb4282c268a8e37802",
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/spmm/benchmarks/sparse_spmm_natural_bench.py": "701c29eb4808e555665fdc98d1e9588151ed528f3757bb428dacd52212a28050",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_packed.py": "a454957c1dfe407b1b5c2aeddaa4761a6166a0c88058f83eaa7438beadea5360",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm.py": "982068fc824ef910f98aebf2a90520e95c6972892c5e0ad707cf7fd786d9ecc7"
+  },
+  "matrices": {
+    "p2p-Gnutella08.txt.gz": "cb3019062be21e55b03f19a73e88edf34693bafb68ae581621cc7a037fa604a9",
+    "ca-GrQc.txt.gz": "a254442cdf5d684712578b630c2e0d7543518ab154ef2341cabb607572ce7230",
+    "email-Eu-core.txt.gz": "4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f",
+    "bcsstk17.tar.gz": "70657d5cab62f2947e861842013aff43e380bd37205701978016e30412d054e6",
+    "wiki-Vote.txt.gz": "7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc"
+  },
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "compute_capability": [
+    8,
+    9
+  ],
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "cusparse": 12504,
+  "widths": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "seeds": [
+    173,
+    277
+  ],
+  "calls": 48,
+  "rounds": 9,
+  "order_seed": 4477,
+  "methods": [
+    "natural",
+    "csr-w1",
+    "csr-w2",
+    "natural-eight-cols",
+    "natural-width-rounded",
+    "natural-prior",
+    "packed",
+    "cusparse-alg2",
+    "cusparse-alg3-prepared"
+  ]
+}
