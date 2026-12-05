@@ -21,6 +21,7 @@ class TilePlan(NamedTuple):
     row_order: torch.Tensor
     col_order: torch.Tensor
     map_offsets: torch.Tensor | None = None
+    tile_columns: torch.Tensor | None = None
 
     def to(self, device):
         return TilePlan(self.shape, self.nnz, *(tensor.to(device) if tensor is not None else None for tensor in self[2:]))
@@ -30,8 +31,22 @@ class TilePlan(NamedTuple):
         return sum(t.numel() * t.element_size() for t in self[2:] if t is not None)
 
 
+def _panel_column_order(rows, columns, n, row_panels):
+    keys = (rows.astype(np.int64) // 16) * n + columns
+    unique, edge_keys, frequency = np.unique(keys, return_inverse=True, return_counts=True)
+    panels, keys = np.divmod(unique, n)
+    order = np.lexsort((keys, -frequency, panels))
+    offsets = np.empty(row_panels + 1, dtype=np.int64)
+    offsets[0] = 0
+    np.cumsum(np.bincount(panels, minlength=row_panels), out=offsets[1:])
+    rank = np.empty(len(unique), dtype=np.int32)
+    rank[order] = np.arange(len(unique), dtype=np.int64) - offsets[panels[order]]
+    return rank[edge_keys], keys[order], offsets
+
+
 def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
-                     col_order=None, tail_order="tile", compact_mapping=False, bucket_tiles=False):
+                     col_order=None, tail_order="tile", compact_mapping=False, bucket_tiles=False,
+                     panel_columns=False):
     """Partition a CPU CSR pattern into dense 16×16 tiles and sampled edges.
 
     Tail execution follows first-seen tile order or original CSR order.
@@ -39,9 +54,13 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     With compact_mapping, build affine row bases directly where possible.
     With bucket_tiles, count tile IDs directly if there are no more possible
     tile IDs than CSR entries. Larger tile grids use the sorted grouping.
+    With panel_columns, group columns by decreasing frequency in each
+    16-row panel independently.
     """
     if tail_order not in ("tile", "csr") or type(compact_mapping) is not bool or type(bucket_tiles) is not bool:
         raise ValueError("Expected a valid tail order and boolean planner options")
+    if type(panel_columns) is not bool or (panel_columns and col_order is not None):
+        raise ValueError("Panel columns require a boolean option and no global column permutation")
     m, n = shape
     if (min(m, n) < 0 or max(m, n) > np.iinfo(np.int32).max or not 1 <= minimum <= 256 or offsets.shape != (m + 1,)
             or cols.ndim != 1 or offsets.device.type != "cpu" or cols.device.type != "cpu"
@@ -71,7 +90,11 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     row_inverse = inverse_order(row_order, m)
     col_inverse = inverse_order(col_order, n)
     logical_rows = rows if row_inverse is None else row_inverse[rows]
-    logical_cols = indices if col_inverse is None else col_inverse[indices]
+    panel_keys = None
+    if panel_columns and len(indices):
+        logical_cols, panel_keys, panel_offsets = _panel_column_order(logical_rows, indices, n, (m + 15) // 16)
+    else:
+        logical_cols = indices if col_inverse is None else col_inverse[indices]
     col_tiles = (n + 15) // 16
     keys = (logical_rows.astype(np.int64) // 16) * col_tiles + logical_cols // 16
     tile_grid_size = ((m + 15) // 16) * col_tiles
@@ -95,6 +118,14 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     dense = dense[np.argsort(first[dense])]
     dense_keys = dense if use_buckets else tiles[dense]
     blocks = np.column_stack((dense_keys // col_tiles, dense_keys % col_tiles)).astype(np.int32)
+    tile_columns = None
+    if panel_keys is not None:
+        panels, column_blocks = blocks.T
+        positions = panel_offsets[panels, None] + column_blocks.astype(np.int64)[:, None] * 16 + np.arange(16)
+        valid = positions < panel_offsets[panels + 1, None]
+        columns = np.full(positions.shape, n, dtype=np.int32)
+        columns[valid] = panel_keys[positions[valid]]
+        tile_columns = torch.from_numpy(columns)
     slots = np.full(len(counts), -1, dtype=np.int32)
     slots[dense] = np.arange(len(dense), dtype=np.int32)
     edge_slots = slots[groups]
@@ -112,12 +143,13 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     del logical_rows, logical_cols, row_inverse, col_inverse
     mapping, map_offsets = _mapping_from_edges(
         tile_ids, lanes, destinations, tile_counts,
-        compact=compact_mapping, column_order=column_order, column_blocks=blocks[:, 1],
+        compact=compact_mapping and tile_columns is None, column_order=column_order, column_blocks=blocks[:, 1],
     )
-    return TilePlan((m, n), len(indices), torch.from_numpy(blocks), mapping,
+    plan = TilePlan((m, n), len(indices), torch.from_numpy(blocks), mapping,
                     torch.from_numpy(rows[tail]), torch.from_numpy(indices[tail]), torch.from_numpy(tail),
                     row_order.contiguous().clone() if row_order is not None else empty,
-                    col_order.contiguous().clone() if col_order is not None else empty, map_offsets)
+                    col_order.contiguous().clone() if col_order is not None else empty, map_offsets, tile_columns)
+    return compact_tile_mapping(plan) if compact_mapping and tile_columns is not None else plan
 
 
 def _mapping_from_edges(tile_ids, lanes, destinations, counts, *, compact, column_order, column_blocks):
@@ -209,6 +241,8 @@ class KeyTileGroups(NamedTuple):
 
 def make_column_groups(plan, *, max_tiles=2):
     """Group tiles sharing a key block, padding 1/2/4-tile entries with -1."""
+    if plan.tile_columns is not None:
+        raise ValueError("Panel-local columns do not share a global key block")
     return KeyTileGroups(_make_tile_groups(plan, max_tiles, axis=1))
 
 
@@ -247,7 +281,7 @@ def _tile_destinations(mapping, offsets, tile, row_lane, col_lane, MAP_KIND: tl.
 @triton.jit
 def _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, third, fourth,
                   M: tl.constexpr, N: tl.constexpr, K: tl.constexpr, BN: tl.constexpr,
-                  row_order, col_order, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr, MAP_KIND: tl.constexpr):
+                  row_order, col_order, tile_columns, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr, MAP_KIND: tl.constexpr):
     axis = tl.arange(0, 16)
     col_lane = tl.arange(0, BN)
     first_axis: tl.constexpr = 1 if KEY_GROUP else 0
@@ -260,7 +294,10 @@ def _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, third,
         low = tl.where(col_lane < 16, first, second)
         high = tl.where(col_lane < 48, third, fourth)
         tiles = tl.where(col_lane < 32, low, high)
-    col = tl.load(blocks + 2 * tiles + (1 - first_axis)).to(tl.int64) * 16 + col_lane % 16
+    if tile_columns is not None:
+        col = tl.load(tile_columns + tiles * 16 + col_lane % 16).to(tl.int64)
+    else:
+        col = tl.load(blocks + 2 * tiles + (1 - first_axis)).to(tl.int64) * 16 + col_lane % 16
     if row_order is not None:
         row = tl.load(row_order + row, row < M, M).to(tl.int64)
     if col_order is not None:
@@ -296,23 +333,23 @@ def _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, third,
 @triton.jit
 def _compute_pair_or_single(a, b, blocks, mapping, map_offsets, out, first, second,
                             M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
-                            row_order, col_order, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr, MAP_KIND: tl.constexpr):
+                            row_order, col_order, tile_columns, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr, MAP_KIND: tl.constexpr):
     if second >= 0:
         _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, first, first,
-                      M, N, K, 32, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                      M, N, K, 32, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
     else:
         _compute_tile(a, b, blocks, mapping, map_offsets, out, first, first, first, first,
-                      M, N, K, 16, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                      M, N, K, 16, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
 
 
 @triton.jit
 def _tile_sddmm(a, b, blocks, mapping, map_offsets, out, M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
-                row_order=None, col_order=None, pairs=None, GROUP: tl.constexpr = 2,
+                row_order=None, col_order=None, tile_columns=None, pairs=None, GROUP: tl.constexpr = 2,
                 KEY_GROUP: tl.constexpr = False, KEY_ROW_MAJOR: tl.constexpr = False, MAP_KIND: tl.constexpr = 0):
     tile = tl.program_id(0).to(tl.int64)
     if pairs is None:
         _compute_tile(a, b, blocks, mapping, map_offsets, out, tile, tile, tile, tile,
-                      M, N, K, 16, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                      M, N, K, 16, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
     else:
         first = tl.load(pairs + GROUP * tile).to(tl.int64)
         second = tl.load(pairs + GROUP * tile + 1).to(tl.int64)
@@ -321,13 +358,13 @@ def _tile_sddmm(a, b, blocks, mapping, map_offsets, out, M: tl.constexpr, N: tl.
             if third >= 0:
                 fourth = tl.load(pairs + GROUP * tile + 3).to(tl.int64)
                 _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, third, fourth,
-                              M, N, K, 64, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                              M, N, K, 64, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
             else:
                 _compute_pair_or_single(a, b, blocks, mapping, map_offsets, out, first, second,
-                                        M, N, K, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                                        M, N, K, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
         else:
             _compute_pair_or_single(a, b, blocks, mapping, map_offsets, out, first, second,
-                                    M, N, K, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                                    M, N, K, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
 
 
 def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False):
@@ -339,12 +376,14 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     All plan and group tensors must remain unchanged. Key grouping can use
     the conventional query-by-key accumulator via key_row_major.
     """
+    indices = (plan.blocks, plan.mapping, plan.tail_rows, plan.tail_cols, plan.destinations,
+               plan.row_order, plan.col_order)
     if (a.ndim != 2 or b.ndim != 2 or (a.shape[0], b.shape[0]) != plan.shape
             or a.shape[1] != b.shape[1] or not 1 <= a.shape[1] <= 1024
             or not a.is_cuda or b.device != a.device or b.dtype != a.dtype
             or a.dtype not in (torch.float16, torch.bfloat16)
             or not a.is_contiguous() or not b.is_contiguous()
-            or any(t.device != a.device or t.dtype != torch.int32 or not t.is_contiguous() for t in plan[2:-1])):
+            or any(t.device != a.device or t.dtype != torch.int32 or not t.is_contiguous() for t in indices)):
         raise ValueError("Expected matching CUDA FP16/BF16 features and a CUDA int32 tile plan")
     group_by_key = key_groups is not None
     if type(key_row_major) is not bool or (key_row_major and not group_by_key):
@@ -354,6 +393,12 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
             raise ValueError("Expected a key group schedule without a row group schedule")
         pairs = key_groups.tile_ids
     tile_count = plan.blocks.shape[0]
+    tile_columns = plan.tile_columns
+    if tile_columns is not None and (
+        group_by_key or tile_columns.shape != (tile_count, 16) or tile_columns.dtype != torch.int32
+        or tile_columns.device != a.device or not tile_columns.is_contiguous() or plan.col_order.numel()
+    ):
+        raise ValueError("Expected valid panel-local keys without a global key schedule")
     if plan.map_offsets is not None:
         offsets = plan.map_offsets
         if (offsets.shape != (tile_count,) or offsets.dtype != torch.int64
@@ -386,7 +431,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                 m, n = n, m
                 row_order, col_order = col_order, row_order
             _tile_sddmm[(programs,)](
-                x, y, plan.blocks, plan.mapping, plan.map_offsets, out, m, n, k, row_order, col_order,
+                x, y, plan.blocks, plan.mapping, plan.map_offsets, out, m, n, k, row_order, col_order, tile_columns,
                 pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
             )
         nnz_tail = plan.tail_rows.numel()
