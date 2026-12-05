@@ -1,0 +1,75 @@
+{
+  "source_commit": "8cb33f776896acaacab2feaedc42ceb5f8454a66",
+  "source_sha256": {
+    "sparse_spmm_suite.py": "0f3b2531a8c83ebf8bb72f80f2746510ba782edc33b913ebf383aa66a7b9d415",
+    "sparse_spmm_k_bucket_bench.py": "3373eafc61c43f33111e9ee2ddd70206e65141058caa30756ada8c9ef9e14ee5",
+    "sparse_spmm_hybrid.py": "a1a7397280aa559268c2949f912359f1a2de856211405cf44ad4792ddfc99035",
+    "sparse_spmm_balance.py": "845222c81c909c490d8de31b58bf5c60906da6551201fb74b6e06a797ad89e98",
+    "sparse_spmm.py": "f368810b833f36097c3db39b36aded7d16b52732d02512bd76f8a9d15014db9e",
+    "sparse_spmm_packed.py": "4a385e6ecbcf46ddaf97bc8862b53a2bfa01d5252284f7de563514e2513f768f",
+    "sparse_spmm_locality_bench.py": "6a1057ae6b0ddb9743084623011496029d0e633c312f9b665dbb8f9182c965ec",
+    "linear_gemv_reducer_bench.py": "a40a80515f15e1fab178e0c338036b84a2584c59f581a2e8639eb0909a762d3c",
+    "sparse_weight_residual_tune.py": "7e9639290392b085f20fc6b04720ad5e875358f2c9e3aebc09ef8cb299687b16",
+    "sparse_spmm_cusparse.py": "4349acdcc87ac18b911deef6636e84048a3c55fec251417d548cfa5f1331cbd0"
+  },
+  "gpu": [
+    "NVIDIA GeForce RTX 3080, 610.88"
+  ],
+  "matrix_inputs": {
+    "bcsstk17.tar.gz": "70657d5cab62f2947e861842013aff43e380bd37205701978016e30412d054e6",
+    "ca-GrQc.txt.gz": "a254442cdf5d684712578b630c2e0d7543518ab154ef2341cabb607572ce7230",
+    "email-Eu-core.txt.gz": "4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f",
+    "ca-HepTh.txt.gz": "7235c7e11887f8a32dfd03a3aa0c77efdf89d41591a959c7d6e4ca11b1299bb5",
+    "wiki-Vote.txt.gz": "7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc"
+  },
+  "fixtures": [
+    "mixed-k",
+    "bcsstk17.tar.gz",
+    "ca-GrQc.txt.gz",
+    "email-Eu-core.txt.gz",
+    "ca-HepTh.txt.gz",
+    "wiki-Vote.txt.gz"
+  ],
+  "widths": [
+    64,
+    67,
+    128
+  ],
+  "dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "synthetic_shapes": [
+    [
+      1537,
+      2048
+    ],
+    [
+      4097,
+      6144
+    ],
+    [
+      8192,
+      8192
+    ]
+  ],
+  "methods": [
+    "bucket-gather-w4-n64",
+    "bucket-gather-heavy-first-w4-n64",
+    "bucket-gather-interleave-w4-n64",
+    "bucket-prepared-w2-n64",
+    "bucket-prepared-heavy-first-w2-n64",
+    "bucket-prepared-interleave-w2-n64",
+    "csr",
+    "cusparse-alg2",
+    "cusparse-alg3",
+    "cusparse-alg3-prepared"
+  ],
+  "cusparse_version": 12504,
+  "torch_version": "2.14.1+cu126"
+}

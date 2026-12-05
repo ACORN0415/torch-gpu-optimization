@@ -1,0 +1,2 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+100.0,797694,32,24927.9,24866.0,24674,25570,216.5,"void cusparse::csrmm_v3_kernel<cusparse::kernel_traits<int, int, __half, __half, float, float, (int)16, (int)1, (int)1, (int)8, (int)16, (int)16, (int)0, (int)0>>(int, int, int, T1::row_idx_type *, T1::col_idx_type *, T1::a_type *, T1::b_type *, int, T1::c_type *, int, int *, int, cusparse::KernelCoeffs<T1::acc_type>, int, int, int, int, int, int)"

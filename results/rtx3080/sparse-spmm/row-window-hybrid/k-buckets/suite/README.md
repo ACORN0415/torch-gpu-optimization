@@ -76,3 +76,5 @@ Each file summarizes 32 graph nodes of the same fused kernel. In the matched wid
 ### Independent branch tuning
 
 Across 18 FP16 trials, the tuned split was slower than the fastest combined variant every time. The winning combined variant was W4 in 3 trials, W2 in 9, and heavy first in 6. For example, mixed-k 1537×2048 at width 64 and seed 1 took 4.67 µs with the individually tuned W4/W4 pair and 2.82 µs with the combined W4 kernel. Separate probes can choose different warp counts for each branch. Combined execution remained the selection in this sweep. [Branch timings](branch-timing.csv) · [Run metadata](branch-timing.json)
+
+The [matched cuSPARSE comparison](cusparse/) adds three native library controls to the repeated suite.
