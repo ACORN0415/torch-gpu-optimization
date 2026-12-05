@@ -517,21 +517,22 @@ def _sampled_dot_row_segments(a, b, cols, segments, out, K: tl.constexpr, E: tl.
 
 @triton.jit
 def _sampled_dot_selective(a, b, rows, cols, out, nnz_flat, flat_programs, segments,
-                           K: tl.constexpr, E: tl.constexpr, F: tl.constexpr, SUFFIX: tl.constexpr,
+                           K: tl.constexpr, FLAT_E: tl.constexpr, SEGMENT_E: tl.constexpr,
+                           F: tl.constexpr, SUFFIX: tl.constexpr,
                            A_PITCH: tl.constexpr, B_PITCH: tl.constexpr, GAPPED: tl.constexpr,
                            ROW_GROUP: tl.constexpr, destinations, row_bases, edge_indices):
     if tl.program_id(0) < flat_programs:
-        _sampled_dot(a, b, rows, cols, out, nnz_flat, K, E, F, destinations,
+        _sampled_dot(a, b, rows, cols, out, nnz_flat, K, FLAT_E, F, destinations,
                      row_bases=row_bases, ROW_GROUP=ROW_GROUP, SUFFIX=SUFFIX,
                      A_PITCH=A_PITCH, B_PITCH=B_PITCH, edge_indices=edge_indices)
     else:
-        _sampled_dot_row_segments(a, b, cols, segments, out, K, E, F, SUFFIX, A_PITCH, B_PITCH,
+        _sampled_dot_row_segments(a, b, cols, segments, out, K, SEGMENT_E, F, SUFFIX, A_PITCH, B_PITCH,
                                   destinations, GAPPED, program_offset=flat_programs)
 
 
 def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False,
                        tail_edges_per_program=TAIL_EDGES, tail_num_warps=4, tail_split_features=False,
-                       tail_fuse_queues=False):
+                       tail_fuse_queues=False, tail_segment_edges_per_program=None, tail_segment_num_warps=None):
     """Sample FP16/BF16 features to FP32 values in the original CSR order.
 
     Supply a plan from make_hybrid_plan whose index tensors have not been
@@ -540,7 +541,8 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     All plan and group tensors must remain unchanged. Key grouping can use
     the conventional query-by-key accumulator via key_row_major.
     Tail launch settings reuse the plan's stored edge order and index encoding.
-    Tail queue fusion runs the flat and segmented queues in one grid when both exist.
+    Segment settings inherit the flat settings when omitted. A fused grid
+    with both queues can use different edge tile sizes but shares the warp count.
     Tail feature splitting reduces the power-of-two prefix and remaining
     features separately in the same kernel, with FP32 accumulation.
     Row-pitched features can use different row strides, with consecutive
@@ -562,8 +564,16 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
             raise ValueError("Expected a key group schedule without a row group schedule")
         pairs = key_groups.tile_ids
     tile_count = plan.blocks.shape[0]
+    segment_edges = tail_edges_per_program if tail_segment_edges_per_program is None else tail_segment_edges_per_program
+    segment_warps = tail_num_warps if tail_segment_num_warps is None else tail_segment_num_warps
     if (type(tail_edges_per_program) is not int or tail_edges_per_program not in (4, 8, 16, 32)
-            or type(tail_num_warps) is not int or tail_num_warps not in (1, 2, 4)):
+            or type(tail_num_warps) is not int or tail_num_warps not in (1, 2, 4)
+            or (tail_segment_edges_per_program is not None and (
+                type(segment_edges) is not int or segment_edges not in (4, 8, 16, 32)
+            ))
+            or (tail_segment_num_warps is not None and (
+                type(segment_warps) is not int or segment_warps not in (1, 2, 4)
+            ))):
         raise ValueError("Expected a supported SIMT tail edge tile and warp count")
     if type(tail_split_features) is not bool or type(tail_fuse_queues) is not bool:
         raise ValueError("Expected boolean tail_split_features and tail_fuse_queues options")
@@ -571,6 +581,8 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     segments, flat_edges = plan.tail_segments, plan.tail_flat_edges
     nnz_tail = tail_cols.numel()
     nnz_flat = tail_rows.numel()
+    if tail_fuse_queues and segments is not None and nnz_flat and segment_warps != tail_num_warps:
+        raise ValueError("A fused SIMT grid requires the same warp count for both queues")
     gapped = flat_edges is not None
     sentinel = 0 if gapped else 1
     if (
@@ -654,7 +666,8 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
             if tail_fuse_queues and flat_programs and segment_programs:
                 _sampled_dot_selective[(flat_programs + segment_programs,)](
                     a, b, tail_rows, tail_cols, out, nnz_flat, flat_programs, segments, k, tail_edges_per_program,
-                    features, suffix, a_pitch, b_pitch, gapped, TAIL_EDGES, destinations, tail_bases, flat_edges,
+                    segment_edges, features, suffix, a_pitch, b_pitch, gapped, TAIL_EDGES, destinations,
+                    tail_bases, flat_edges,
                     num_warps=tail_num_warps,
                 )
             else:
@@ -666,7 +679,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                     )
                 if segment_programs:
                     _sampled_dot_row_segments[(segment_programs,)](
-                        a, b, tail_cols, segments, out, k, tail_edges_per_program, features, suffix, a_pitch, b_pitch,
-                        destinations, GAPPED=gapped, num_warps=tail_num_warps,
+                        a, b, tail_cols, segments, out, k, segment_edges, features, suffix, a_pitch, b_pitch,
+                        destinations, GAPPED=gapped, num_warps=segment_warps,
                     )
     return out

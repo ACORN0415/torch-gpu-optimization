@@ -64,6 +64,26 @@ SELECTIVE_METHODS = {
         for threshold in (4, 8, 16, 32) for edges, warps in ((4, 1), (8, 2))
     },
 }
+QUEUE_METHODS = {
+    name: options for name, options in SELECTIVE_METHODS.items()
+    if name.startswith(("compact-", "min8-", "fused8-")) or name in (
+        "row8-e8-w2", "row16-e4-w1", "row16-e8-w2", "row32-e4-w1", "row32-e16-w2", "row32-e32-w4"
+    )
+}
+for flat, segment, fused in (
+    ((4, 1), (8, 1), True), ((8, 1), (4, 1), True),
+    ((8, 2), (16, 2), True), ((16, 2), (8, 2), True),
+    ((32, 4), (8, 2), False), ((32, 4), (16, 2), False),
+    ((16, 2), (4, 1), False), ((8, 2), (4, 1), False), ((4, 1), (8, 2), False),
+):
+    for use_fusion in ((False, True) if fused else (False,)):
+        prefix = "fused" if use_fusion else "split"
+        name = f"{prefix}-f{flat[0]}w{flat[1]}-s{segment[0]}w{segment[1]}"
+        QUEUE_METHODS[name] = ("min8", dict(
+            tail_edges_per_program=flat[0], tail_num_warps=flat[1], tail_split_features=True,
+            tail_segment_edges_per_program=segment[0], tail_segment_num_warps=segment[1],
+            tail_fuse_queues=use_fusion,
+        ))
 CALLS = 16
 
 
@@ -110,15 +130,16 @@ def main():
     mode.add_argument("--tail-features", action="store_true")
     mode.add_argument("--tail-rows", action="store_true")
     mode.add_argument("--tail-selective", action="store_true")
+    mode.add_argument("--tail-queue-geometry", action="store_true")
     parser.add_argument("--holdout", action="store_true")
     parser.add_argument("--profile", choices=sorted(set(METHODS + TAIL_METHODS).union(
-        GEOMETRY_METHODS, FEATURE_METHODS, SELECTIVE_METHODS
+        GEOMETRY_METHODS, FEATURE_METHODS, SELECTIVE_METHODS, QUEUE_METHODS
     )))
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or (args.profile and args.case is None):
         parser.error("select --out or --case with --profile")
     launch_methods = next((methods for enabled, methods in (
-        (args.tail_selective, SELECTIVE_METHODS), (args.tail_rows, ROW_METHODS),
+        (args.tail_queue_geometry, QUEUE_METHODS), (args.tail_selective, SELECTIVE_METHODS), (args.tail_rows, ROW_METHODS),
         (args.tail_features, FEATURE_METHODS), (args.tail_geometry, GEOMETRY_METHODS)
     ) if enabled), None)
     names = launch_methods or (TAIL_METHODS if args.tail_sweep else METHODS)
@@ -128,9 +149,10 @@ def main():
         parser.error("select timing methods available in the chosen sweep")
     if not 1 <= args.width <= 1024:
         parser.error("select a feature width between 1 and 1024")
-    row_sweep = args.tail_rows or args.tail_selective
+    selective_sweep = args.tail_selective or args.tail_queue_geometry
+    row_sweep = args.tail_rows or selective_sweep
     fixtures = next((cases for enabled, cases in (
-        (args.holdout, HOLDOUT_FIXTURES), (args.tail_selective, SELECTIVE_FIXTURES), (args.tail_rows, ROW_FIXTURES)
+        (args.holdout, HOLDOUT_FIXTURES), (selective_sweep, SELECTIVE_FIXTURES), (args.tail_rows, ROW_FIXTURES)
     ) if enabled), FIXTURES)
     if args.case is not None and not 0 <= args.case < len(fixtures):
         parser.error("select a case index in the chosen fixture set")
