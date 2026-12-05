@@ -65,3 +65,5 @@ CUDA Graph times in µs.
 | 8192 | uneven | 128 | 33.59 | 29.29 | 29.55 | 45.28 |
 
 The key-group implementation has no lowest median among the 36 size, pattern, and feature combinations. For the 4096 key-oriented rectangle at feature width 128, key groups use 192 programs against 512 for query groups, yet the Nsight median kernel time is 12.53 µs for key groups and 6.40 µs for query groups. For the query-oriented rectangle, the same times are 11.68 µs and 5.15 µs. Both launch a single kernel in these captures. Launch topology and GPU execution times are measured; the captures do not attribute the cost to any single assembly instruction or memory transaction mechanism. Independent dispatch is still the default.
+
+[Row-major accumulation for key groups](row-major/)

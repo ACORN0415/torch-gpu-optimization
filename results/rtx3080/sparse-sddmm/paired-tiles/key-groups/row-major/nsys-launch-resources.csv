@@ -1,0 +1,7 @@
+pattern,mode,registers_per_thread,grid_x,block_x,dynamic_shared_bytes,local_bytes_per_thread,launches
+band,quad,48,512,128,10240,0,32
+band,key-quad,47,512,128,10240,0,32
+band,key-row-major,48,512,128,10240,0,32
+key-rectangle,quad,48,512,128,10240,0,32
+key-rectangle,key-quad,47,192,128,10240,0,32
+key-rectangle,key-row-major,48,192,128,10240,0,32

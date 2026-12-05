@@ -1,0 +1,1 @@
+Passed original and grouped SDDMM checks for both key accumulator layouts, including FP16/BF16, permutations, 1/2/4 groups, CSR tails, and changed-input CUDA Graph replay.
