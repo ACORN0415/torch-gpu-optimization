@@ -309,6 +309,11 @@ def pack_linear_rows(tensor, *, alignment_bytes=256):
     return padded[:, :width].copy_(tensor)
 
 
+def _active_split_count(k, tile_k, splits):
+    blocks = triton.cdiv(k, tile_k)
+    return triton.cdiv(blocks, triton.cdiv(blocks, splits))
+
+
 def deep_splitk_config(m: int, n: int, k: int, sm_count: int):
     """Choose explicit linear_splitk settings for small-M, long-K inference.
 
@@ -386,8 +391,7 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
             raise ValueError("Expected a compatible non-aliasing residual")
     active = splits
     if compact_splits and k:
-        blocks = triton.cdiv(k, tile_k)
-        active = min(blocks, splits) if balanced_splits else triton.cdiv(blocks, triton.cdiv(blocks, splits))
+        active = min(triton.cdiv(k, tile_k), splits) if balanced_splits else _active_split_count(k, tile_k, splits)
     if workspace is not None:
         if (splits == 1 or workspace.shape != (active, m, n)
                 or workspace.dtype != torch.float32 or workspace.device != output.device
@@ -473,8 +477,7 @@ def prepare_deep_splitk(a, weight, *, splits=None, stages=None, producer_warps=4
     packed_a = pack_linear_rows(a) if pack_input else a
     workspace = None
     if splits > 1:
-        blocks = triton.cdiv(k, settings["tile_k"])
-        active = triton.cdiv(blocks, triton.cdiv(blocks, splits))
+        active = _active_split_count(k, settings["tile_k"], splits)
         workspace = a.new_empty((active, m, n), dtype=torch.float32)
 
     def run():
