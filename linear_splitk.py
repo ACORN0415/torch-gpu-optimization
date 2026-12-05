@@ -185,12 +185,15 @@ def _storage_alias(a, b):
             and b_start < a_start + a_storage.nbytes())
 
 
-def _validate(a, weight, tile_n, tile_k, out):
+def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False):
     if (a.ndim != 2 or weight.ndim != 2 or a.shape[1] != weight.shape[1]
             or not a.is_cuda or a.dtype not in (torch.float16, torch.bfloat16)
             or weight.device != a.device or weight.dtype != a.dtype
-            or not a.is_contiguous() or not weight.is_contiguous()):
-        raise ValueError("Expected contiguous CUDA FP16/BF16 matrices with shared K")
+            or not a.is_contiguous()
+            or not (weight.is_contiguous() or (
+                allow_weight_pitch and weight.stride(1) == 1 and weight.stride(0) >= weight.shape[1]
+            ))):
+        raise ValueError("Expected CUDA FP16/BF16 matrices with compatible layout and shared K")
     if (type(tile_n) is not int or tile_n not in (16, 32, 64)
             or type(tile_k) is not int or tile_k not in (32, 64)):
         raise ValueError("Unsupported output or reduction tile size")
