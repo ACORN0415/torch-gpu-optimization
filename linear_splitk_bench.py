@@ -85,13 +85,22 @@ def check_tail_edges():
 
 
 def check_stream_edges():
+    cases = (
+        (1, 15, 257, {"programs": 68}),
+        (17, 129, 257, {"programs": 5}),
+        (3, 65, 33, {"programs": 1024}),
+        (65, 129, 257, {"programs": 5, "tile_m": 64, "full_k": True, "stages": 3,
+                        "compact_workspace": True}),
+        (65, 129, 257, {"programs": 3, "tile_m": 32, "full_k": True, "stages": 4}),
+        (33, 65, 31, {"programs": 3, "tile_m": 64, "full_k": True}),
+    )
     for dtype in (torch.float16, torch.bfloat16):
-        for m, n, k, programs in ((1, 15, 257, 68), (17, 129, 257, 5), (3, 65, 33, 1024)):
+        for m, n, k, options in cases:
             a, w = inputs((m, n, k), dtype)
             output = a.new_empty((m, n))
 
             def run():
-                return linear_streamk(a, w, programs=programs, out=output)
+                return linear_streamk(a, w, out=output, **options)
 
             assert run() is output
             graph = capture(run)
@@ -102,13 +111,14 @@ def check_stream_edges():
             torch.testing.assert_close(output, expected, atol=0.008, rtol=0.008)
     a = torch.empty((1, 32800), device="cuda", dtype=torch.float16)
     w = torch.empty((64, 32800), device="cuda", dtype=a.dtype)
-    try:
-        linear_streamk(a, w, programs=1025)
-    except ValueError as error:
-        assert "Triton limit" in str(error)
-    else:
-        raise AssertionError("Unsupported Stream-K reduction should be rejected")
-    print("Stream-K boundary, grid cap, oversize guard and Graph replay passed", flush=True)
+    for tile_m, programs in ((16, 1025), (64, 257)):
+        try:
+            linear_streamk(a, w, tile_m=tile_m, programs=programs)
+        except ValueError as error:
+            assert "Triton limit" in str(error)
+        else:
+            raise AssertionError("Unsupported Stream-K reduction should be rejected")
+    print("Stream-K boundaries, wide tiles, full-K, grid cap and Graph replay passed", flush=True)
 
 
 @torch.inference_mode()

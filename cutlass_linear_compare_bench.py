@@ -3,6 +3,7 @@
 import argparse
 import csv
 import ctypes as C
+from functools import partial
 import math
 import random
 import statistics
@@ -17,6 +18,14 @@ SHAPES = (
     (1, 512, 4096), (16, 2048, 4096), (65, 2048, 1024),
     (129, 4096, 2048), (512, 4096, 4096), (65, 2049, 1025),
 )
+STREAM_SHAPES = ((16, 2048, 4096), (129, 4096, 2048), (512, 4096, 4096),
+                 (130, 4096, 2048), (513, 4096, 4096), (65, 2049, 1025))
+STREAM_OPTIONS = {
+    "triton-streamk-32x2": (32, 2, 4),
+    "triton-streamk-16x3": (16, 3, 3),
+    "triton-streamk-64x2": (64, 2, 3),
+    "triton-streamk-64x3": (64, 3, 3),
+}
 CUTLASS_METHODS = tuple(
     f"cutlass-{schedule}-{tile}"
     for tile in (128, 64)
@@ -24,6 +33,15 @@ CUTLASS_METHODS = tuple(
 )
 TRITON_METHODS = ("triton-splitk", "triton-streamk", "triton-unsplit")
 CUTLASS_MISALIGNED_OPERAND = 1
+
+
+def stream_workspace_bytes(m, n, k, tile_m, workers):
+    tiles = math.ceil(m / tile_m) * math.ceil(n / 64)
+    blocks = math.ceil(k / 32)
+    workers = min(workers, tiles * blocks)
+    if workers > 1 and tiles % workers and blocks > 1:
+        return workers * 2 * min(m, tile_m) * min(n, 64) * 4
+    return 0
 
 
 class Cutlass:
@@ -58,19 +76,24 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out")
     parser.add_argument("--case", type=int, choices=range(len(SHAPES)))
-    parser.add_argument("--profile", choices=("torch", *TRITON_METHODS, *CUTLASS_METHODS))
+    parser.add_argument("--profile", choices=("torch", *TRITON_METHODS, *CUTLASS_METHODS, *STREAM_OPTIONS))
+    parser.add_argument("--stream-tiles", action="store_true")
     args = parser.parse_args()
     if args.profile is not None:
         if args.case is None or args.out is not None:
             parser.error("--profile requires --case and excludes --out")
     elif args.out is None:
         parser.error("timing requires --out")
+    if args.profile in STREAM_OPTIONS and not args.stream_tiles:
+        parser.error("the selected profile requires --stream-tiles")
     torch.manual_seed(args.seed)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     rng = random.Random(args.seed)
     cutlass = Cutlass(args.library)
     rows = []
-    shapes = SHAPES if args.case is None else (SHAPES[args.case],)
+    shapes = STREAM_SHAPES if args.stream_tiles else SHAPES
+    if args.case is not None:
+        shapes = (shapes[args.case],)
     sms = torch.cuda.get_device_properties(0).multi_processor_count
     for m, n, k in shapes:
         a, w = (torch.randn(r, k, device="cuda", dtype=torch.float16) for r in (m, n))
@@ -84,15 +107,16 @@ def main():
                 a, w, tile_m=64 if m >= 128 else 32, group_m=4, full_k=True, out=out
             ),
         }
-        statuses = {name: 0 for name in entries}
-        tiles = math.ceil(m / 16) * math.ceil(n / 64)
-        blocks = math.ceil(k / 32)
-        programs = min(sms, tiles * blocks)
-        stream_workspace = 0
-        if programs > 1 and tiles % programs and blocks > 1:
-            stream_workspace = programs * 2 * min(m, 16) * min(n, 64) * 4
         workspaces = {"triton-splitk": 4 * m * n * 4, "triton-unsplit": 0,
-                      "triton-streamk": stream_workspace}
+                      "triton-streamk": stream_workspace_bytes(m, n, k, 16, sms)}
+        if args.stream_tiles:
+            for name, (tile_m, waves, stages) in STREAM_OPTIONS.items():
+                workers = sms * waves
+                entries[name] = partial(linear_streamk, a, w, out=out, tile_m=tile_m,
+                                        programs=workers, stages=stages, full_k=True,
+                                        compact_workspace=True)
+                workspaces[name] = stream_workspace_bytes(m, n, k, tile_m, workers)
+        statuses = {name: 0 for name in entries}
         plans = []
         graphs = {}
         try:

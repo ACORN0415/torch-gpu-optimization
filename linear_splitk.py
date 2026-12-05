@@ -189,7 +189,7 @@ def _tail_reduce(workspace, out, m, n, prefix, span,
 def _streamk_partial(a, w, out, workspace, m, n, k, TOTAL: tl.constexpr,
                      WORKERS: tl.constexpr, BLOCKS: tl.constexpr, NT: tl.constexpr,
                      BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
-                     WS_M: tl.constexpr, WS_N: tl.constexpr):
+                     WS_M: tl.constexpr, WS_N: tl.constexpr, FULL_K: tl.constexpr):
     worker = tl.program_id(0).to(tl.int64)
     begin = worker * TOTAL // WORKERS
     end = (worker + 1) * TOTAL // WORKERS
@@ -202,7 +202,8 @@ def _streamk_partial(a, w, out, workspace, m, n, k, TOTAL: tl.constexpr,
         stop = tl.minimum(end, (tile + 1) * BLOCKS)
         result_rows = tile // NT * BM + row_lane
         result_cols = tile % NT * BN + col_lane
-        result = _dot(a, w, result_rows, result_cols, m, n, k, first, stop - tile * BLOCKS, BM, BN, BK)
+        result = _dot(a, w, result_rows, result_cols, m, n, k, first, stop - tile * BLOCKS,
+                      BM, BN, BK, FULL_K=FULL_K)
         valid = (result_rows[:, None] < m) & (result_cols[None, :] < n)
         if (first == 0) & (stop == (tile + 1) * BLOCKS):
             tl.store(out + result_rows[:, None] * n + result_cols[None, :], result, valid)
@@ -440,15 +441,23 @@ def linear_tail_splitk(a, weight, *, splits=4, tile_n=64, tile_k=32, wave_size=N
     return output
 
 
-def linear_streamk(a, weight, *, programs=None, tile_n=64, tile_k=32, compact_workspace=False, out=None):
+def linear_streamk(a, weight, *, programs=None, tile_m=16, tile_n=64, tile_k=32, stages=None,
+                   full_k=False, compact_workspace=False, out=None):
     """Balance the aggregate K-block work across a fixed CTA grid.
 
     Whole tiles write directly. Tiles split across CTA boundaries reduce
     partials in a second deterministic launch. A compact workspace limits
     each slot to the largest valid tile rectangle in the output.
+    tile_m and stages set the tile height and optional producer pipeline depth.
+    full_k handles complete K tiles separately from a masked final tile.
     """
-    if type(compact_workspace) is not bool:
-        raise ValueError("Expected a boolean compact_workspace option")
+    if type(compact_workspace) is not bool or type(full_k) is not bool:
+        raise ValueError("Expected boolean compact_workspace and full_k options")
+    if type(tile_m) is not int or tile_m not in (16, 32, 64):
+        raise ValueError("Expected a row tile size of 16, 32, or 64")
+    if stages is not None and (type(stages) is not int or stages not in (1, 2, 3, 4, 5)):
+        raise ValueError("Expected a pipeline depth between 1 and 5")
+    launch_options = {} if stages is None else {"num_stages": stages}
     m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
     if programs is None:
         programs = torch.cuda.get_device_properties(a.device).multi_processor_count
@@ -459,26 +468,27 @@ def linear_streamk(a, weight, *, programs=None, tile_n=64, tile_k=32, compact_wo
     if not k:
         return output.zero_()
     nt = triton.cdiv(n, tile_n)
-    tiles = triton.cdiv(m, 16) * nt
+    tiles = triton.cdiv(m, tile_m) * nt
     blocks = triton.cdiv(k, tile_k)
     total = tiles * blocks
     programs = min(programs, total)
     with torch.cuda.device(a.device):
         if programs == 1 or tiles % programs == 0 or blocks == 1:
-            _partial[(tiles, 1)](a, weight, output, m, n, k, 16, tile_n, tile_k, 1, num_warps=4)
+            _partial[(tiles, 1)](a, weight, output, m, n, k, tile_m, tile_n, tile_k, 1,
+                                  FULL_K=full_k, num_warps=4, **launch_options)
             return output
         owners = triton.next_power_of_2(min(programs, triton.cdiv(programs, tiles) + 2))
-        if owners * 16 * tile_n > 1_048_576:
+        if owners * tile_m * tile_n > 1_048_576:
             raise ValueError("Stream-K reduction tile exceeds the Triton limit; use fewer programs")
-        workspace_rows = min(m, 16) if compact_workspace else 16
+        workspace_rows = min(m, tile_m) if compact_workspace else tile_m
         workspace_cols = min(n, tile_n) if compact_workspace else tile_n
         workspace = a.new_empty((programs, 2, workspace_rows, workspace_cols), dtype=torch.float32)
         _streamk_partial[(programs,)](
-            a, weight, output, workspace, m, n, k, total, programs, blocks, nt, 16, tile_n, tile_k,
-            workspace_rows, workspace_cols, num_warps=4,
+            a, weight, output, workspace, m, n, k, total, programs, blocks, nt, tile_m, tile_n, tile_k,
+            workspace_rows, workspace_cols, full_k, num_warps=4, **launch_options,
         )
         _streamk_reduce[(programs - 1,)](
-            workspace, output, m, n, total, programs, blocks, nt, 16, tile_n, owners,
+            workspace, output, m, n, total, programs, blocks, nt, tile_m, tile_n, owners,
             workspace_rows, workspace_cols, num_warps=4,
         )
     return output
