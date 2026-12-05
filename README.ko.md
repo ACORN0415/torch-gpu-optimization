@@ -357,3 +357,5 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 ## GEMM·GEMV 실험
 
 [RTX 3080 GEMM·GEMV 한국어 결과](results/rtx3080/linear-splitk/README.ko.md)에서 타일 크기, 행 간격, MLP 융합, Split-K 작업공간과 분할 스케줄 비교를 볼 수 있습니다.
+
+[고정 순서 FP32 Linear](results/rtx3080/linear-ieee/README.ko.md)에서 저정밀 가중치를 레지스터에서 FP32로 변환하는 경로의 속도와 메모리를 비교했습니다.
