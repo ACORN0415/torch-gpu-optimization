@@ -34,11 +34,24 @@ TAIL_OPTIONS = {
     "triton-tail-64x4-wave2": (64, 4, 2, 4),
     "triton-tail-64x2-row-major": (64, 2, 1, 1),
 }
+DEEP_K_SHAPES = ((1, 64, 131072), (1, 192, 65536), (4, 384, 32768),
+                 (16, 1536, 16384), (16, 2048, 4096))
+DEEP_K_SPLITS = (8, 16, 32, 64, 128)
 CUTLASS_METHODS = tuple(
     f"cutlass-{schedule}-{tile}"
     for tile in (128, 64)
     for schedule in ("basic", "splitk", "streamk")
 )
+DEEP_K_CUTLASS = {
+    f"{name}-{splits}": (method, splits)
+    for method, name in enumerate(CUTLASS_METHODS) if name.startswith("cutlass-splitk-")
+    for splits in DEEP_K_SPLITS
+}
+DEEP_K_STREAM = {
+    f"triton-deep-stream-{waves}-{layout}": (waves, layout == "compact")
+    for waves in (1, 2) for layout in ("padded", "compact")
+}
+DEEP_K_TRITON_SPLIT = {f"triton-deep-split-{splits}": splits for splits in DEEP_K_SPLITS}
 TRITON_METHODS = ("triton-splitk", "triton-streamk", "triton-unsplit")
 CUTLASS_MISALIGNED_OPERAND = 1
 
@@ -85,10 +98,12 @@ def main():
     parser.add_argument("--out")
     parser.add_argument("--case", type=int, choices=range(len(SHAPES)))
     parser.add_argument("--profile", choices=("torch", *TRITON_METHODS, *CUTLASS_METHODS,
-                                              *STREAM_OPTIONS, *TAIL_OPTIONS))
+                                              *STREAM_OPTIONS, *TAIL_OPTIONS, *DEEP_K_CUTLASS,
+                                              *DEEP_K_STREAM, *DEEP_K_TRITON_SPLIT))
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--stream-tiles", action="store_true")
     study.add_argument("--tail-tiles", action="store_true")
+    study.add_argument("--deep-k", action="store_true")
     args = parser.parse_args()
     if args.profile is not None:
         if args.case is None or args.out is not None:
@@ -99,6 +114,8 @@ def main():
         parser.error("the selected profile requires --stream-tiles")
     if args.profile in TAIL_OPTIONS and not args.tail_tiles:
         parser.error("the selected profile requires --tail-tiles")
+    if args.profile in (*DEEP_K_CUTLASS, *DEEP_K_STREAM, *DEEP_K_TRITON_SPLIT) and not args.deep_k:
+        parser.error("the selected profile requires --deep-k")
     torch.manual_seed(args.seed)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     rng = random.Random(args.seed)
@@ -107,6 +124,10 @@ def main():
     shapes = STREAM_SHAPES if args.stream_tiles else SHAPES
     if args.tail_tiles:
         shapes = TAIL_SHAPES
+    if args.deep_k:
+        shapes = DEEP_K_SHAPES
+    if args.case is not None and args.case >= len(shapes):
+        parser.error("--case is out of range for the selected study")
     if args.case is not None:
         shapes = (shapes[args.case],)
     sms = torch.cuda.get_device_properties(0).multi_processor_count
@@ -143,12 +164,27 @@ def main():
                     splits * 4 * _compact_tail_span(m, n, prefix * wave_size, 64, tile_m)
                     if tail and k > 32 else 0
                 )
+        if args.deep_k:
+            for name, splits in DEEP_K_TRITON_SPLIT.items():
+                entries[name] = partial(linear_splitk, a, w, splits=splits, compact_splits=True, out=out)
+                workspaces[name] = splits * m * n * 4
+            for name, (waves, compact) in DEEP_K_STREAM.items():
+                workers = sms * waves
+                entries[name] = partial(linear_streamk, a, w, programs=workers,
+                                        compact_workspace=compact, out=out)
+                compact_bytes = stream_workspace_bytes(m, n, k, 16, workers)
+                workspaces[name] = compact_bytes if compact else (
+                    workers * 2 * 16 * 64 * 4 if compact_bytes else 0
+                )
         statuses = {name: 0 for name in entries}
         plans = []
         graphs = {}
         try:
-            for method, name in enumerate(CUTLASS_METHODS):
-                plan, status = cutlass.create(method, a, w, out, 4)
+            native_methods = {name: (method, 4) for method, name in enumerate(CUTLASS_METHODS)}
+            if args.deep_k:
+                native_methods.update(DEEP_K_CUTLASS)
+            for name, (method, splits) in native_methods.items():
+                plan, status = cutlass.create(method, a, w, out, splits)
                 statuses[name] = status
                 if status == CUTLASS_MISALIGNED_OPERAND and (n % 8 or k % 8):
                     continue
