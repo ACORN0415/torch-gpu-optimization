@@ -13,4 +13,4 @@ The first three cases use N=K=4608. M=512 uses N=13824 and K=4608. The previous 
 
 Small shapes favored the original row-major weight scales. The layout option is explicit and the default is unchanged. The benchmark tests only the baseline tile with group-major scales.
 
-Run a phase with `.venv/bin/python -m torch_gpu_optimization.linear.linear_int8_block_tune --phase 1 --out results/local/linear-int8-tune/run-1`. The captured driver was 610.88.
+Run a phase with `.venv/bin/python -m torch_gpu_optimization.linear.benchmarks.linear_int8_block_tune --phase 1 --out results/local/linear-int8-tune/run-1`. The captured driver was 610.88.

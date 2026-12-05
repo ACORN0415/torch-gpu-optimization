@@ -11,12 +11,12 @@ Focused checks include all three group widths within one launch, FP16 and BF16, 
 ```sh
 for size in 1024 4096 8192; do
   for seed in 1 2 3; do
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reuse_bench --quads --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reuse_bench --quads --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for mode in paired quad; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reuse_bench --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reuse_bench --profile "$mode"
 done
 ```
 

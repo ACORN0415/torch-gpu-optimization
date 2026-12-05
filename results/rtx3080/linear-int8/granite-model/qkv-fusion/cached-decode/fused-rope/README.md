@@ -13,4 +13,4 @@ The paired latency reduction is 7.0%. Nsight Systems recorded 384 fused RoPE lau
 
 Across all four runs the 51 BF16 logits hashes per run agreed, including prefill and every forced decode token for each prompt. The direct RoPE check compares BF16 bits using strided channel views, unequal Q/K head counts, non-power-of-two widths and signed zeros. This is an opt-in decode experiment.
 
-Reproduce with `python -m torch_gpu_optimization.granite.granite_qkv_decode_bench --mode fused --layouts dynamic --prefixes 512 --check-steps 16 --fuse-projection` and the pinned Granite model and WikiText corpus. Add `--fuse-rope` for the fused Q/K path. Run `python -m torch_gpu_optimization.granite.granite_rope_check` for the direct comparison.
+Reproduce with `python -m torch_gpu_optimization.granite.benchmarks.granite_qkv_decode_bench --mode fused --layouts dynamic --prefixes 512 --check-steps 16 --fuse-projection` and the pinned Granite model and WikiText corpus. Add `--fuse-rope` for the fused Q/K path. Run `python -m torch_gpu_optimization.granite.checks.granite_rope_check` for the direct comparison.

@@ -20,9 +20,9 @@ Both paths passed the shared FP64-based reference check. Focused checks covered 
 ```bash
 PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/selective-fill/check.py
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-fixture mixed --value-dtype bf16 \
+  python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --window-fixture mixed --value-dtype bf16 \
     --phase "$phase" --out "results/local/attention-window-selective-fill/mixed-$phase"
-  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --attention-windows --value-dtype bf16 \
+  python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention-windows --value-dtype bf16 \
     --matrix results/local/spmm-matrices/email-Eu-core.txt.gz --phase "$phase" \
     --out "results/local/attention-window-selective-fill/email-$phase"
 done

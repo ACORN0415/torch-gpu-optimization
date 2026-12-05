@@ -46,8 +46,8 @@ export PYTHONPATH="$repo/src${PYTHONPATH:+:$PYTHONPATH}"
 out="$repo/results/local-int8"
 for run in 1 2 3; do
   mkdir -p "$out/run-$run"
-  (cd "$out/run-$run" && "$repo/.venv/bin/python" -m torch_gpu_optimization.moe.moe_quantization_bench)
+  (cd "$out/run-$run" && "$repo/.venv/bin/python" -m torch_gpu_optimization.moe.benchmarks.moe_quantization_bench)
 done
-(cd "$out" && "$repo/.venv/bin/python" -m torch_gpu_optimization.moe.moe_int8_tile_tune \
+(cd "$out" && "$repo/.venv/bin/python" -m torch_gpu_optimization.moe.benchmarks.moe_int8_tile_tune \
   --project-only --compare-rtx3080-tiles)
 ```

@@ -22,7 +22,7 @@ All methods matched the PyTorch CSR reference with a maximum absolute error of 1
 for phase in 1 2 3; do
   for case in 'bcsstk17.tar.gz 67' 'ca-HepTh.txt.gz 67' 'bcsstk17.tar.gz 128'; do
     read -r matrix width <<< "$case"
-    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_hybrid_bench --pitch-sweep --matrix "results/local/spmm-matrices/$matrix" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_hybrid_bench --pitch-sweep --matrix "results/local/spmm-matrices/$matrix" \
       --width "$width" --phase "$phase" --out "results/local/spmm-pitch/$matrix-v$width-$phase"
   done
 done

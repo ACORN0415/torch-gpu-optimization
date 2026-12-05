@@ -9,16 +9,16 @@
 소스 커밋은 `76267c1`입니다. 실험 환경은 RTX 3080, 드라이버 610.88, Nsight Systems 2025.5.2입니다. PyTorch, Triton, 구조화 백엔드는 CSV에 기록했습니다.
 
 ```sh
-python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_test
+python -m torch_gpu_optimization.sparse.weights.checks.sparse_weight_residual_test
 for size in 1024 3072 4096; do
   for seed in 1 2 3; do
-    python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --confirm --compare-packing --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --confirm --compare-packing --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none -o separate \
-  python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --profile-tile 8 64 2
+  python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-tile 8 64 2
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none -o packed \
-  python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --profile-tile 8 64 2 --profile-packed
+  python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-tile 8 64 2 --profile-packed
 ```
 
 ## 결과

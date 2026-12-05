@@ -10,12 +10,12 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_gemm_output_pitch_bench --residual --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_output_pitch_bench --residual --seed "$seed" --out "seed-$seed.csv"
 done
 for splits in 1 4; do
   for mode in copy direct; do
     nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-      -o "$mode-$splits" python -m torch_gpu_optimization.linear.linear_gemm_output_pitch_bench --residual --profile "$mode" --profile-splits "$splits"
+      -o "$mode-$splits" python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_output_pitch_bench --residual --profile "$mode" --profile-splits "$splits"
   done
 done
 ```

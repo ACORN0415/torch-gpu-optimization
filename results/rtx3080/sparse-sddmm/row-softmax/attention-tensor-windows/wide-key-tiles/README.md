@@ -25,7 +25,7 @@ PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-
 for phase in 1 2 3; do
   for case in 'bcsstk17 64' 'bcsstk17 128' 'cage12 128'; do
     read -r matrix keys <<< "$case"
-    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-launch-sweep --window-key-tile "$keys" --value-dtype bf16 \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --window-launch-sweep --window-key-tile "$keys" --value-dtype bf16 \
       --matrix "results/local/spmm-matrices/$matrix.tar.gz" --phase "$phase" \
       --out "results/local/attention-window-wide/$matrix-k$keys-$phase"
   done

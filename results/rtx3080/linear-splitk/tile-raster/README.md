@@ -9,10 +9,10 @@ The benchmark compares the grouped kernels and PyTorch CUDA matrix multiplicatio
 RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Nsight Systems 2025.5.2. Source commit `6e60d50`.
 
 ```sh
-for seed in 1 2 3; do python -m torch_gpu_optimization.linear.linear_raster_bench --seed "$seed" --out "seed-$seed.csv"; done
+for seed in 1 2 3; do python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --seed "$seed" --out "seed-$seed.csv"; done
 for group in 1 4 8; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "g$group" python -m torch_gpu_optimization.linear.linear_raster_bench --profile "$group"
+    -o "g$group" python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --profile "$group"
 done
 ```
 

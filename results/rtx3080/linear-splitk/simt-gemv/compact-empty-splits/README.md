@@ -55,16 +55,16 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 ```bash
 for dtype in fp16 bf16; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_reducer_bench --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_reducer_bench --dtype "$dtype" \
       --seed "$seed" --out "$dtype-seed-$seed.csv"
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_reducer_bench --holdout --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_reducer_bench --holdout --dtype "$dtype" \
       --seed "$seed" --out "$dtype-holdout-$seed.csv"
   done
 done
 PYTHONPATH=src python results/rtx3080/linear-splitk/simt-gemv/compact-empty-splits/check_compaction.py
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o compact-profile \
-  python -m torch_gpu_optimization.linear.linear_gemv_reducer_bench --case 6 --profile compact-b256
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_reducer_bench --case 6 --profile compact-b256
 ```
 
 FP16 [first sweep sample](fp16-seed-1.csv) · [additional input sample](fp16-holdout-1.csv)

@@ -9,15 +9,15 @@
 CPU 환경은 AMD Ryzen 5 5600, Python 3.10.12, NumPy 2.2.6, PyTorch 2.14.1+cu126이다. GPU 검증에는 RTX 3080, 드라이버 610.88, Nsight Systems 2025.5.2를 사용했다. 소스 커밋 `be3112c`.
 
 ```sh
-python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --validate
+python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_plan_bench --validate
 for size in 4096 8192 16384; do
   for seed in 1 2 3; do
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --grouping --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_plan_bench --grouping --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for mode in sort bucket; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_plan_bench --profile "$mode"
 done
 ```
 

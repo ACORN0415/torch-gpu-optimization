@@ -27,7 +27,7 @@ Outputs were validated against FP64 matrix multiplication rounded to the request
 
 ```sh
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_splitk_bench --phase "$phase" --out "results/local/linear-splitk-final/run-$phase"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_splitk_bench --phase "$phase" --out "results/local/linear-splitk-final/run-$phase"
 done
 ```
 

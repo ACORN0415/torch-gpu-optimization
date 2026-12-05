@@ -22,7 +22,7 @@ Nsight Systems captured 32 bcsstk17 Graph replays per method. Each used one laun
 ```sh
 for phase in 1 2 3; do
   for matrix in bcsstk17.tar.gz cage12.tar.gz ca-GrQc.txt.gz email-Eu-core.txt.gz; do
-    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_hybrid_bench --matrix "results/local/spmm-matrices/$matrix" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_hybrid_bench --matrix "results/local/spmm-matrices/$matrix" \
       --phase "$phase" --out "results/local/spmm-cluster/$matrix-$phase"
   done
 done

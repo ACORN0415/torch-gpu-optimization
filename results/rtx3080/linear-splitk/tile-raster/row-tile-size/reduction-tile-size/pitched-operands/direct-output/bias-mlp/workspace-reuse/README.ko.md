@@ -23,10 +23,10 @@ Nsight에서 두 경로는 GEMM 두 개와 합산 두 개를 실행했습니다.
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_bias_mlp_bench --workspace-sweep --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_bias_mlp_bench --workspace-sweep --seed "$seed" --out "seed-$seed.csv"
 done
 for mode in fused reuse; do
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$mode" python -m torch_gpu_optimization.linear.linear_bias_mlp_bench --profile "$mode" --profile-splits 4
+    -o "$mode" python -m torch_gpu_optimization.linear.benchmarks.linear_bias_mlp_bench --profile "$mode" --profile-splits 4
 done
 ```

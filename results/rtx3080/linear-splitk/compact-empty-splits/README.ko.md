@@ -21,11 +21,11 @@
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_compact_splits_bench --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_compact_splits_bench --seed "$seed" --out "seed-$seed.csv"
 done
 for mode in full compact; do
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$mode" python -m torch_gpu_optimization.linear.linear_compact_splits_bench --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.linear.benchmarks.linear_compact_splits_bench --profile "$mode"
 done
 ```
 

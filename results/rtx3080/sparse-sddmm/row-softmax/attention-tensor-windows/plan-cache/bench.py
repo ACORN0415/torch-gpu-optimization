@@ -13,7 +13,7 @@ import torch
 from torch_gpu_optimization.sparse.attention.sparse_attention_hybrid import make_attention_window_plan, sampled_csr_attention_hybrid
 from torch_gpu_optimization.sparse.attention.sparse_attention_plan_cache import cached_attention_window_plan
 from torch_gpu_optimization.sparse.attention.sparse_row_softmax import make_row_buckets, sampled_csr_attention
-from torch_gpu_optimization.sparse.spmm.sparse_spmm_locality_bench import load_matrix
+from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench import load_matrix
 
 
 @torch.inference_mode()

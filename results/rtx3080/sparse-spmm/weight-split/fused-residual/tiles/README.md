@@ -28,15 +28,15 @@ At 4096² and RHS 128, Nsight Systems reports median residual kernel time of 193
 RTX 3080, driver 610.88, Nsight Systems 2025.5.2. PyTorch and Triton versions and the sparse backend are recorded in each CSV. Source commit `302a932`.
 
 ```sh
-python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_test
-python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --out 4096-1.csv
+python -m torch_gpu_optimization.sparse.weights.checks.sparse_weight_residual_test
+python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --out 4096-1.csv
 for size in 1024 3072 4096; do
   for seed in 2 3; do
-    python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --confirm --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --confirm --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop -o default \
-  python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --profile-tile 16 32 4
+  python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-tile 16 32 4
 nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop -o tuned \
-  python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --profile-tile 8 64 2
+  python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-tile 8 64 2
 ```

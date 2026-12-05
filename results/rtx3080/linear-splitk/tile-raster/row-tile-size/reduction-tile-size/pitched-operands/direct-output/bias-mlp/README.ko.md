@@ -21,12 +21,12 @@ FP16 비교는 bias를 적용한 확장 선형층, tanh GELU, bias를 적용한 
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_bias_mlp_bench --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_bias_mlp_bench --seed "$seed" --out "seed-$seed.csv"
 done
 for spec in torch:1 fused:1 fused:4; do
   mode=${spec%:*}
   splits=${spec#*:}
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$mode-$splits" python -m torch_gpu_optimization.linear.linear_bias_mlp_bench --profile "$mode" --profile-splits "$splits"
+    -o "$mode-$splits" python -m torch_gpu_optimization.linear.benchmarks.linear_bias_mlp_bench --profile "$mode" --profile-splits "$splits"
 done
 ```

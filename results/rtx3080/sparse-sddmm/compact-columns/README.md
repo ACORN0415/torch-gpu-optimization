@@ -16,10 +16,10 @@ All timed output values passed against an FP64 sampled-dot reference. GPU bounda
 
 ```sh
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --column-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --column-sweep --phase "$phase" \
     --out "results/local/sddmm-compact-cols/synthetic-$phase"
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --column-sweep --matrix "$matrix" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --column-sweep --matrix "$matrix" --phase "$phase" \
       --out "results/local/sddmm-compact-cols/$matrix-$phase"
   done
 done

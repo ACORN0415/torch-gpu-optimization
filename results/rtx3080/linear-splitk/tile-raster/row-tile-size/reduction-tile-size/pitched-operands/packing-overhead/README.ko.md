@@ -15,11 +15,11 @@ CSV에는 레이아웃별 저장 공간과 독립 시드 3개 각각의 중앙�
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_gemm_pack_bench --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_pack_bench --seed "$seed" --out "seed-$seed.csv"
 done
 for mode in cached-both copy-input pack-weight; do
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$mode" python -m torch_gpu_optimization.linear.linear_gemm_pack_bench --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_pack_bench --profile "$mode"
 done
 ```
 

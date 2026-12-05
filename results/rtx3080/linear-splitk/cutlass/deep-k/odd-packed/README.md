@@ -47,11 +47,11 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 
 ```bash
 for seed in 1 2 3; do
-  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_deep_odd_bench --seed "$seed" --out "seed-$seed.csv"
+  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_deep_odd_bench --seed "$seed" --out "seed-$seed.csv"
 done
 PYTHONPATH=src OMP_NUM_THREADS=2 python results/rtx3080/linear-splitk/cutlass/deep-k/odd-packed/setup_cost.py > setup.csv
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
-  --sample=none -o odd-splitk python -m torch_gpu_optimization.linear.linear_deep_odd_bench --case 0 --profile prepared-weight-32
+  --sample=none -o odd-splitk python -m torch_gpu_optimization.linear.benchmarks.linear_deep_odd_bench --case 0 --profile prepared-weight-32
 ```
 
 [Seed 1](seed-1.csv) · [Seed 2](seed-2.csv) · [Seed 3](seed-3.csv) · [Preparation data](setup.csv)

@@ -2,7 +2,7 @@ import torch
 
 from torch_gpu_optimization.linear.linear_gemv_split import linear_gemv_split, prepare_gemv_split
 from torch_gpu_optimization.linear.linear_splitk import pack_linear_rows
-from torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune import capture
+from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture
 
 
 @torch.inference_mode()

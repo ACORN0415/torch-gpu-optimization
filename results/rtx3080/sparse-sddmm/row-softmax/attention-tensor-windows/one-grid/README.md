@@ -19,7 +19,7 @@ Nsight Systems captured 32 mixed Graph replays at width 64. The matched four-war
 PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/one-grid/check.py
 for phase in 1 2 3; do
   for width in 64 67; do
-    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-launch-sweep --window-fixture mixed \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --window-launch-sweep --window-fixture mixed \
       --value-dtype bf16 --value-width "$width" --phase "$phase" \
       --out "results/local/attention-window-one-grid/mixed-v$width-$phase"
   done

@@ -18,9 +18,9 @@ Nsight Systems captured 32 calls per Gnutella path. The edge pipeline, multi-lau
 
 ```sh
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --bucket-sweep --phase "$phase" --out "results/local/sddmm-softmax-dispatch/synthetic-$phase"
+  python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --bucket-sweep --phase "$phase" --out "results/local/sddmm-softmax-dispatch/synthetic-$phase"
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
-    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --bucket-sweep --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" --out "results/local/sddmm-softmax-dispatch/$matrix-$phase"
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --bucket-sweep --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" --out "results/local/sddmm-softmax-dispatch/$matrix-$phase"
   done
 done
 ```

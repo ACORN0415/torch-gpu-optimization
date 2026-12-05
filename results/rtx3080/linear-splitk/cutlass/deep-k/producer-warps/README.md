@@ -43,13 +43,13 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 ```bash
 for dtype in fp16 bf16; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_deep_warp_bench --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_deep_warp_bench --dtype "$dtype" \
       --seed "$seed" --out "$dtype-seed-$seed.csv"
   done
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o producer-profile \
-  python -m torch_gpu_optimization.linear.linear_deep_warp_bench --dtype fp16 --case 0 --profile 4
+  python -m torch_gpu_optimization.linear.benchmarks.linear_deep_warp_bench --dtype fp16 --case 0 --profile 4
 ```
 
 FP16 [seed 1](fp16-seed-1.csv), [seed 2](fp16-seed-2.csv), [seed 3](fp16-seed-3.csv) · BF16 [seed 1](bf16-seed-1.csv), [seed 2](bf16-seed-2.csv), [seed 3](bf16-seed-3.csv)

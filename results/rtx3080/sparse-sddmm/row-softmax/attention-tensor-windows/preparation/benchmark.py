@@ -7,7 +7,7 @@ import torch
 
 from torch_gpu_optimization._historical import historical_builtins
 
-from torch_gpu_optimization.sparse.spmm.sparse_spmm_locality_bench import load_matrix
+from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench import load_matrix
 from torch_gpu_optimization.sparse.attention.sparse_attention_hybrid import make_attention_window_plan as new_plan
 
 

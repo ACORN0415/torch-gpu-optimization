@@ -55,21 +55,21 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 ```bash
 for dtype in fp16 bf16; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --split-sweep --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_prepared_crossover_bench --split-sweep --dtype "$dtype" \
       --seed "$seed" --out "$dtype-seed-$seed.csv"
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --split-sweep --holdout --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_prepared_crossover_bench --split-sweep --holdout --dtype "$dtype" \
       --seed "$seed" --out "$dtype-holdout-$seed.csv"
   done
 done
 for dtype in fp16 bf16; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --split-sweep --holdout \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_prepared_crossover_bench --split-sweep --holdout \
       --split-control-check --case 3 --dtype "$dtype" --seed "$seed" --out "$dtype-control-$seed.csv"
   done
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o split-profile \
-  python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --split-sweep --case 0 --profile simt-r2-bk512-s8-stage4
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_prepared_crossover_bench --split-sweep --case 0 --profile simt-r2-bk512-s8-stage4
 ```
 
 FP16 [first sweep sample](fp16-seed-1.csv), [additional input sample](fp16-holdout-1.csv)

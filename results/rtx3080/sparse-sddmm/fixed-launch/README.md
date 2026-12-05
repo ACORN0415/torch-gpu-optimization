@@ -12,7 +12,7 @@ Run from the repository root with the [source environment](../../../../README.md
 
 ```bash
 python results/rtx3080/sparse-sddmm/fixed-launch/check.py
-module=torch_gpu_optimization.sparse.sddmm.sparse_sddmm_launch_bind_bench
+module=torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_launch_bind_bench
 for dtype in fp16 bf16; do
   python -m "$module" --shape 1024 2048 --widths 17 64 73 128 --input-dtype "$dtype" \
     --pitch-padding 8 --out "synthetic-small-$dtype.csv"

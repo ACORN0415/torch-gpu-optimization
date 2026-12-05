@@ -8,7 +8,7 @@ from pathlib import Path
 from statistics import median
 
 from torch_gpu_optimization.sparse.spmm.sparse_spmm_cusparse import CUSPARSE_METHODS
-from torch_gpu_optimization.sparse.spmm.sparse_spmm_suite import load_trial, suite_jobs, trial_label
+from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_suite import load_trial, suite_jobs, trial_label
 
 
 def fastest(candidates, seeds):

@@ -22,7 +22,7 @@ Maximum absolute error against PyTorch CSR was 1.34e-5. FP16 and BF16 split Grap
 for phase in 1 2 3; do
   for case in 'bcsstk17.tar.gz 64' 'bcsstk17.tar.gz 128' 'ca-GrQc.txt.gz 64'; do
     read -r matrix width <<< "$case"
-    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_hybrid_bench --split-sweep --matrix "results/local/spmm-matrices/$matrix" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_hybrid_bench --split-sweep --matrix "results/local/spmm-matrices/$matrix" \
       --width "$width" --phase "$phase" --out "results/local/spmm-warp-split/$matrix-v$width-$phase"
   done
 done

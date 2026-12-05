@@ -27,7 +27,7 @@ Residual sums passed bitwise comparison against PyTorch across all cases. Norm o
 
 ```sh
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.normalization.residual_rms_norm_bench --phase "$phase" --out "results/local/residual-rms-row-groups/run-$phase"
+  python -m torch_gpu_optimization.normalization.benchmarks.residual_rms_norm_bench --phase "$phase" --out "results/local/residual-rms-row-groups/run-$phase"
 done
 ```
 

@@ -38,11 +38,11 @@ methods=(compact-e4-w1 compact-padded-e4-w1 compact-e16-w2 compact-e32-w4
          split-f8w1-s4w1 split-f8w2-s4w1 split-f16w2-s4w1 split-f32w4-s16w2)
 for seed in 1 2 3; do
   for width in 128 257 513; do
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
       --minimum 64 --tail-queue-geometry --width "$width" --seed "$seed" \
       --out "k$width-seed-$seed.csv" --methods "${methods[@]}"
   done
-  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
+  python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
     --minimum 64 --tail-queue-geometry --holdout --width 257 --seed "$seed" \
     --out "k257-holdout-seed-$seed.csv" --methods "${methods[@]}"
 done
@@ -57,7 +57,7 @@ for spec in 128:4 257:4 257:6 513:1 513:4; do
              fused-f4w1-s8w1 split-f8w1-s4w1 split-f8w2-s4w1 split-f16w2-s4w1)
   fi
   for seed in 4 5 6; do
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
       --minimum 64 --tail-queue-geometry --width "$width" --case "$case" --seed "$seed" \
       --out "focus/k$width-case$case-seed-$seed.csv" --methods "${methods[@]}"
   done
@@ -65,7 +65,7 @@ done
 PYTHONPATH=src python results/rtx3080/sparse-sddmm/panel-local-keys/row-segments/selective/queue-geometry/check.py
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o k128-case4-fused-f8w2-s16w2 \
-  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
+  python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
     --minimum 64 --tail-queue-geometry --width 128 --case 4 --profile fused-f8w2-s16w2
 nsys stats --report cuda_gpu_kern_sum,cuda_gpu_trace --format csv k128-case4-fused-f8w2-s16w2.nsys-rep
 ```

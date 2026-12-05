@@ -11,12 +11,12 @@ Ziggs는 어텐션 블록을 그룹화하고 공유 메모리에서 양쪽 피�
 ```sh
 for size in 1024 4096 8192; do
   for seed in 1 2 3; do
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reuse_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reuse_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for mode in independent paired; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reuse_bench --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reuse_bench --profile "$mode"
 done
 ```
 

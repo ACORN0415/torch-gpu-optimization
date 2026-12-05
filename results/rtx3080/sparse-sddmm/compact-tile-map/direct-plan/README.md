@@ -9,15 +9,15 @@ The CPU benchmark measures the complete warmed plan build, including any post-tr
 Nsight Systems profiles the same 8192 BF16 band case at feature width 128, with 32 calls and an identical four-tile schedule. It measures GPU equivalence after construction; the CPU timing demonstrates planner latency. RTX 3080, driver 610.88, Nsight Systems 2025.5.2. Source commit `d2c4c65`.
 
 ```sh
-python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --validate
+python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_plan_bench --validate
 for size in 4096 8192 16384; do
   for seed in 1 2 3; do
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_plan_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for mode in post direct; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_plan_bench --profile "$mode"
 done
 ```
 

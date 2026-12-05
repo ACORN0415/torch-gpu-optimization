@@ -24,7 +24,7 @@ On cage12 with QK16, two warps, V tile 64 and a packing cutoff of 32, Nsight Sys
 for phase in 1 2 3; do
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz wiki-Vote.txt.gz; do
     for dtype in bf16 widened-bf16; do
-      python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --attention-qk-sweep \
+      python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention-qk-sweep \
         --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
         --value-dtype "$dtype" --out "results/local/attention-bf16-v/$matrix/$phase/$dtype"
     done

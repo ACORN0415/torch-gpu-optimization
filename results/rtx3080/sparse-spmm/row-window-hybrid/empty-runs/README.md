@@ -13,7 +13,7 @@ Run from the repository root with the [source environment](../../../../../README
 ```bash
 python results/rtx3080/sparse-spmm/row-window-hybrid/empty-runs/check.py
 for dtype in fp16 bf16; do
-  python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_empty_runs_bench \
+  python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_empty_runs_bench \
     --matrix-dir results/local/spmm-matrices \
     --matrices tail runs dispersed ca-GrQc.txt.gz ca-HepTh.txt.gz p2p-Gnutella31.txt.gz wiki-Vote.txt.gz \
     --widths 64 67 128 --blocks 1024 2048 4096 --input-dtype "$dtype" \

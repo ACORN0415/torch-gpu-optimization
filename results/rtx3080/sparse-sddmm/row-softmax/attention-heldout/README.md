@@ -36,7 +36,7 @@ done
 for phase in 1 2 3; do
   for case in 'ca-GrQc 64' 'ca-GrQc 128' 'ca-HepTh 64' 'ca-HepTh 128' 'email-Eu-core 64'; do
     read -r matrix width <<< "$case"
-    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --attention-tile-sweep --value-width "$width" \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention-tile-sweep --value-width "$width" \
       --matrix "results/local/spmm-matrices/$matrix.txt.gz" --phase "$phase" \
       --out "results/local/sddmm-attention-heldout/$matrix-v$width-$phase"
   done

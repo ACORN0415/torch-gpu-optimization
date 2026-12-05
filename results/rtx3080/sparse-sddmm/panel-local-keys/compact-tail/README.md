@@ -30,14 +30,14 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 
 ```bash
 for seed in 1 2 3; do
-  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
+  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
     --minimum 64 --tail-sweep --seed "$seed" --out "seed-$seed.csv"
 done
 PYTHONPATH=src python results/rtx3080/sparse-sddmm/panel-local-keys/compact-tail/check.py
 for method in panel panel-compact panel-csr panel-csr-compact; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
     --cuda-graph-trace=node --sample=none -o "case1-$method" \
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
       --minimum 64 --tail-sweep --case 1 --profile "$method"
   nsys stats --report cuda_gpu_kern_sum --format csv "case1-$method.nsys-rep"
 done

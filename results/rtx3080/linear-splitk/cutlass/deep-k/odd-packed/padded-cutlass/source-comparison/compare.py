@@ -9,9 +9,9 @@ import sys
 
 import torch
 
-from torch_gpu_optimization.linear.linear_deep_odd_cutlass_bench import PREPARED_SPLITS, SHAPES
+from torch_gpu_optimization.linear.benchmarks.linear_deep_odd_cutlass_bench import PREPARED_SPLITS, SHAPES
 from torch_gpu_optimization.linear.linear_splitk import linear_splitk, pack_linear_rows
-from torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune import capture, measure
+from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture, measure
 
 
 @torch.inference_mode()

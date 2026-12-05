@@ -36,7 +36,7 @@ for phase in 1 2 3 4 5; do
   for layout in "${layouts[@]}"; do
     options=()
     if [ "$layout" = int16 ]; then options=(--window-compact-keys); fi
-    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-launch-sweep --window-key-tile 128 \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --window-launch-sweep --window-key-tile 128 \
       --value-dtype bf16 "${options[@]}" --matrix results/local/spmm-matrices/bcsstk17.tar.gz \
       --phase "$phase" --out "results/local/attention-window-compact-keys/$layout-$phase"
   done

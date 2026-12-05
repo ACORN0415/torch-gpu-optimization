@@ -24,7 +24,7 @@ Nsight Systems captured 32 Wiki-Vote Graph replays per path. The online path had
 ```sh
 for phase in 1 2 3; do
   for matrix in wiki-Vote.txt.gz email-Eu-core.txt.gz; do
-    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --attention-parallel-sweep \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention-parallel-sweep \
       --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
       --out "results/local/sddmm-attention-parallel/$matrix-$phase"
   done

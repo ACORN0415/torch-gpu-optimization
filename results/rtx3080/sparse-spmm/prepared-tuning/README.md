@@ -38,11 +38,11 @@ Nsight captured 32 calls each. The selected bcsstk17 hybrid and p2p-Gnutella31 s
 ## Reproduce
 
 ```bash
-python -c 'from torch_gpu_optimization.sparse.spmm.sparse_spmm_tune_bench import check_tuned_spmm; check_tuned_spmm()'
+python -c 'from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_tune_bench import check_tuned_spmm; check_tuned_spmm()'
 for phase in 1 2 3; do
   for spec in 'bcsstk17.tar.gz 64' 'ca-GrQc.txt.gz 64' 'p2p-Gnutella31.txt.gz 32' 'ca-HepTh.txt.gz 64'; do
     read -r matrix width <<< "$spec"
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_tune_bench --matrix "/path/to/matrices/$matrix" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_tune_bench --matrix "/path/to/matrices/$matrix" \
       --width "$width" --phase "$phase" --out "${matrix%%.*}-w$width-$phase"
   done
 done

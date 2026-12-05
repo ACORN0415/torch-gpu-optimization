@@ -30,14 +30,14 @@ Run from the repository root with the [source environment](../../../../../README
 ```bash
 python results/rtx3080/sparse-spmm/row-window-hybrid/long-rows/check.py
 for dtype in fp16 bf16; do
-  python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_long_rows_bench \
+  python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_long_rows_bench \
     --matrix-dir results/local/spmm-matrices \
     --matrices uniform skewed wiki-Vote.txt.gz email-Eu-core.txt.gz ca-HepTh.txt.gz \
     --threshold 128 --widths 32 67 128 --dtype "$dtype" --out "threshold128-$dtype.csv"
 done
 for shape in '513 1024' '8192 16384'; do
   read -r rows cols <<< "$shape"
-  python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_long_rows_bench \
+  python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_long_rows_bench \
     --matrices uniform skewed --shape "$rows" "$cols" --threshold 256 \
     --widths 64 128 --out "threshold256-fp16-${rows}x${cols}.csv"
 done

@@ -10,11 +10,11 @@ The RTX 3080 profile uses 512×4096×4096 with one split and the same 64-row til
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_raster_bench --stage-sweep --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --stage-sweep --seed "$seed" --out "seed-$seed.csv"
 done
 for stage in 1 2 3 5; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "stage-$stage" python -m torch_gpu_optimization.linear.linear_raster_bench --profile 4 --profile-tile-m 64 --profile-stages "$stage"
+    -o "stage-$stage" python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --profile 4 --profile-tile-m 64 --profile-stages "$stage"
 done
 ```
 

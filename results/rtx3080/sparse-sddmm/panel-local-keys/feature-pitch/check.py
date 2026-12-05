@@ -2,8 +2,8 @@ import torch
 import triton
 
 from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_hybrid import make_column_groups, make_hybrid_plan, make_row_pairs, sampled_dot_hybrid
-from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench import reference
-from torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune import capture
+from torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench import reference
+from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture
 
 
 def pitched(tensor, alignment, offset=0):

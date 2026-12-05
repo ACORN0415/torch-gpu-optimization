@@ -26,7 +26,7 @@ export PYTHONPATH="$repo/src${PYTHONPATH:+:$PYTHONPATH}"
 for run in 1 2 3; do
   out="$repo/results/local/chunked-combine/run-$run"
   mkdir -p "$out"
-  (cd "$out" && "$repo/.venv/bin/python" -m torch_gpu_optimization.moe.moe_chunked_combine_bench)
+  (cd "$out" && "$repo/.venv/bin/python" -m torch_gpu_optimization.moe.benchmarks.moe_chunked_combine_bench)
 done
 .venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
 ```

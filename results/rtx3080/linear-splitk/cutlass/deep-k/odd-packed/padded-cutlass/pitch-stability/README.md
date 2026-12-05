@@ -42,14 +42,14 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 
 ```bash
 for phase in 1 2 3; do
-  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_deep_pitch_stability_bench --phase "$phase" --out "phase-$phase.csv"
+  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_deep_pitch_stability_bench --phase "$phase" --out "phase-$phase.csv"
   PYTHONPATH=src OMP_NUM_THREADS=2 python \
     results/rtx3080/linear-splitk/cutlass/deep-k/odd-packed/padded-cutlass/pitch-stability/interleave.py \
     --library /tmp/cutlass-linear.so --phase "$phase" --out "interleave-$phase.csv"
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o pitch-profile \
-  python -m torch_gpu_optimization.linear.linear_deep_pitch_stability_bench --case 0 --profile 0 0
+  python -m torch_gpu_optimization.linear.benchmarks.linear_deep_pitch_stability_bench --case 0 --profile 0 0
 ```
 
 [Pitch phases 1](phase-1.csv), [2](phase-2.csv), [3](phase-3.csv) · [Predecessor phases 1](interleave-1.csv), [2](interleave-2.csv), [3](interleave-3.csv)

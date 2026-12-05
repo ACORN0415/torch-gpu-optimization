@@ -10,7 +10,7 @@ repeats=${GRANITE_TIMING_REPEATS:-5}
 mkdir -p -- "$out"
 for mode in upstream ordered chunked atomic int8 w8a8; do
     echo "=== Granite MoE validation: $mode ==="
-    "$runner" -u -m torch_gpu_optimization.granite.granite_model_bench --mode "$mode" --model "$inputs/model" \
+    "$runner" -u -m torch_gpu_optimization.granite.benchmarks.granite_model_bench --mode "$mode" --model "$inputs/model" \
         --corpus "$inputs/wikitext-2-raw-v1/test-00000-of-00001.parquet" --out "$out/$mode.json" \
         --eval-chunks "$chunks" --repeats "$repeats" \
         2>&1 | tee "$out/$mode.log"

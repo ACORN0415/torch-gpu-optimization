@@ -15,13 +15,13 @@ RTX 3080 10 GiB, driver 610.88, PyTorch 2.14.1+cu126, cuSPARSELt 701, Nsight Sys
 ```sh
 for size in 1024 4096; do
   for seed in 1 2 3; do
-    python -m torch_gpu_optimization.sparse.weights.sparse_weight_split_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_split_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for method in dense csr split structured; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop \
     --trace=cuda --sample=none -o "$method" \
-    python -m torch_gpu_optimization.sparse.weights.sparse_weight_split_bench --size 4096 --profile "$method"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_split_bench --size 4096 --profile "$method"
   nsys stats --report cuda_gpu_kern_sum --format csv "$method.nsys-rep"
 done
 ```

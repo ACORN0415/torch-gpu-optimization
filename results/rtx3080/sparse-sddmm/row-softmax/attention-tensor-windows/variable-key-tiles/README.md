@@ -30,7 +30,7 @@ for phase in 1 2 3; do
     for layout in "${layouts[@]}"; do
       options=()
       if [ "$layout" = adaptive ]; then options=(--window-adaptive-keys); fi
-      python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-launch-sweep --window-key-tile 128 \
+      python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --window-launch-sweep --window-key-tile 128 \
         --value-dtype bf16 "${input_args[@]}" "${options[@]}" --phase "$phase" \
         --out "results/local/attention-variable-keys/$input-$layout-$phase"
     done

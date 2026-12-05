@@ -23,7 +23,7 @@ Both layouts passed the rounded FP64 comparison. The largest SIMT layout-to-layo
 
 ```bash
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_gemv_pitched_bench --phase "$phase" \
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_pitched_bench --phase "$phase" \
     --out "results/local/simt-gemv-pitch/run-$phase"
 done
 ```

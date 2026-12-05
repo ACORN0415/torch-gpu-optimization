@@ -57,11 +57,11 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 ```bash
 for dtype in fp16 bf16; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_prepared_crossover_bench --dtype "$dtype" \
       --seed "$seed" --out "$dtype-seed-$seed.csv"
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --pipeline-sweep --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_prepared_crossover_bench --pipeline-sweep --dtype "$dtype" \
       --seed "$seed" --out "$dtype-pipeline-$seed.csv"
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --pipeline-sweep --holdout --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_prepared_crossover_bench --pipeline-sweep --holdout --dtype "$dtype" \
       --seed "$seed" --out "$dtype-holdout-$seed.csv"
   done
 done

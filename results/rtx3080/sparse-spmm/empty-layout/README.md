@@ -25,7 +25,7 @@ At width 128 and 75% empty rows, natural Graph latency varies from 213.89 to 233
 
 ```sh
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_locality_bench --empty-sweep --empty-layout compare --phase "$phase" \
+  python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench --empty-sweep --empty-layout compare --phase "$phase" \
     --out "results/local/spmm-empty-layout-matched/run-$phase"
 done
 ```

@@ -19,7 +19,7 @@ Both variants passed the FP64-based reference and CUDA Graph replay checks, incl
 
 ```bash
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_splitk_bench --tail-wave --phase "$phase" \
+  python -m torch_gpu_optimization.linear.benchmarks.linear_splitk_bench --tail-wave --phase "$phase" \
     --out "results/local/linear-tail-compact/run-$phase"
 done
 PYTHONPATH=src python results/rtx3080/linear-splitk/tail-wave/compact-workspace/allocation.py

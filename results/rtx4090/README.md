@@ -74,8 +74,8 @@ bash run.sh "$out"
   done
   "$python" -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
   "$python" -m torch_gpu_optimization.grouped.reference.bench_grouped_gemm --csv claude-grouped-gemm.csv
-  "$python" -m torch_gpu_optimization.moe.moe_forward_bench --epilogue
-  "$python" -m torch_gpu_optimization.moe.moe_tile_tune --project-only
+  "$python" -m torch_gpu_optimization.moe.benchmarks.moe_forward_bench --epilogue
+  "$python" -m torch_gpu_optimization.moe.benchmarks.moe_tile_tune --project-only
 )
 ```
 

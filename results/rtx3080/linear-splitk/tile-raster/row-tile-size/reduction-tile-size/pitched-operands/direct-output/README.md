@@ -10,12 +10,12 @@ Reported intermediate bytes count just the backing activation buffers required b
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_gemm_output_pitch_bench --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_output_pitch_bench --seed "$seed" --out "seed-$seed.csv"
 done
 for splits in 1 4; do
   for mode in copy direct; do
     nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-      -o "$mode-$splits" python -m torch_gpu_optimization.linear.linear_gemm_output_pitch_bench --profile "$mode" --profile-splits "$splits"
+      -o "$mode-$splits" python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_output_pitch_bench --profile "$mode" --profile-splits "$splits"
   done
 done
 ```

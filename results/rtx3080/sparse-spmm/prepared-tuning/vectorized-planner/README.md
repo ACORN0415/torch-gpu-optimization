@@ -27,15 +27,15 @@ Nsight captured 32 bcsstk17 graph replays per planner using the same fixed `hybr
 
 ```bash
 git show aeab77f:sparse_spmm_hybrid.py > /tmp/spmm-planner-baseline.py
-python -c 'from pathlib import Path; from torch_gpu_optimization.sparse.spmm.sparse_spmm_plan_bench import check_plans, reference_planner; check_plans(reference_planner(Path("/tmp/spmm-planner-baseline.py")))'
+python -c 'from pathlib import Path; from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_plan_bench import check_plans, reference_planner; check_plans(reference_planner(Path("/tmp/spmm-planner-baseline.py")))'
 for phase in 1 2 3; do
   for spec in 'bcsstk17.tar.gz 64' 'ca-GrQc.txt.gz 64' 'p2p-Gnutella31.txt.gz 32'; do
     read -r matrix width <<< "$spec"
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_plan_bench --baseline /tmp/spmm-planner-baseline.py \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_plan_bench --baseline /tmp/spmm-planner-baseline.py \
       --matrix "/path/to/matrices/$matrix" --with-tune --width "$width" \
       --phase "$phase" --out "${matrix%%.*}-$phase"
   done
-  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_plan_bench --baseline /tmp/spmm-planner-baseline.py \
+  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_plan_bench --baseline /tmp/spmm-planner-baseline.py \
     --matrix /path/to/matrices/cage12.tar.gz --phase "$phase" --out "cage12-$phase"
 done
 ```

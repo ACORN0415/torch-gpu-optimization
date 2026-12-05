@@ -24,7 +24,7 @@ All timed results passed at absolute and relative tolerances of 2e-5 against PyT
 ```sh
 for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
   for phase in 1 2 3; do
-    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_locality_bench --matrix "$matrix" --wide-tiles --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench --matrix "$matrix" --wide-tiles --phase "$phase" \
       --out "results/local/spmm-wide/$matrix-$phase"
   done
 done

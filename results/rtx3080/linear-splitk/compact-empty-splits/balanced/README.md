@@ -10,11 +10,11 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_compact_splits_bench --balanced-sweep --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_compact_splits_bench --balanced-sweep --seed "$seed" --out "seed-$seed.csv"
 done
 for mode in compact balanced; do
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$mode" python -m torch_gpu_optimization.linear.linear_compact_splits_bench --profile "$mode" --profile-uneven
+    -o "$mode" python -m torch_gpu_optimization.linear.benchmarks.linear_compact_splits_bench --profile "$mode" --profile-uneven
 done
 ```
 

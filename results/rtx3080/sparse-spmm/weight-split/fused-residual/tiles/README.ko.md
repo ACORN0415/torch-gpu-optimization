@@ -28,15 +28,15 @@ RHS 너비 128에서 후보 (8, 64, 2)는 확인 실행 6회 모두 기본값보
 실험 환경은 RTX 3080, 드라이버 610.88, Nsight Systems 2025.5.2입니다. PyTorch와 Triton 버전, 희소 백엔드는 각 CSV에 기록했습니다. 소스 커밋은 `302a932`입니다.
 
 ```sh
-python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_test
-python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --out 4096-1.csv
+python -m torch_gpu_optimization.sparse.weights.checks.sparse_weight_residual_test
+python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --out 4096-1.csv
 for size in 1024 3072 4096; do
   for seed in 2 3; do
-    python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --confirm --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --confirm --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop -o default \
-  python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --profile-tile 16 32 4
+  python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-tile 16 32 4
 nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop -o tuned \
-  python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --profile-tile 8 64 2
+  python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-tile 8 64 2
 ```

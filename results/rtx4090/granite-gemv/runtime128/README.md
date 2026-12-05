@@ -28,10 +28,10 @@ The speed improvement supports the existing opt-in for deployments that accept n
 Use the pinned [Granite setup](../../../../README.md#real-granite-moe-checkpoint-validation) and its dependency `PYTHONPATH`.
 
 ```bash
-.venv/bin/python -u -m torch_gpu_optimization.granite.granite_decode_bench \
+.venv/bin/python -u -m torch_gpu_optimization.granite.benchmarks.granite_decode_bench \
     --model results/local/granite-input/model \
     --corpus results/local/granite-input/wikitext-2-raw-v1/test-00000-of-00001.parquet \
     --out results/local/granite-gemv/runtime128 --gemv --greedy --greedy-tokens 128 --quality-tokens 128
-.venv/bin/python -m torch_gpu_optimization.granite.granite_decode_gemv_test
-.venv/bin/python -m torch_gpu_optimization.moe.moe_w8a8_test
+.venv/bin/python -m torch_gpu_optimization.granite.checks.granite_decode_gemv_test
+.venv/bin/python -m torch_gpu_optimization.moe.checks.moe_w8a8_test
 ```

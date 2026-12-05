@@ -16,10 +16,10 @@ The FP32 control passed the FP64-based reference check. The email outputs matche
 Nsight Systems traced 32 Graph replays on Wiki-Vote. Direct storage ran two kernels, and the cast path ran three. Median summed kernel durations were 34.46 and 37.87 µs. The separate cast took 2.56 µs at the median. [Kernel summaries](profile/)
 
 ```bash
-python -c 'from torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench import check_bf16_parallel_output; check_bf16_parallel_output()'
+python -c 'from torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench import check_bf16_parallel_output; check_bf16_parallel_output()'
 for phase in 1 2 3; do
   for matrix in wiki-Vote.txt.gz email-Eu-core.txt.gz; do
-    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --compare-output attention-compact32-above128 --value-dtype bf16 \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --compare-output attention-compact32-above128 --value-dtype bf16 \
       --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
       --out "results/local/attention-bf16-compact-output/$matrix-$phase"
   done

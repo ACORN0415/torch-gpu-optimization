@@ -25,7 +25,7 @@ The compact path passed independent rounded FP64 reference checks and CUDA Graph
 
 ```bash
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_splitk_bench --stream-deep --phase "$phase" \
+  python -m torch_gpu_optimization.linear.benchmarks.linear_splitk_bench --stream-deep --phase "$phase" \
     --out "results/local/linear-stream-deep/run-$phase"
 done
 PYTHONPATH=src python results/rtx3080/linear-splitk/balanced-stream-work/deep-k/allocation.py

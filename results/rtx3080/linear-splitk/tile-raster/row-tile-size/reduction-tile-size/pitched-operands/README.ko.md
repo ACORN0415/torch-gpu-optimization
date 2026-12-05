@@ -10,11 +10,11 @@
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_gemm_pitch_bench --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_pitch_bench --seed "$seed" --out "seed-$seed.csv"
 done
 for layout in original input weight both; do
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$layout" python -m torch_gpu_optimization.linear.linear_gemm_pitch_bench --profile "$layout"
+    -o "$layout" python -m torch_gpu_optimization.linear.benchmarks.linear_gemm_pitch_bench --profile "$layout"
 done
 ```
 

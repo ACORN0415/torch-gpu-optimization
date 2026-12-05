@@ -24,7 +24,7 @@ The maximum absolute error was 1.91e-5 for SpMM and 9.16e-5 after the row sum ag
 for phase in 1 2 3; do
   for case in 'bcsstk17.tar.gz 67' 'bcsstk17.tar.gz 137' 'ca-HepTh.txt.gz 67'; do
     read -r matrix width <<< "$case"
-    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_hybrid_bench --output-pitch-sweep --matrix "results/local/spmm-matrices/$matrix" \
+    python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_hybrid_bench --output-pitch-sweep --matrix "results/local/spmm-matrices/$matrix" \
       --width "$width" --phase "$phase" --out "results/local/spmm-output-pitch/$matrix-v$width-$phase"
   done
 done

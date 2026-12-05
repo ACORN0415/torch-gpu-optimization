@@ -23,10 +23,10 @@ out = hybrid_spmm(offsets, columns, values, dense, plan.to(dense.device), work_o
 ## Run the suite
 
 ```bash
-python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_suite --matrix-dir results/local/spmm-matrices \
+python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_suite --matrix-dir results/local/spmm-matrices \
   --out results/local/spmm-suite-fp16 --synthetic-shapes 1537x2048 4097x6144 8192x8192 \
   --widths 64 67 128 --seeds 1 2 3
-python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_suite --matrix-dir results/local/spmm-matrices \
+python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_suite --matrix-dir results/local/spmm-matrices \
   --out results/local/spmm-suite-bf16 --fixtures mixed-k bcsstk17.tar.gz \
   --synthetic-shapes 1537x2048 8192x8192 --widths 64 67 --dtypes bf16 --seeds 1 2 3
 for dtype in fp16 bf16; do
@@ -42,7 +42,7 @@ The ranking script compares each work order with its matching unscheduled contro
 `tune_spmm_branch_warps` times Tensor Core work with two or four warps and residual work with one, two or four warps. It reuses plan storage in isolated branch views. The experiment takes the winning pair and measures the original plan end to end against the combined kernel, two static orders and fixed split controls. Tuning runs outside graph capture. The experiment records the time to tune, including preparation and any first-use compilation.
 
 ```python
-from torch_gpu_optimization.sparse.spmm.sparse_spmm_branch_tune import tune_spmm_branch_warps
+from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_branch_tune import tune_spmm_branch_warps
 
 settings = tune_spmm_branch_warps(offsets, columns, values, dense, plan_gpu, small_tail=True)
 output = hybrid_spmm(offsets, columns, values, dense, plan_gpu, small_tail=True,
@@ -50,7 +50,7 @@ output = hybrid_spmm(offsets, columns, values, dense, plan_gpu, small_tail=True,
 ```
 
 ```bash
-python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_branch_bench --matrix-dir results/local/spmm-matrices \
+python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_branch_bench --matrix-dir results/local/spmm-matrices \
   --out results/local/spmm-branch-timing.csv
 ```
 

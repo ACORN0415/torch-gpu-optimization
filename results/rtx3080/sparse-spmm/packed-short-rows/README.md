@@ -34,11 +34,11 @@ All native runs passed their final-output cuSPARSE comparison. Every Triton conf
 Build the [native TileSpMM adapter](../tilespmm/README.md#reproduce). Set the native binary and matrix locations to match your checkout.
 
 ```bash
-python -c 'from torch_gpu_optimization.sparse.spmm.sparse_tilespmm_compare_bench import check_packed_spmm; check_packed_spmm()'
+python -c 'from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_tilespmm_compare_bench import check_packed_spmm; check_packed_spmm()'
 for phase in 1 2 3; do
   for spec in 'bcsstk17.tar.gz 64' 'ca-GrQc.txt.gz 64' 'p2p-Gnutella31.txt.gz 32' 'wiki-Vote.txt.gz 32'; do
     read -r matrix width <<< "$spec"
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.sparse_tilespmm_compare_bench --packed-sweep \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_tilespmm_compare_bench --packed-sweep \
       --native /tmp/tilespmm/bin/tilespmm_fp16 --matrix "/path/to/matrices/$matrix" \
       --width "$width" --phase "$phase" --out "${matrix%%.*}-w$width-$phase"
   done

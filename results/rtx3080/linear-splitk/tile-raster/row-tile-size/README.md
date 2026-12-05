@@ -10,13 +10,13 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_raster_bench --tile-sweep --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --tile-sweep --seed "$seed" --out "seed-$seed.csv"
 done
 for spec in 16:8 64:4; do
   m=${spec%:*}
   g=${spec#*:}
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "m$m-g$g" python -m torch_gpu_optimization.linear.linear_raster_bench --profile "$g" --profile-tile-m "$m"
+    -o "m$m-g$g" python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --profile "$g" --profile-tile-m "$m"
 done
 ```
 

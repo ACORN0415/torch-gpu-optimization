@@ -12,7 +12,7 @@ The calibration scores one INT4 gate/up layer at a time against an all-INT8 mode
 
 The rankings are specific to the checkpoint and calibration windows. An individual layer change does not predict the interaction among quantized layers. Both formats are retained while screening, so savings here are packed weight bytes rather than allocated GPU residency.
 
-Run `python -m torch_gpu_optimization.granite.granite_layer_sensitivity --model <model-directory> --corpus <parquet> --out <json>` with the pinned inputs. [Rankings and measurements](ranking.json) · [Per-token predictions](argmax.csv)
+Run `python -m torch_gpu_optimization.granite.benchmarks.granite_layer_sensitivity --model <model-directory> --corpus <parquet> --out <json>` with the pinned inputs. [Rankings and measurements](ranking.json) · [Per-token predictions](argmax.csv)
 
 ## Fresh-process confirmation and free-running output
 

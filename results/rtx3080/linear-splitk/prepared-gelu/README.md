@@ -31,7 +31,7 @@ Timed outputs passed absolute and relative checks against an FP64 linear referen
 
 ```sh
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_prepared_bias_bench --gelu --phase "$phase" \
+  python -m torch_gpu_optimization.linear.benchmarks.linear_prepared_bias_bench --gelu --phase "$phase" \
     --out "results/local/linear-prepared-gelu/run-$phase"
 done
 ```

@@ -7,7 +7,7 @@ The cuSPARSE controls call the native CSR SpMM API with zero-based int32 indices
 The suite records Graph time after setup, separately timed setup, numerical error against an FP64 reference and changed-input replay validation. In library rows, `bytes` is the external device workspace reported by the API. In Triton rows, it is the extra device plan storage. Both exclude the common CSR operands, dense input and output. The tile and residual counts describe the Triton plan.
 
 ```bash
-python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_suite --matrix-dir results/local/spmm-matrices \
+python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_suite --matrix-dir results/local/spmm-matrices \
   --out results/local/spmm-cusparse-suite \
   --fixtures mixed-k bcsstk17.tar.gz ca-GrQc.txt.gz email-Eu-core.txt.gz ca-HepTh.txt.gz wiki-Vote.txt.gz \
   --synthetic-shapes 1537x2048 4097x6144 8192x8192 --widths 64 67 128 --dtypes fp16 bf16 --seeds 1 2 3 \

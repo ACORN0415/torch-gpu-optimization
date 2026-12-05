@@ -16,7 +16,7 @@ The direct path matched batched_mm bitwise at all 51 recorded logits positions, 
 
 Nsight Systems recorded 768 indexed projections across the 16-token decode block (two projections per layer per step). Total CUDA calls fell from 9,472 in batched_mm to 8,320 in direct expert mode. Captures were made separately from unprofiled timing. The direct path is an opt-in inference specialization for single BF16 rows and the pinned Granite expert layout.
 
-Run `python -m torch_gpu_optimization.granite.granite_qkv_decode_bench --mode fused --layouts dynamic --prefixes 512 --check-steps 16 --fuse-projection --fuse-rope --fuse-rms-norm --fuse-residual-norm --interlayer fused --expert-backend batched_mm --direct-experts --paired-experts` with the pinned Granite checkpoint and WikiText corpus.
+Run `python -m torch_gpu_optimization.granite.benchmarks.granite_qkv_decode_bench --mode fused --layouts dynamic --prefixes 512 --check-steps 16 --fuse-projection --fuse-rope --fuse-rms-norm --fuse-residual-norm --interlayer fused --expert-backend batched_mm --direct-experts --paired-experts` with the pinned Granite checkpoint and WikiText corpus.
 
 [Fused expert gate/up and BF16 SwiGLU on the direct path](fused-swiglu/)
 

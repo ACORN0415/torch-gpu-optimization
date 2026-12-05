@@ -13,6 +13,6 @@ The paired latency reduction was 5.6%. Nsight Systems recorded 384 fused router 
 
 All 51 end-to-end BF16 logits comparisons matched bitwise. An untimed probe on the reference model supplied identical input scores to both selectors for 1,152 routing calls. Expert membership and corresponding BF16 probabilities matched in all calls. Order differed in 69 calls, and nine calls had a tie at the selected cutoff. Membership can differ on other tied inputs. The direct tests cover signed zero, padded expert counts and nonzero cutoff ties. [Routing comparison CSV](router-agreement.csv)
 
-Use the direct expert benchmark from the parent report with `--fuse-expert-gate --fuse-expert-down-weight --fuse-expert-sum --paired-experts --paired-router`. Add `--fuse-expert-router` for standalone profiling. Run `python -m torch_gpu_optimization.granite.granite_router_check` and `granite_router_model_check.py` for the direct tests and route probe.
+Use the direct expert benchmark from the parent report with `--fuse-expert-gate --fuse-expert-down-weight --fuse-expert-sum --paired-experts --paired-router`. Add `--fuse-expert-router` for standalone profiling. Run `python -m torch_gpu_optimization.granite.checks.granite_router_check` and `granite_router_model_check.py` for the direct tests and route probe.
 
 [Router projection fused into the same top-k and softmax kernel](fused-projection/)

@@ -25,7 +25,7 @@ A CPU-only feasibility check found zero qualifying windows on cage12, Wiki-Vote 
 PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/coverage/public-coverage.py
 for phase in 1 2 3; do
   for windows in 0 16 64 128 192 256; do
-    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-launch-sweep --clustered-windows "$windows" \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --window-launch-sweep --clustered-windows "$windows" \
       --value-dtype bf16 --phase "$phase" \
       --out "results/local/attention-window-coverage/windows-$windows-$phase"
   done

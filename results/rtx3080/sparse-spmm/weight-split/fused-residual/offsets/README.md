@@ -11,17 +11,17 @@ The layouts and address widths match exactly in eager and changed-input Graph re
 RTX 3080, driver 610.88, Nsight Systems 2025.5.2. PyTorch and Triton versions and the structured backend are recorded in the CSVs. Source commit `163a767`.
 
 ```sh
-python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_test
+python -m torch_gpu_optimization.sparse.weights.checks.sparse_weight_residual_test
 for size in 1024 4096; do
   for seed in 1 2 3; do
-    python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --confirm --compare-offsets --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --confirm --compare-offsets --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for width in 32 128; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none -o "wide-$width" \
-    python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --profile-width "$width" --profile-tile 8 64 2
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-width "$width" --profile-tile 8 64 2
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none -o "narrow-$width" \
-    python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --profile-width "$width" --profile-tile 8 64 2 --profile-narrow
+    python -m torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune --profile-width "$width" --profile-tile 8 64 2 --profile-narrow
 done
 ```
 

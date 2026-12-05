@@ -35,16 +35,16 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 export OMP_NUM_THREADS=2
 for seed in 1 2 3; do
   for width in 128 257 513; do
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
       --minimum 64 --tail-rows --width "$width" --seed "$seed" --out "k$width-seed-$seed.csv"
   done
-  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
+  python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
     --minimum 64 --tail-rows --width 257 --holdout --seed "$seed" --out "k257-holdout-seed-$seed.csv"
 done
 PYTHONPATH=src python results/rtx3080/sparse-sddmm/panel-local-keys/row-segments/check.py
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o k257-case4-row16-e4-w1 \
-  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
+  python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
     --minimum 64 --tail-rows --width 257 --case 4 --profile row16-e4-w1
 nsys stats --report cuda_gpu_kern_sum,cuda_gpu_trace --format csv k257-case4-row16-e4-w1.nsys-rep
 ```

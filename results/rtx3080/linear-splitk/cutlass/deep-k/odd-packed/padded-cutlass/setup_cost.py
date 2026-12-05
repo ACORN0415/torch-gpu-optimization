@@ -10,8 +10,8 @@ from time import perf_counter_ns
 
 import torch
 
-from torch_gpu_optimization.linear.cutlass_linear_compare_bench import CUTLASS_METHODS, DEEP_K_CUTLASS, Cutlass
-from torch_gpu_optimization.linear.linear_deep_odd_cutlass_bench import PaddedOperands, PREPARED_SPLITS, SHAPES
+from torch_gpu_optimization.linear.benchmarks.cutlass_linear_compare_bench import CUTLASS_METHODS, DEEP_K_CUTLASS, Cutlass
+from torch_gpu_optimization.linear.benchmarks.linear_deep_odd_cutlass_bench import PaddedOperands, PREPARED_SPLITS, SHAPES
 from torch_gpu_optimization.linear.linear_splitk import prepare_deep_splitk
 
 

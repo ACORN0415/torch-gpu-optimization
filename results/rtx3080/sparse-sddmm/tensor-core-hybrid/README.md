@@ -23,11 +23,11 @@ The CSVs record source commit `3ff43c1`. The subsequent commit `09f60a9` gives t
 
 ```sh
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_hybrid_bench --phase "$phase" --out "results/local/sddmm-hybrid/run-$phase"
+  python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_hybrid_bench --phase "$phase" --out "results/local/sddmm-hybrid/run-$phase"
 done
 for mode in hybrid triton-edge-bf16 torch-csr; do
   nsys profile --trace=cuda --capture-range=cudaProfilerApi --capture-range-end=stop \
     -o "results/local/sddmm-hybrid/$mode" \
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_hybrid_bench --profile "$mode" --out "results/local/sddmm-hybrid/run-$mode"
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_hybrid_bench --profile "$mode" --out "results/local/sddmm-hybrid/run-$mode"
 done
 ```

@@ -8,7 +8,7 @@ from torch_gpu_optimization.sparse.spmm.sparse_spmm_balance import make_spmm_wor
 from torch_gpu_optimization.sparse.spmm.sparse_spmm_empty_runs import (
     bind_empty_run_hybrid_spmm, make_empty_run_fill_plan,
 )
-from torch_gpu_optimization.sparse.spmm.sparse_spmm_empty_runs_bench import synthetic
+from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_empty_runs_bench import synthetic
 from torch_gpu_optimization.sparse.spmm.sparse_spmm_hybrid import (
     bind_hybrid_spmm, bucket_spmm_tile_k, make_spmm_tiles, pack_spmm_residual_rows,
     prepare_spmm_weights,

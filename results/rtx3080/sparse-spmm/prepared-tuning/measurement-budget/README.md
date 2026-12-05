@@ -40,7 +40,7 @@ git show 9f2ba2a:sparse_spmm_tune.py > /tmp/spmm-tune-reference.py
 for phase in 1 2 3; do
   for spec in 'bcsstk17.tar.gz 64' 'ca-GrQc.txt.gz 64' 'p2p-Gnutella31.txt.gz 32' 'ca-HepTh.txt.gz 64'; do
     read -r matrix width <<< "$spec"
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_tune_batch_bench --baseline /tmp/spmm-tune-reference.py \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_tune_batch_bench --baseline /tmp/spmm-tune-reference.py \
       --matrix "/path/to/matrices/$matrix" --width "$width" --phase "$phase" --out "${matrix%%.*}-w$width-$phase"
   done
 done

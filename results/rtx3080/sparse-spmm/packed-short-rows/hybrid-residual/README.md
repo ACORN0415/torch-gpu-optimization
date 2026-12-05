@@ -25,10 +25,10 @@ For bcsstk17, separate Nsight captures measured one kernel per call and reduced 
 ## Reproduce
 
 ```bash
-python -c 'from torch_gpu_optimization.sparse.spmm.sparse_tilespmm_compare_bench import check_packed_residual, check_packed_spmm; check_packed_residual(); check_packed_spmm()'
+python -c 'from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_tilespmm_compare_bench import check_packed_residual, check_packed_spmm; check_packed_residual(); check_packed_spmm()'
 for phase in 1 2 3; do
   for matrix in bcsstk17.tar.gz ca-GrQc.txt.gz ca-HepTh.txt.gz; do
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.sparse_tilespmm_compare_bench --packed-sweep --hybrid-packed-sweep \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_tilespmm_compare_bench --packed-sweep --hybrid-packed-sweep \
       --native /tmp/tilespmm/bin/tilespmm_fp16 --matrix "/path/to/matrices/$matrix" \
       --width 64 --phase "$phase" --out "matched-${matrix%%.*}-w64-$phase"
   done

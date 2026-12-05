@@ -23,7 +23,7 @@ For the FP16 ca-GrQc width-79 sample, Nsight Systems recorded 32 launches in eac
 The example uses the [source environment](../../../../../README.md#repository-layout).
 
 ```bash
-module=torch_gpu_optimization.sparse.spmm.sparse_spmm_launch_bind_bench
+module=torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_launch_bind_bench
 for dtype in fp16 bf16; do
   for matrix in ca-GrQc ca-HepTh wiki-Vote; do
     python -m "$module" --matrix "results/local/spmm-matrices/$matrix.txt.gz" \

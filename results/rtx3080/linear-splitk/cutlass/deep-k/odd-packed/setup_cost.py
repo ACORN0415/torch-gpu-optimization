@@ -5,7 +5,7 @@ import sys
 
 import torch
 
-from torch_gpu_optimization.linear.linear_deep_odd_bench import SHAPES
+from torch_gpu_optimization.linear.benchmarks.linear_deep_odd_bench import SHAPES
 from torch_gpu_optimization.linear.linear_splitk import prepare_deep_splitk
 
 

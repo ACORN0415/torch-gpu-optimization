@@ -12,13 +12,13 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_bias_mlp_bench --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_bias_mlp_bench --seed "$seed" --out "seed-$seed.csv"
 done
 for spec in torch:1 fused:1 fused:4; do
   mode=${spec%:*}
   splits=${spec#*:}
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$mode-$splits" python -m torch_gpu_optimization.linear.linear_bias_mlp_bench --profile "$mode" --profile-splits "$splits"
+    -o "$mode-$splits" python -m torch_gpu_optimization.linear.benchmarks.linear_bias_mlp_bench --profile "$mode" --profile-splits "$splits"
 done
 ```
 

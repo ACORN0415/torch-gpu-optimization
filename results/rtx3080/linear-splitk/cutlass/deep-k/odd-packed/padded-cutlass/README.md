@@ -40,7 +40,7 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, CUDA compiler 12.6.
 ```bash
 mkdir -p /tmp/odd-cutlass-results
 for seed in 1 2 3; do
-  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_deep_odd_cutlass_bench \
+  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.benchmarks.linear_deep_odd_cutlass_bench \
     --library /tmp/cutlass-linear.so --seed "$seed" --out "/tmp/odd-cutlass-results/seed-$seed.csv"
 done
 PYTHONPATH=src OMP_NUM_THREADS=2 python \

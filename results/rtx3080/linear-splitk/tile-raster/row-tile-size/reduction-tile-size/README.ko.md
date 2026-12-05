@@ -10,13 +10,13 @@ Nsight Systems로 설정마다 분할 수 1에서 32회 호출을 기록했다. 
 
 ```sh
 for seed in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_raster_bench --k-sweep --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --k-sweep --seed "$seed" --out "seed-$seed.csv"
 done
 for k in 32 64 128; do
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "aligned-k$k" python -m torch_gpu_optimization.linear.linear_raster_bench --profile 4 --profile-tile-m 64 --profile-tile-k "$k"
+    -o "aligned-k$k" python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --profile 4 --profile-tile-m 64 --profile-tile-k "$k"
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "odd-k$k" python -m torch_gpu_optimization.linear.linear_raster_bench --profile 4 --profile-tile-m 32 --profile-tile-k "$k" --profile-odd
+    -o "odd-k$k" python -m torch_gpu_optimization.linear.benchmarks.linear_raster_bench --profile 4 --profile-tile-m 32 --profile-tile-k "$k" --profile-odd
 done
 ```
 

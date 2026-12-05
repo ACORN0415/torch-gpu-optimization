@@ -12,7 +12,7 @@ Run from the repository root with the [source environment](../../../../README.md
 
 ```bash
 python results/rtx3080/sparse-sddmm/tile-tail-grid/check.py
-module=torch_gpu_optimization.sparse.sddmm.sparse_sddmm_tile_tail_bench
+module=torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_tile_tail_bench
 for dtype in fp16 bf16; do
   python -m "$module" --matrix-dir results/local/spmm-matrices \
     --fixtures mixed:1024 mixed:4096 irregular:4096 bcsstk17.tar.gz email-Eu-core.txt.gz \

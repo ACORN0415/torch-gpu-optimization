@@ -21,7 +21,7 @@ Nsight Systems recorded two kernels per selected split across 32 Graph replays p
 ```sh
 for phase in 1 2 3; do
   for matrix in email-Eu-core.txt.gz p2p-Gnutella31.txt.gz cage12.tar.gz; do
-    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --attention-split-sweep --attention-tile-sweep \
+    python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_bench --attention-split-sweep --attention-tile-sweep \
       --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
       --out "results/local/sddmm-attention-degree-split/$matrix-$phase"
   done

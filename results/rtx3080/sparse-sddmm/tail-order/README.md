@@ -25,10 +25,10 @@ The timed runs passed BF16 against an FP64 per-edge reference at absolute and re
 
 ```sh
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --tail-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --tail-sweep --phase "$phase" \
     --out "results/local/sddmm-tail-order/synthetic-$phase"
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --tail-sweep --matrix "$matrix" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --tail-sweep --matrix "$matrix" --phase "$phase" \
       --out "results/local/sddmm-tail-order/$matrix-$phase"
   done
 done

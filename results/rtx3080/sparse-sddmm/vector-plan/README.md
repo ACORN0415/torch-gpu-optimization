@@ -20,8 +20,8 @@ The public masks still produce no qualifying tiles. The improvement reduces wast
 For each checkout, run the existing benchmark with the same inputs and phase numbers:
 
 ```sh
-python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --phase 1 --out results/local/sddmm-vector-plan/synthetic-1
-python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --phase 1 --matrix cage12.tar.gz --out results/local/sddmm-vector-plan/cage12-1
+python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --phase 1 --out results/local/sddmm-vector-plan/synthetic-1
+python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --phase 1 --matrix cage12.tar.gz --out results/local/sddmm-vector-plan/cage12-1
 ```
 
 [Nsight Systems](profile/) recorded 32 synthetic RCM calls per checkout on a separate seed. Both launched one Tensor Core kernel per call, with the same 3.904 µs median duration.

@@ -26,8 +26,8 @@ Maximum SIMT absolute errors versus the rounded FP64 reference were 0.0009765625
 
 ```bash
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.linear.linear_gemv_split_bench --phase "$phase" --out "results/local/simt-gemv-split/run-$phase"
-  python -m torch_gpu_optimization.linear.linear_gemv_split_bench --holdout --phase "$phase" --out "results/local/simt-gemv-split/holdout-$phase"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_split_bench --phase "$phase" --out "results/local/simt-gemv-split/run-$phase"
+  python -m torch_gpu_optimization.linear.benchmarks.linear_gemv_split_bench --holdout --phase "$phase" --out "results/local/simt-gemv-split/holdout-$phase"
 done
 ```
 

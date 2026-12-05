@@ -24,11 +24,11 @@ Nsight Systems recorded one kernel per replay for both encodings, with 32 calls 
 ## Reproduce
 
 ```bash
-python -c 'from torch_gpu_optimization.sparse.spmm.sparse_spmm_compact_bench import check_compact_spmm; check_compact_spmm()'
+python -c 'from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_compact_bench import check_compact_spmm; check_compact_spmm()'
 for phase in 1 2 3; do
   for spec in 'bcsstk17.tar.gz 64 hybrid-packed-8' 'ca-GrQc.txt.gz 64 packed-4' 'p2p-Gnutella31.txt.gz 32 packed-16' 'wiki-Vote.txt.gz 32 csr-w1'; do
     read -r matrix width method <<< "$spec"
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_compact_bench --matrix "/path/to/matrices/$matrix" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_compact_bench --matrix "/path/to/matrices/$matrix" \
       --width "$width" --method "$method" --phase "$phase" --out "${matrix%%.*}-w$width-$phase"
   done
 done

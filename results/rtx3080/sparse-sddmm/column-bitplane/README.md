@@ -18,10 +18,10 @@ All tuned outputs passed against an FP64 reference. GPU tests covered max column
 
 ```sh
 for phase in 1 2 3; do
-  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --column-bit-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --column-bit-sweep --phase "$phase" \
     --out "results/local/sddmm-column-bitplane/synthetic-$phase"
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
-    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --column-bit-sweep --matrix "$matrix" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench --column-bit-sweep --matrix "$matrix" --phase "$phase" \
       --out "results/local/sddmm-column-bitplane/$matrix-$phase"
   done
 done

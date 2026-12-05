@@ -35,14 +35,14 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 ```bash
 for minimum in 64 128; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices \
       --minimum "$minimum" --seed "$seed" --out "min$minimum-seed-$seed.csv"
   done
 done
 PYTHONPATH=src python results/rtx3080/sparse-sddmm/panel-local-keys/check.py
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o panel-profile \
-  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices --minimum 64 --case 1 --profile panel
+  python -m torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_panel_bench --matrix-dir /path/to/matrices --minimum 64 --case 1 --profile panel
 ```
 
 [Threshold 64 seed 1](min64-seed-1.csv) · [Threshold 128 seed 1](min128-seed-1.csv)
