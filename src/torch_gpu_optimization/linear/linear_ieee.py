@@ -134,9 +134,18 @@ def prepare_linear_ieee(a, weight, *, split_k=512, out=None):
     packed_columns = triton.cdiv(n, 128)
     # The rowwise kernel needs enough CTAs per activation row to hide the
     # broadcast-load latency. Larger batches benefit from weight reuse.
-    single_row = (packed and m <= 2 and n >= 2048 and packed_columns * splits >= 128
-                  and weight.dtype != torch.float32 and torch.cuda.get_device_capability(a.device) == (8, 6))
-    bm, bn, bk, sum_block = 16, 32, 16, 128
+    sm86_packed = (packed and weight.dtype != torch.float32
+                   and torch.cuda.get_device_capability(a.device) == (8, 6))
+    single_row = sm86_packed and m <= 2 and n >= 2048 and packed_columns * splits >= 128
+    bm, bn, bk, warps, sum_block = 16, 32, 16, 4, 128
+    if sm86_packed and not single_row and m <= 64 and min(n, k) >= 1024 and split_k == 512:
+        wide = n >= 4096 or (m >= 32 and n >= 2048)
+        bn, warps = (128, 4) if wide else (32, 2)
+        # Keep the prior tail's zero FMAs. A final full 16-wide tile has
+        # no padding FMA to normalize a negative zero before reduction.
+        bk = 16 if k % 32 == 16 else 32
+        if n >= 4096 and k >= 4096 and m > 16:
+            bk, warps = 16, 2
     if single_row:
         rows, columns = packed_columns, m
     else:
@@ -154,7 +163,7 @@ def prepare_linear_ieee(a, weight, *, split_k=512, out=None):
         dot = partial(_ieee_packed_partials[grid], *inputs, split_k, 128, bk, flat, num_warps=4)
     else:
         dot = partial(_ieee_partials[grid], *inputs, bm, bn, bk, split_k, FLAT_GRID=flat,
-                      PACKED_WEIGHT=packed, num_warps=4, num_stages=1)
+                      PACKED_WEIGHT=packed, num_warps=warps, num_stages=1)
     reduce = partial(_sum_partials_in_order[sum_grid],
                      partials, out, m * n, splits, sum_block, num_warps=4) if splits > 1 else None
 
