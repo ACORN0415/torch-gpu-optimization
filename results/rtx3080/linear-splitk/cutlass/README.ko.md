@@ -38,3 +38,5 @@ M=16에서 Eager 호출 32회를 프로파일링했습니다. Triton Split-K의 
 [Stream-K 타일 높이와 부분합 생성 파이프라인 후속 실험](stream-tiles/README.ko.md)
 
 [넓은 출력 타일과 앞쪽 타일 그룹화를 적용한 마지막 구간 Split-K](tail-tiles/README.ko.md)
+
+[작은 M과 긴 K에서의 CUTLASS 비교](deep-k/README.ko.md)

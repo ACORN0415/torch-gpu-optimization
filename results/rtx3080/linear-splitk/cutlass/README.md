@@ -55,3 +55,5 @@ nsys stats --report cuda_gpu_kern_sum --format csv /tmp/cutlass-profile.nsys-rep
 [Stream-K tile height and producer pipeline follow-up](stream-tiles/)
 
 [Wider output tiles and grouped prefix for tail-only Split-K](tail-tiles/)
+
+[Small-M, deep-K comparison against CUTLASS](deep-k/)
