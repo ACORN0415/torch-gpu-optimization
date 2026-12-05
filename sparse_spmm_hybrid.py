@@ -8,7 +8,7 @@ import triton
 import triton.language as tl
 
 from linear_splitk import _storage_alias
-from sparse_spmm import _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
+from sparse_spmm import _CSR_COLUMN_DTYPES, _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
 from sparse_spmm_packed import _packed_short_channel
 
 
@@ -297,7 +297,8 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     """Multiply finite low-precision operands with FP32 output.
 
     Supply the unmodified plan prepared from these CSR indices. Columns
-    must be within the dense operand, and values follow CSR order. With a
+    may use int32, uint8 or uint16 and must index the dense operand.
+    Values follow CSR order. With a
     prepared plan, values and the prepared weights must represent the same
     fixed CSR values. Supplying residual_warps uses independent launches
     and warp counts for the two disjoint row groups. block_n controls
@@ -316,7 +317,7 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
         plan = packed_residual.tiles
     if (dense.ndim != 2 or values.shape != columns.shape or columns.ndim != 1
             or offsets.ndim != 1 or not offsets.numel() or not dense.is_cuda
-            or offsets.dtype != torch.int32 or columns.dtype != torch.int32
+            or offsets.dtype != torch.int32 or columns.dtype not in _CSR_COLUMN_DTYPES
             or dense.dtype not in (torch.float16, torch.bfloat16) or values.dtype != dense.dtype
             or dense.stride(1) != 1 or dense.stride(0) < dense.shape[1]
             or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values, *plan))

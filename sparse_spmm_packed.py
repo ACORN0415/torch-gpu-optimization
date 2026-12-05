@@ -7,7 +7,7 @@ import triton
 import triton.language as tl
 
 from linear_splitk import _storage_alias
-from sparse_spmm import _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
+from sparse_spmm import _CSR_COLUMN_DTYPES, _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
 
 
 class PackedSpMMRows(NamedTuple):
@@ -90,12 +90,13 @@ def packed_csr_spmm(offsets, columns, values, dense, plan, *, rows_per_cta=4, bl
                     num_warps=2, output_dtype=torch.float32, out=None):
     """Multiply with FP32 accumulation and a plan from the same CSR offsets.
 
-    Columns and plan contents are trusted. Refresh the plan if offsets change.
+    Columns may use int32, uint8 or uint16; IDs and plan contents are trusted.
+    Refresh the plan if offsets change.
     Optional out is a contiguous non-aliasing output tensor.
     """
     if (offsets.ndim != 1 or not offsets.numel() or columns.ndim != 1
             or columns.shape != values.shape or dense.ndim != 2 or not dense.is_cuda
-            or offsets.dtype != torch.int32 or columns.dtype != torch.int32
+            or offsets.dtype != torch.int32 or columns.dtype not in _CSR_COLUMN_DTYPES
             or values.dtype not in (torch.float32, torch.float16, torch.bfloat16)
             or dense.dtype not in (torch.float32, torch.float16, torch.bfloat16)
             or dense.stride(1) != 1 or dense.stride(0) < dense.shape[1]

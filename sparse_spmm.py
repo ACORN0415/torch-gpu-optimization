@@ -5,6 +5,9 @@ import triton
 import triton.language as tl
 
 
+_CSR_COLUMN_DTYPES = (torch.int32, torch.uint8, torch.uint16)
+
+
 @triton.jit
 def _spmm_epilogue(result, offset, RELU: tl.constexpr):
     adjusted = result + offset if offset is not None else result
@@ -115,7 +118,8 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
 
     Accumulate in FP32 and store in output_dtype. Segmented SpMM requires FP32 output.
 
-    Indices and offsets must satisfy CSR invariants. A segment plan must be
+    Columns may use int32, uint8 or uint16 and must satisfy CSR invariants.
+    Offsets are int32. A segment plan must be
     built for the same offsets and segment_size and refreshed if they change.
     An optional row_order is a CUDA int32 permutation of the output rows,
     used only for the unsegmented path. Each row must appear exactly once.
@@ -130,7 +134,7 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
     """
     if (offsets.ndim != 1 or columns.ndim != 1 or columns.shape != values.shape or dense.ndim != 2
             or not dense.is_cuda or offsets.numel() == 0 or (segments is None) != (segment_size == 0)
-            or offsets.dtype != torch.int32 or columns.dtype != torch.int32
+            or offsets.dtype != torch.int32 or columns.dtype not in _CSR_COLUMN_DTYPES
             or values.dtype != torch.float32 or dense.dtype not in (torch.float32, torch.bfloat16)
             or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values, dense))
             or (segments is not None and (segments.ndim != 2 or segments.shape[1] != 2
