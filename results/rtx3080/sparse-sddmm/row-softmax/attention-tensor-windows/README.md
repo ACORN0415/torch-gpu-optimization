@@ -54,3 +54,5 @@ done
 [Persistent plan cache and reuse](plan-cache/)
 
 [Direct BF16 output for hybrid attention](bf16-output/)
+
+[QK feature tiles in Tensor Core windows](qk-feature-tiles/)

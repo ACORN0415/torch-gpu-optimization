@@ -31,3 +31,5 @@ Nsight Systems에서 군집형 그래프를 32번 재생했을 때 두 경로 �
 - [계획을 묶어서 GPU로 전송](packed-upload/)
 - [지속형 계획 캐시](plan-cache/)
 - [하이브리드 attention의 BF16 직접 출력](bf16-output/README.ko.md)
+
+- [Tensor Core 윈도우의 QK 특성 타일](qk-feature-tiles/README.ko.md)
