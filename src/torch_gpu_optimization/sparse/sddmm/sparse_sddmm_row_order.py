@@ -37,12 +37,28 @@ def _panel_proxy(columns, order, minimum):
     return _PANEL_ROWS**2 * tiles + _SIMT_EDGE_WEIGHT * residual
 
 
-def _cluster_band(columns, degrees, signatures):
-    edges = np.concatenate(columns) // signatures
-    unique, compact = np.unique(edges, return_inverse=True)
-    bounds = np.r_[0, degrees.cumsum()]
+def _top_panel_sum(values):
+    if len(values) > _PANEL_ROWS:
+        values = np.partition(values, len(values) - _PANEL_ROWS)[-_PANEL_ROWS:]
+    return int(values.sum())
+
+
+def _can_improve(edge_count, tile_capacity, minimum, score):
+    tile_cost = _PANEL_ROWS**2
+    tail_cost = _SIMT_EDGE_WEIGHT * edge_count
+    if tile_capacity < minimum or tile_capacity * _SIMT_EDGE_WEIGHT <= tile_cost:
+        # Any eligible tile costs at least as much as its edges on the tail.
+        return score > tail_cost
+    # Relax every tile to maximum occupancy. The resulting cost decreases
+    # until all edges are covered, then increases by the cost of a tile.
+    tiles, residual = divmod(edge_count, tile_capacity)
+    lower_bound = tiles * tile_cost + min(residual * _SIMT_EDGE_WEIGHT, tile_cost)
+    return score > lower_bound
+
+
+def _cluster_band(compact, column_count, bounds, degrees):
     matrix = sparse.csr_matrix((np.ones(len(compact), dtype=np.int32), compact, bounds),
-                               shape=(len(columns), len(unique)))
+                               shape=(len(degrees), column_count))
     matrix.sum_duplicates()
     matrix.data[:] = 1
     intersection = (matrix @ matrix.T).toarray()
@@ -51,10 +67,10 @@ def _cluster_band(columns, degrees, signatures):
     similarity = np.divide(intersection, union, where=union > 0, out=np.zeros_like(intersection, dtype=np.float64))
     np.fill_diagonal(similarity, 0)
 
-    alive = np.ones(len(columns), dtype=bool)
-    order = np.empty(len(columns), dtype=np.int32)
+    alive = np.ones(len(degrees), dtype=bool)
+    order = np.empty(len(degrees), dtype=np.int32)
     for start in range(0, len(order), _PANEL_ROWS):
-        scores = np.zeros(len(columns), dtype=np.float64)
+        scores = np.zeros(len(degrees), dtype=np.float64)
         stop = min(start + _PANEL_ROWS, len(order))
         for position in range(start, stop):
             source = degrees if position == start else scores
@@ -114,12 +130,30 @@ def make_adaptive_sddmm_row_order(offsets, cols, shape, *, minimum=64, initial_o
         score = _panel_proxy(local, selected, minimum)
         baseline_proxy += score
         choice = 0
-        if len(band) > _PANEL_ROWS and degrees.any():
-            for variant, signature in enumerate((1, _COARSE_WIDTH), start=1):
-                clustered = _cluster_band(local, degrees, signature)
-                trial = _panel_proxy(local, clustered, minimum)
-                if trial < score:
-                    selected, score, choice = clustered, trial, variant
+        edges = int(degrees.sum())
+        # A full tile costs one unit per edge. Strict ties keep the current order.
+        if len(band) > _PANEL_ROWS and score > edges:
+            # A tile uses at most 16 rows and 16 distinct columns.
+            row_capacity = _top_panel_sum(np.minimum(degrees, _PANEL_ROWS))
+            if _can_improve(edges, row_capacity, minimum, score):
+                columns, compact, frequency = np.unique(np.concatenate(local), return_inverse=True, return_counts=True)
+                column_capacity = _top_panel_sum(np.minimum(frequency, _PANEL_ROWS))
+                tile_capacity = min(row_capacity, column_capacity)
+                if _can_improve(edges, tile_capacity, minimum, score):
+                    local_bounds = np.r_[0, degrees.cumsum()]
+                    for variant in (1, 2):
+                        if variant == 1:
+                            encoded, count = compact, len(columns)
+                        else:
+                            # Coarsen distinct columns before expanding to the original CSR edges.
+                            coarse, mapping = np.unique(columns // _COARSE_WIDTH, return_inverse=True)
+                            encoded, count = mapping[compact], len(coarse)
+                        clustered = _cluster_band(encoded, count, local_bounds, degrees)
+                        trial = _panel_proxy(local, clustered, minimum)
+                        if trial < score:
+                            selected, score, choice = clustered, trial, variant
+                        if not _can_improve(edges, tile_capacity, minimum, score):
+                            break
         result[start:start + len(band)] = band[selected]
         selected_proxy += score
         counts[choice] += 1

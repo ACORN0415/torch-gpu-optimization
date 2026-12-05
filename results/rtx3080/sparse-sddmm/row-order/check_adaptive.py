@@ -8,6 +8,7 @@ from unittest.mock import PropertyMock, patch
 
 import torch
 
+from torch_gpu_optimization.sparse.sddmm import sparse_sddmm_row_order
 from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_hybrid import (
     bind_sampled_dot_hybrid,
     make_hybrid_plan,
@@ -90,6 +91,22 @@ def check_planner():
     return offsets, cols, shape
 
 
+def check_pruning():
+    natural = torch.arange(64, dtype=torch.int32)
+    dense = [list(range(16)) for _ in range(64)]
+    disjoint = [list(range(row * 16, (row + 1) * 16)) for row in range(64)]
+    exact = [list(range(row % 4 * 16, (row % 4 + 1) * 16)) for row in range(64)]
+    with patch.object(sparse_sddmm_row_order, "_cluster_band", wraps=sparse_sddmm_row_order._cluster_band) as cluster:
+        for rows, expected in ((dense, 1024), (disjoint, 4096)):
+            result = make_adaptive_sddmm_row_order(*csr(rows), (64, 1024))
+            torch.testing.assert_close(result.row_order, natural)
+            assert result.baseline_bands == 1 and result.baseline_proxy == result.selected_proxy == expected
+        cluster.assert_not_called()
+        result = make_adaptive_sddmm_row_order(*csr(exact), (64, 64))
+        assert result.exact_bands == 1 and result.selected_proxy == 1024
+        cluster.assert_called_once()
+
+
 def features(rows, width, dtype, device, generator):
     values = torch.randint(-4, 5, (rows, width + 5), generator=generator).to(device=device, dtype=dtype) / 4
     return values[:, 2:-3]
@@ -139,6 +156,7 @@ def main():
     args = parser.parse_args()
     torch.set_num_threads(2)
     mask = check_planner()
+    check_pruning()
     if args.cpu_interpreter:
         with (patch.object(torch.Tensor, "is_cuda", new_callable=PropertyMock, return_value=True),
               patch.object(torch.cuda, "device", side_effect=lambda _: nullcontext())):
