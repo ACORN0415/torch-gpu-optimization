@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+74.9,4336148,384,11292.1,11265.0,10977,11712,132.5,void cutlass::Kernel2<cutlass_75_wmma_tensorop_bf16_s161616gemm_bf16_32x32_32x1_nn_align1>(T1::Params)
+25.1,1456358,128,11377.8,11392.0,11168,12480,138.3,_attention_window_mixed
