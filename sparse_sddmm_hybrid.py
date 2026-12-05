@@ -226,7 +226,8 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None):
             raise ValueError("Expected a key group schedule without a row group schedule")
         pairs = key_groups.tile_ids
     tile_count = plan.blocks.shape[0]
-    if pairs is not None and (pairs.ndim != 2 or pairs.shape[1] not in (2, 4)
+    if pairs is not None and (not isinstance(pairs, torch.Tensor) or pairs.ndim != 2
+                              or pairs.shape[1] not in (2, 4)
                               or not triton.cdiv(tile_count, pairs.shape[1]) <= pairs.shape[0] <= tile_count
                               or pairs.device != a.device or pairs.dtype != torch.int32
                               or not pairs.is_contiguous()):
