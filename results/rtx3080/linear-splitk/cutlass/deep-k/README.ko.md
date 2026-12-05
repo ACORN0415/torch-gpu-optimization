@@ -33,3 +33,5 @@
 [새 입력에서 검증한 Split-K 크기 기반 선택 규칙](shape-policy/README.ko.md)
 
 [홀수 행 간격에서 가중치 준비형 Split-K](odd-packed/README.ko.md)
+
+[FP16·BF16 부분합 생성 워프 수 비교](producer-warps/README.ko.md)

@@ -1,0 +1,17 @@
+trace,kernel,grid_x,grid_y,grid_z,threads_per_block,registers_per_thread,shared_bytes,local_bytes_per_thread,calls,median_us
+bf16-case-0-w2,_partial,8,31,1,64,80,10240,0,32,27.17
+bf16-case-0-w2,_reduce,3,1,1,128,56,512,0,32,2.304
+bf16-case-0-w4,_partial,8,31,1,128,64,10240,0,32,27.074
+bf16-case-0-w4,_reduce,3,1,1,128,56,512,0,32,2.304
+fp16-case-0-w1,_partial,8,31,1,32,158,10240,0,32,33.043
+fp16-case-0-w1,_reduce,3,1,1,128,56,512,0,32,2.304
+fp16-case-0-w2,_partial,8,31,1,64,80,10240,0,32,27.071
+fp16-case-0-w2,_reduce,3,1,1,128,56,512,0,32,2.304
+fp16-case-0-w4,_partial,8,31,1,128,64,10240,0,32,26.978
+fp16-case-0-w4,_reduce,3,1,1,128,56,512,0,32,2.304
+fp16-case-0-w8,_partial,8,31,1,256,40,10240,0,32,28.737
+fp16-case-0-w8,_reduce,3,1,1,128,56,512,0,32,2.304
+fp16-case-3-w2,_partial,33,8,1,64,80,10240,0,32,41.012
+fp16-case-3-w2,_reduce,49,1,1,128,38,512,0,32,1.696
+fp16-case-3-w4,_partial,33,8,1,128,64,10240,0,32,40.195
+fp16-case-3-w4,_reduce,49,1,1,128,38,512,0,32,1.6
