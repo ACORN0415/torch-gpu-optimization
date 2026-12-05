@@ -6,6 +6,8 @@ One GeForce RTX 4090 (Ada, compute capability 8.9, 24 GiB) on Linux, measured on
 
 The inputs are synthetic. Wall timings and CUDA Graph timings measure different execution paths. Peak allocated bytes refer to the PyTorch allocator as reported by each harness, so they do not include other processes' VRAM. The tile search compares the project kernels on this CUDA 12.6 environment using `--project-only`. The vLLM 0.34.0 / CUDA 13.2 setup used for the archived vLLM comparison was outside this run.
 
+[RTX 4090 IEEE linear and sparse follow-up](ieee-sparse-followup/) covers packed IEEE weights, hybrid SDDMM, and native SpMM comparisons.
+
 ## Histogram and grouped GEMM
 
 With 4,194,304 labels, the fixed Triton histogram wins on skewed inputs, while the fastest uniform-input implementation depends on the bin count. All four implementations agreed on the 18 tested inputs. Triton and fixed-range `histc` passed CUDA Graph replay after updating the input. `bincount` failed at a device-to-host copy. [Timings](histogram.csv) · [Correctness log](histogram.log)

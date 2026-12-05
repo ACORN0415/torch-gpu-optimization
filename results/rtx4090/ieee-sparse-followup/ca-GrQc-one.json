@@ -1,0 +1,46 @@
+{
+  "source_commit": "ad1323d3e98b5b177d5e721bb50e9559a2d77ba8",
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/sddmm/benchmarks/sparse_sddmm_row_order_bench.py": "42fbb19dfa61dd088a14ef3c6b31df82d772cd9a59155aa4d686ed39ce72a4fb",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_hybrid.py": "b6422046afc67f402ed3f0d6cf7d856e0a4e2c664f9ef0291d2236b2a26efa58",
+    "src/torch_gpu_optimization/sparse/sddmm/sparse_sddmm_row_order.py": "fe834ef4d39d55c0e9c4d8881238273b9ae64937ab543cb5aa0d7f5ff7256212"
+  },
+  "matrix_sha256": "a254442cdf5d684712578b630c2e0d7543518ab154ef2341cabb607572ce7230",
+  "bsmr_rows_sha256": null,
+  "adaptive": {
+    "adaptive-natural": {
+      "prepare_ms": 28.354229,
+      "baseline_bands": 410,
+      "exact_bands": 0,
+      "coarse_bands": 0,
+      "baseline_proxy": 115920,
+      "selected_proxy": 115920
+    },
+    "adaptive-rcm": {
+      "prepare_ms": 55.704646,
+      "baseline_bands": 391,
+      "exact_bands": 15,
+      "coarse_bands": 4,
+      "baseline_proxy": 97672,
+      "selected_proxy": 96104
+    }
+  },
+  "row_order_sha256": {
+    "rcm": "72fcdb49ac8ba5d19f4afa3c245a68cdbce1f527ff86c278e98589dafc5eca5d",
+    "adaptive-natural": "71a448b462cd72033648fdb24fcec0202340ae44c8648a50fcf93262dd3cf4fa",
+    "adaptive-rcm": "c90e94ca9b41772d48748c07389afb68482350f1217f8e0e511eee8e33794eb0"
+  },
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "minimum": 64,
+  "one_grid": true,
+  "alpha": 0.3,
+  "order_seed": 719,
+  "rounds": 9,
+  "calls": 16,
+  "preparations": 3,
+  "driver": [
+    "560.28.03"
+  ]
+}
