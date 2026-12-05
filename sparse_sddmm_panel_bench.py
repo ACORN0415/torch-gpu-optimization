@@ -136,6 +136,7 @@ def main():
                 "panel": dict(panel_columns=True),
                 "row-rcm-panel": dict(row_order=row_order, panel_columns=True),
             }
+        tail_mask = None
         for kind, opts in options.items():
             launches = (
                 {name: launch for name, (plan_kind, launch) in launch_methods.items() if plan_kind == kind}
@@ -153,6 +154,9 @@ def main():
             info = (len(plan.blocks), len(plan.tail_cols), plan.nbytes,
                     plan_ms + (reorder_ms if "rcm" in kind else 0), index_bytes)
             gpu_plan = plan.to("cuda")
+            if args.tail_features and plan.blocks.numel():
+                tail_mask = torch.zeros(plan.nnz, dtype=torch.bool, device=a.device)
+                tail_mask[gpu_plan.destinations.long()] = True
             for method, launch in launches.items():
                 plan_info[method] = info
                 calls[method] = partial(sampled_dot_hybrid, a, b, gpu_plan, **launch)
@@ -165,16 +169,35 @@ def main():
 
         expected = reference(a, b, row_ids_gpu, cols_gpu)
         graphs, outputs, errors = {}, {}, {}
+        dense_baseline = None
+        dense_mask = ~tail_mask if tail_mask is not None else None
+
+        def check_output(actual, expected, method, *, replay=False):
+            nonlocal dense_baseline
+            if tail_mask is None or method not in FEATURE_METHODS:
+                torch.testing.assert_close(actual, expected, atol=3e-5, rtol=2e-5)
+                return
+            torch.testing.assert_close(actual[tail_mask], expected[tail_mask], atol=3e-5, rtol=2e-5)
+            # A long Tensor Core accumulation can round differently from FP64.
+            # Its output must also agree exactly across all tail settings.
+            dense = actual[dense_mask]
+            torch.testing.assert_close(dense, expected[dense_mask],
+                                       atol=6e-5 if args.width > 512 else 3e-5, rtol=2e-5)
+            if dense_baseline is None:
+                dense_baseline = dense
+            else:
+                torch.testing.assert_close(dense, -dense_baseline if replay else dense_baseline, atol=0, rtol=0)
+
         for method, run in calls.items():
             actual = run()
-            torch.testing.assert_close(actual, expected, atol=3e-5, rtol=2e-5)
+            check_output(actual, expected, method)
             errors[method] = (actual - expected).abs().max().item()
             graphs[method], outputs[method] = capture(lambda: repeat(run, CALLS))
         a.neg_()
         for method, graph in graphs.items():
             outputs[method].fill_(float("nan"))
             graph.replay()
-            torch.testing.assert_close(outputs[method], -expected, atol=3e-5, rtol=2e-5)
+            check_output(outputs[method], -expected, method, replay=True)
         torch.cuda.synchronize()
         names = list(calls)
         samples = {method: [] for method in names}
