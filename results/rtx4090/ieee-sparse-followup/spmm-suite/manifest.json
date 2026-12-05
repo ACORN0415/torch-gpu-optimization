@@ -1,0 +1,58 @@
+{
+  "source_commit": "ad1323d3e98b5b177d5e721bb50e9559a2d77ba8",
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/spmm/benchmarks/sparse_spmm_suite.py": "db627500fe4f65c99e74be40f2ee6c7a68fd76af7a93bc34b0914b40e386eb83",
+    "src/torch_gpu_optimization/sparse/spmm/benchmarks/sparse_spmm_k_bucket_bench.py": "c280449e652fc86d161c79027d422bccdeaa2346212c9956be1f4d1e01a317ba",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_hybrid.py": "4d72e3c03f4225b7177c1c70264b0c1a1cb328c2477456282d715af4804884a2",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_balance.py": "10c2d79070471748d0fd00cea12c9d26b2d7d25e91a16543e4b2c058b3bc3597",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm.py": "982068fc824ef910f98aebf2a90520e95c6972892c5e0ad707cf7fd786d9ecc7",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_packed.py": "3c654c7b1af721f1a31e1f41b33a833fdfcc38d9a8c0b9c58e3aa30c49d7a891",
+    "src/torch_gpu_optimization/sparse/spmm/benchmarks/sparse_spmm_locality_bench.py": "e404215feb9ad7bb1a1b6d2b147666d7fa87ced26128724a5ff17d894b71324b",
+    "src/torch_gpu_optimization/linear/benchmarks/linear_gemv_reducer_bench.py": "c8244c17d85f878184850d5fbb2defb370ea6b7e7be053c242ffcd34f95a9849",
+    "src/torch_gpu_optimization/sparse/weights/benchmarks/sparse_weight_residual_tune.py": "d98921c1497f89a3dc8f9d53605fab14328ed9739611f08d605e61782e4d6fa8",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_cusparse.py": "59fed48c7f0ebc03704e8af7ebdfdf50798fcefede011a86d9edd814a5660698"
+  },
+  "gpu": [
+    "NVIDIA GeForce RTX 4090, 560.28.03"
+  ],
+  "matrix_inputs": {
+    "bcsstk17.tar.gz": "70657d5cab62f2947e861842013aff43e380bd37205701978016e30412d054e6",
+    "ca-GrQc.txt.gz": "a254442cdf5d684712578b630c2e0d7543518ab154ef2341cabb607572ce7230",
+    "wiki-Vote.txt.gz": "7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc"
+  },
+  "fixtures": [
+    "mixed-k",
+    "bcsstk17.tar.gz",
+    "ca-GrQc.txt.gz",
+    "wiki-Vote.txt.gz"
+  ],
+  "widths": [
+    67,
+    128
+  ],
+  "dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "synthetic_shapes": [
+    [
+      1537,
+      2048
+    ]
+  ],
+  "methods": [
+    "bucket-gather-w4-n64",
+    "bucket-prepared-w2-n64",
+    "csr",
+    "cusparse-alg2",
+    "cusparse-alg3",
+    "cusparse-alg3-prepared"
+  ],
+  "cusparse_version": 12504,
+  "torch_version": "2.14.1+cu126"
+}

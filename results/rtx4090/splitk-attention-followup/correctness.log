@@ -1,0 +1,6 @@
+Tail Split-K padded/compact, grouped prefix, odd axes, and Graph replay passed
+Stream-K boundaries, wide tiles, full-K, grid cap and Graph replay passed
+Split-K, tail and Stream-K edge checks passed
+Tensor Core QK tiles and SIMT tail pass odd-width reference and Graph checks
+Hybrid BF16 output, empty rows, oversized fallback and changed-input replay passed
+Hybrid window and direct BF16 output edge checks passed

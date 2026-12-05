@@ -1,0 +1,84 @@
+{
+  "author_commit": "bf7348d0ba64b7b1eee8ac014a0ca4162b1d7717",
+  "harness_sha256": "dc3665b1f05b9f5699dfdc7648c4d65f34cd8863a95980650f590800b99d0752",
+  "preprocessor_sha256": "fe7aa77380a1d2bf888274ba47b7915eff9fc60af3ffd18e013b77ff05eb93ce",
+  "driver_sha256": "0e321eab5de4e12949c909e10c4fbca57b3dca91c3148992a068a761dd276dc2",
+  "driver": [
+    "NVIDIA GeForce RTX 4090, 560.28.03"
+  ],
+  "row_block": 8,
+  "column_width": "auto",
+  "threshold": 0.8,
+  "iterations": 1,
+  "balance_size": 16,
+  "fixtures": {
+    "bcsstk17.tar.gz": {
+      "original_shape": [
+        10974,
+        10974
+      ],
+      "shape": [
+        10976,
+        10974
+      ],
+      "nnz": 428650,
+      "source_sha256": "70657d5cab62f2947e861842013aff43e380bd37205701978016e30412d054e6",
+      "canonical_sha256": "136d23ba4ef15146220e3634cff060242b9918437fe0a597c5ed54c4f4a0d11b",
+      "blocks": 11987,
+      "packed_sha256": "f2904250f79c622cb1b042b1b457365d64dea493c8d784384066010d2bdf2303",
+      "preprocess_wall_ms": 615.247162,
+      "author_preprocess_ms": 76.161
+    },
+    "email-Eu-core.txt.gz": {
+      "original_shape": [
+        1005,
+        1005
+      ],
+      "shape": [
+        1008,
+        1005
+      ],
+      "nnz": 25571,
+      "source_sha256": "4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f",
+      "canonical_sha256": "384e7ecd2fb60f6a9cf139fd57143ac0938324aecadc792d09fae15998a6ef04",
+      "blocks": 1796,
+      "packed_sha256": "67c6d4ebea3cf20115955de03733033dbc2fe2b4024b9e06c1d4349cddf72985",
+      "preprocess_wall_ms": 214.162168,
+      "author_preprocess_ms": 11.158
+    },
+    "wiki-Vote.txt.gz": {
+      "original_shape": [
+        8298,
+        8298
+      ],
+      "shape": [
+        8304,
+        8298
+      ],
+      "nnz": 103689,
+      "source_sha256": "7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc",
+      "canonical_sha256": "55813d76ebde346e4f25e3861752dadb47698a383c439a50c0af3b17d4eaf4e9",
+      "blocks": 9200,
+      "packed_sha256": "135b09d02f48ca55de9ec7e26ccfe0b4faf045f63c3543ba71adec02ed7cd9f0",
+      "preprocess_wall_ms": 565.568875,
+      "author_preprocess_ms": 160.011
+    },
+    "cage12.tar.gz": {
+      "original_shape": [
+        130228,
+        130228
+      ],
+      "shape": [
+        130232,
+        130228
+      ],
+      "nnz": 2032536,
+      "source_sha256": "43c457b54e7f3a431099911bf64f3dd108df9e9936e4f7d887e0f85e8a2bd012",
+      "canonical_sha256": "740bac9b6474c98834902d940e442f18ec1002f0aa4da8a4666d12a510059841",
+      "blocks": 213677,
+      "packed_sha256": "d119c9353ed937f0bc20e33b7deb9ef892c50ff586c820446c5ade0e9e7fb4cc",
+      "preprocess_wall_ms": 5833.071378,
+      "author_preprocess_ms": 610.635
+    }
+  }
+}

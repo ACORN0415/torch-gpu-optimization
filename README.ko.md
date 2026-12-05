@@ -353,11 +353,17 @@ bash scripts/granite/validate_moe.sh results/local/granite-input results/local/g
 
 ## 희소 행렬 실험
 
+[RTX 4090 Split-K·희소 어텐션 후속 검증](results/rtx4090/splitk-attention-followup/README.ko.md)에서 CUTLASS와 Triton을 비교하고 BF16 직접 출력과 QK 타일을 측정했습니다.
+
 - [RTX 3080 FP32 CSR SpMM](results/rtx3080/sparse-spmm/README.ko.md)에서 행별 처리와 긴 행 분할을 PyTorch CUDA CSR과 비교했습니다.
 - [RTX 3080 FP32 SDDMM](results/rtx3080/sparse-sddmm/README.ko.md)에서 샘플 내적 융합, CSR 오프셋 직접 사용, 타일별 인덱스 방식의 속도와 메모리를 비교했습니다.
+
+[RTX 4090 선형·희소 연산 검증](results/rtx4090/runtime-coverage/)에서는 bias를 포함한 MLP, Split-K, dense INT8, residual RMSNorm, CSR SpMM, SDDMM, 희소 어텐션을 실측했습니다.
 
 ## GEMM·GEMV 실험
 
 [RTX 3080 GEMM·GEMV 한국어 결과](results/rtx3080/linear-splitk/README.ko.md)에서 타일 크기, 행 간격, MLP 융합, Split-K 작업공간과 분할 스케줄 비교를 볼 수 있습니다.
 
 [고정 순서 FP32 Linear](results/rtx3080/linear-ieee/README.ko.md)에서 저정밀 가중치를 레지스터에서 FP32로 변환하는 경로의 속도와 메모리를 비교했습니다.
+
+[RTX 4090 IEEE Linear·희소 연산 후속 검증](results/rtx4090/ieee-sparse-followup/README.ko.md)에서 packed weight, hybrid SDDMM, SpMM을 실측했습니다.

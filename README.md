@@ -356,9 +356,14 @@ The [RTX 3080 Granite prefill tile study](results/rtx3080/granite-moe/prefill-ti
 
 ## Sparse matrix experiments
 
+[RTX 4090 Split-K and hybrid attention follow-up](results/rtx4090/splitk-attention-followup/) compares native CUTLASS, Triton partition scheduling, direct BF16 output and QK feature tiles.
+
 - [FP32 CSR SpMM on RTX 3080](results/rtx3080/sparse-spmm/) compares row scheduling and splitting with PyTorch CUDA CSR.
 - [FP32 SDDMM on RTX 3080](results/rtx3080/sparse-sddmm/) compares fused sampled dots, direct CSR offsets and compact tile plans.
 - [FP16 and BF16 Split-K linear on RTX 3080](results/rtx3080/linear-splitk/) compares small-batch GEMM against PyTorch.
 - [Fixed-order FP32 linear with register upcast](results/rtx3080/linear-ieee/) measures a low-precision weight path with fixed IEEE reduction.
+- [RTX 4090 IEEE linear and sparse follow-up](results/rtx4090/ieee-sparse-followup/) covers packed weights, hybrid SDDMM and SpMM library comparisons.
 
 - [Prepared batched residual RMSNorm on RTX 3080](results/rtx3080/residual-rms-norm/) compares the Granite rounding contract with eager and compiled PyTorch.
+
+[RTX 4090 linear and sparse validation](results/rtx4090/runtime-coverage/) includes biased MLP, Split-K, dense INT8, residual RMSNorm, CSR SpMM, SDDMM, and sparse attention.

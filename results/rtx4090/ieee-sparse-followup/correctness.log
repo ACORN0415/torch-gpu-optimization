@@ -1,0 +1,5 @@
+Ten packed and row-major replay cases, flattened grids, and empty, signed-zero and negative views passed
+Six dtype/width cases passed exact CSR outputs, output guards and changed-input graph replay
+24 GPU case/dtype/width inputs passed exact FP64, three launch modes, and changed-input graph replay
+24 one-grid SDDMM cases passed exact FP64, output guards and bound replay on a side stream
+24 FP16/BF16 fixed-launch cases passed exact FP64, stride guards and alternate-stream graph replay
