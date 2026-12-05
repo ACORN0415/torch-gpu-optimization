@@ -44,3 +44,5 @@ For seed 1 at 4096², the random split needs 27.02 MiB of weight storage versus 
 In the 4096², RHS-32 Nsight captures, dense and native 2:4 each launch one kernel per call, full CSR launches four, and the random split launches six. The residual CSR kernel occupies 76.5% of the split path's summed CUDA kernel time, with a 191.35 µs median. The split's sparse tensor-core kernel takes 47.85 µs and the final add takes 2.47 µs. The residual kernel is the primary target for reducing split latency.
 
 Across the sweep the maximum relative L2 errors were 0.000068 for dense, 0.001426 for CSR, 0.000384 for the split and 0.000049 for native 2:4. These synthetic measurements cover FP16 matrix multiplication on fixed inputs.
+
+[Fused residual with compact column indices](fused-residual/)
