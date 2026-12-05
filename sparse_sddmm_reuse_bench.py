@@ -9,7 +9,7 @@ from time import perf_counter
 import torch
 import triton
 
-from sparse_sddmm_hybrid import (make_column_groups, make_hybrid_plan, make_row_pairs,
+from sparse_sddmm_hybrid import (compact_tile_mapping, make_column_groups, make_hybrid_plan, make_row_pairs,
                                  sampled_dot_hybrid)
 from sparse_weight_residual_tune import capture, measure
 
@@ -32,15 +32,17 @@ def make_mask(size, pattern, seed):
             else:
                 stop = min(start + 16, groups) if block - start < 3 else start
                 active = torch.arange(start, stop)
-        elif pattern == "band":
+        elif pattern in ("band", "partial-tiles"):
             active = (torch.arange(min(8, groups)) + block - 4) % groups
         else:
             degree = (1, 3, 6, 8)[block % 4] if pattern == "uneven" else 5
             active = torch.randperm(groups, generator=rng)[:min(degree, groups)]
         keys = (active[:, None] * 16 + torch.arange(16)).flatten()
         keys = keys[keys < size]
-        for _ in range(min(16, size - block * 16)):
+        for lane in range(min(16, size - block * 16)):
             cols = keys
+            if pattern == "partial-tiles":
+                cols = cols[((cols // 16) % 2 == 0) | ((cols + lane) % 4 != 0)]
             if pattern in ("mixed", "uneven"):
                 cols = torch.cat((keys, torch.randint(size, (8,), generator=rng)))
             cols = cols.unique(sorted=True).int()
@@ -132,6 +134,28 @@ def check_edges():
                 graph.replay()
                 torch.testing.assert_close(out, -expected, atol=4e-5, rtol=4e-5)
                 b.neg_()
+    offsets, cols = make_mask(131, "partial-tiles", 9)
+    rows = torch.arange(131).repeat_interleave(offsets.diff()).cuda()
+    for permuted in (False, True):
+        order = torch.arange(130, -1, -1, dtype=torch.int32) if permuted else None
+        cpu = make_hybrid_plan(offsets, cols, (131, 131), row_order=order, col_order=order)
+        compact_cpu = compact_tile_mapping(cpu)
+        if permuted:
+            assert compact_cpu is cpu
+        else:
+            assert compact_cpu.map_offsets is not None
+            assert (compact_cpu.map_offsets < 0).any() and (compact_cpu.map_offsets >= 0).any()
+        compact = compact_cpu.to("cuda")
+        pairs = make_row_pairs(cpu, max_tiles=4).cuda()
+        keys = make_column_groups(cpu, max_tiles=4).to("cuda")
+        for dtype in (torch.float16, torch.bfloat16):
+            a, b = (torch.randn(131, 73, device="cuda", dtype=dtype) for _ in range(2))
+            expected = reference(a, b, rows, cols.cuda())
+            for options in ({}, {"pairs": pairs}, {"key_groups": keys},
+                            {"key_groups": keys, "key_row_major": True}):
+                torch.testing.assert_close(sampled_dot_hybrid(a, b, compact, **options), expected,
+                                           atol=4e-5, rtol=4e-5)
+
 
 
 @torch.inference_mode()
@@ -140,10 +164,12 @@ def main():
     parser.add_argument("--out")
     parser.add_argument("--size", type=int, default=4096)
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--profile", choices=("independent", "paired", "quad", "key-quad", "key-row-major"))
+    parser.add_argument("--profile", choices=("independent", "paired", "quad", "key-quad", "key-row-major",
+                                              "compact-independent", "compact-quad", "compact-key-row-major"))
     parser.add_argument("--quads", action="store_true")
     parser.add_argument("--columns", action="store_true")
-    patterns = ("band", "key-stripe", "query-stripe", "key-rectangle", "query-rectangle")
+    parser.add_argument("--compact-maps", action="store_true")
+    patterns = ("band", "key-stripe", "query-stripe", "key-rectangle", "query-rectangle", "partial-tiles")
     parser.add_argument("--profile-pattern", choices=patterns, default="band")
     parser.add_argument("--patterns", nargs="+", choices=(*patterns, "mixed", "uneven", "singleton"))
     args = parser.parse_args()
@@ -169,10 +195,19 @@ def main():
         cpu_pairs = make_row_pairs(cpu_plan)
         pair_build_us = (perf_counter() - start) * 1e6
         plan = cpu_plan.to("cuda")
+        compact = None
+        if args.compact_maps or (args.profile and args.profile.startswith("compact-")):
+            start = perf_counter()
+            compact_cpu = compact_tile_mapping(cpu_plan)
+            compact_build_us = (perf_counter() - start) * 1e6
+            compact = compact_cpu.to("cuda")
+            compact_tiles = (int((compact_cpu.map_offsets < 0).sum())
+                             if compact_cpu.map_offsets is not None else
+                             compact_cpu.blocks.shape[0] if compact_cpu.mapping.shape[1] == 16 else 0)
         pairs = cpu_pairs.cuda()
         combined = (cpu_pairs[:, 1] >= 0).sum().item()
         quads = None
-        if args.quads or args.columns or args.profile == "quad":
+        if args.quads or args.columns or args.compact_maps or args.profile in ("quad", "compact-quad"):
             start = perf_counter()
             cpu_quads = make_row_pairs(cpu_plan, max_tiles=4)
             quad_build_us = (perf_counter() - start) * 1e6
@@ -180,7 +215,7 @@ def main():
             quad_count = (cpu_quads[:, 2] >= 0).sum().item()
             quad_pairs = (cpu_quads[:, 1] >= 0).sum().item() - quad_count
         key_groups = None
-        if args.columns or args.profile in ("key-quad", "key-row-major"):
+        if args.columns or args.compact_maps or args.profile in ("key-quad", "key-row-major", "compact-key-row-major"):
             start = perf_counter()
             cpu_key_groups = make_column_groups(cpu_plan, max_tiles=4)
             key_build_us = (perf_counter() - start) * 1e6
@@ -202,6 +237,13 @@ def main():
                 methods["key-quad"] = lambda: sampled_dot_hybrid(a, b, plan, key_groups=key_groups)
                 methods["key-row-major"] = lambda: sampled_dot_hybrid(a, b, plan, key_groups=key_groups,
                                                                      key_row_major=True)
+            if compact is not None:
+                methods["compact-independent"] = lambda: sampled_dot_hybrid(a, b, compact)
+                if quads is not None:
+                    methods["compact-quad"] = lambda: sampled_dot_hybrid(a, b, compact, pairs=quads)
+                if key_groups is not None:
+                    methods["compact-key-row-major"] = lambda: sampled_dot_hybrid(
+                        a, b, compact, key_groups=key_groups, key_row_major=True)
             if args.profile:
                 fn = methods[args.profile]
                 fn()
@@ -225,6 +267,10 @@ def main():
                 torch.testing.assert_close(out, -expected, atol=4e-5, rtol=4e-5)
                 for _ in range(10):
                     graph.replay()
+            for name, (_, out) in runners.items():
+                if name.startswith("compact-"):
+                    control = runners[name.removeprefix("compact-")][1]
+                    torch.testing.assert_close(out, control, atol=0, rtol=0)
             timings = {name: [] for name in methods}
             names = list(methods)
             for _ in range(7):
@@ -238,10 +284,16 @@ def main():
                 schedules["key-quad"] = (key_groups.tile_ids, key_build_us, key_pairs, key_quads)
                 schedules["key-row-major"] = schedules["key-quad"]
             for name in methods:
-                schedule, build_us, num_pairs, num_quads = schedules[name]
+                compressed = name.startswith("compact-")
+                schedule, build_us, num_pairs, num_quads = schedules[name.removeprefix("compact-")]
+                result_plan = compact if compressed else plan
                 row_data.append(dict(size=args.size, seed=args.seed, pattern=pattern, width=width,
                                      method=name, samples=cols.numel(), tiles=plan.blocks.shape[0],
-                                     pairs=num_pairs, tail=plan.tail_rows.numel(), plan_bytes=plan.nbytes,
+                                     pairs=num_pairs, tail=plan.tail_rows.numel(), plan_bytes=result_plan.nbytes,
+                                     map_bytes=(result_plan.mapping.nbytes +
+                                                (result_plan.map_offsets.nbytes if result_plan.map_offsets is not None else 0)),
+                                     compact_tiles=compact_tiles if compressed else 0,
+                                     compact_build_us=compact_build_us if compressed else 0,
                                      quads=num_quads,
                                      schedule_programs=schedule.shape[0] if schedule is not None else plan.blocks.shape[0],
                                      pair_bytes=schedule.nbytes if schedule is not None else 0,

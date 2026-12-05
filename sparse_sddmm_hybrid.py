@@ -20,13 +20,14 @@ class TilePlan(NamedTuple):
     destinations: torch.Tensor
     row_order: torch.Tensor
     col_order: torch.Tensor
+    map_offsets: torch.Tensor | None = None
 
     def to(self, device):
-        return TilePlan(self.shape, self.nnz, *(tensor.to(device) for tensor in self[2:]))
+        return TilePlan(self.shape, self.nnz, *(tensor.to(device) if tensor is not None else None for tensor in self[2:]))
 
     @property
     def nbytes(self):
-        return sum(t.numel() * t.element_size() for t in self[2:])
+        return sum(t.numel() * t.element_size() for t in self[2:] if t is not None)
 
 
 def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_order=None, tail_order="tile"):
@@ -95,6 +96,32 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_o
                     col_order.contiguous().clone() if col_order is not None else empty)
 
 
+def compact_tile_mapping(plan):
+    """Replace affine CSR destination rows with 16 bases per full tile."""
+    if plan.mapping.device.type != "cpu" or plan.map_offsets is not None or plan.mapping.ndim != 2:
+        raise ValueError("Expected an uncompressed CPU tile plan")
+    if plan.mapping.shape[1] != 256:
+        raise ValueError("Expected 256 CSR destinations per tile")
+    if not plan.mapping.numel():
+        return plan
+    mapping = plan.mapping.numpy().reshape(-1, 16, 16)
+    bases = mapping[:, :, 0]
+    affine = (bases >= 0).all(axis=1) & (np.diff(mapping.astype(np.int64), axis=2) == 1).all(axis=(1, 2))
+    if affine.all():
+        return plan._replace(mapping=torch.from_numpy(np.ascontiguousarray(bases)))
+    saved_bytes = (256 - 16) * mapping.itemsize * np.count_nonzero(affine)
+    offset_bytes = len(mapping) * np.dtype(np.int64).itemsize
+    if saved_bytes <= offset_bytes:
+        return plan
+    lengths = np.where(affine, 16, 256)
+    starts = np.cumsum(lengths, dtype=np.int64) - lengths
+    entries = np.empty(int(starts[-1] + lengths[-1]), dtype=np.int32)
+    entries[(starts[affine, None] + np.arange(16)).ravel()] = bases[affine].ravel()
+    entries[(starts[~affine, None] + np.arange(256)).ravel()] = mapping[~affine].ravel()
+    encoded = np.where(affine, -starts - 1, starts)
+    return plan._replace(mapping=torch.from_numpy(entries), map_offsets=torch.from_numpy(encoded))
+
+
 def make_row_pairs(plan, *, max_tiles=2):
     """Group tiles sharing a query block, padding 1/2/4-tile entries with -1."""
     return _make_tile_groups(plan, max_tiles, axis=0)
@@ -131,9 +158,23 @@ def _make_tile_groups(plan, max_tiles, axis):
 
 
 @triton.jit
-def _compute_tile(a, b, blocks, mapping, out, first, second, third, fourth,
+def _tile_destinations(mapping, offsets, tile, row_lane, col_lane, MAP_KIND: tl.constexpr):
+    if MAP_KIND == 2:
+        return tl.load(mapping + tile * 16 + row_lane) + col_lane
+    elif MAP_KIND == 1:
+        code = tl.load(offsets + tile)
+        compact = code < 0
+        base = tl.load(mapping - code - 1 + row_lane, compact, 0)
+        explicit = tl.load(mapping + code + row_lane * 16 + col_lane, ~compact, -1)
+        return tl.where(compact, base + col_lane, explicit)
+    else:
+        return tl.load(mapping + tile * 256 + row_lane * 16 + col_lane)
+
+
+@triton.jit
+def _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, third, fourth,
                   M: tl.constexpr, N: tl.constexpr, K: tl.constexpr, BN: tl.constexpr,
-                  row_order, col_order, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr):
+                  row_order, col_order, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr, MAP_KIND: tl.constexpr):
     axis = tl.arange(0, 16)
     col_lane = tl.arange(0, BN)
     first_axis: tl.constexpr = 1 if KEY_GROUP else 0
@@ -167,37 +208,38 @@ def _compute_tile(a, b, blocks, mapping, out, first, second, third, fourth,
         else:
             acc = tl.dot(x, tl.trans(y), acc)
     if KEY_ROW_MAJOR:
-        slot = (col_lane[:, None] % 16) * 16 + axis[None, :]
-        dest = tl.load(mapping + tiles[:, None] * 256 + slot) if BN > 16 else tl.load(mapping + tiles * 256 + slot)
+        tile_ids = tiles[:, None] if BN > 16 else tiles
+        dest = _tile_destinations(mapping, map_offsets, tile_ids, col_lane[:, None] % 16,
+                                  axis[None, :], MAP_KIND)
+    elif KEY_GROUP:
+        dest = _tile_destinations(mapping, map_offsets, tiles, col_lane[None, :] % 16,
+                                  axis[:, None], MAP_KIND)
     else:
-        if KEY_GROUP:
-            slot = (col_lane[None, :] % 16) * 16 + axis[:, None]
-        else:
-            slot = axis[:, None] * 16 + col_lane[None, :] % 16
-        dest = tl.load(mapping + tiles * 256 + slot)
+        dest = _tile_destinations(mapping, map_offsets, tiles, axis[:, None],
+                                  col_lane[None, :] % 16, MAP_KIND)
     tl.store(out + dest, acc, dest >= 0)
 
 
 @triton.jit
-def _compute_pair_or_single(a, b, blocks, mapping, out, first, second,
+def _compute_pair_or_single(a, b, blocks, mapping, map_offsets, out, first, second,
                             M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
-                            row_order, col_order, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr):
+                            row_order, col_order, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr, MAP_KIND: tl.constexpr):
     if second >= 0:
-        _compute_tile(a, b, blocks, mapping, out, first, second, first, first,
-                      M, N, K, 32, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
+        _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, first, first,
+                      M, N, K, 32, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
     else:
-        _compute_tile(a, b, blocks, mapping, out, first, first, first, first,
-                      M, N, K, 16, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
+        _compute_tile(a, b, blocks, mapping, map_offsets, out, first, first, first, first,
+                      M, N, K, 16, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
 
 
 @triton.jit
-def _tile_sddmm(a, b, blocks, mapping, out, M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
+def _tile_sddmm(a, b, blocks, mapping, map_offsets, out, M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
                 row_order=None, col_order=None, pairs=None, GROUP: tl.constexpr = 2,
-                KEY_GROUP: tl.constexpr = False, KEY_ROW_MAJOR: tl.constexpr = False):
+                KEY_GROUP: tl.constexpr = False, KEY_ROW_MAJOR: tl.constexpr = False, MAP_KIND: tl.constexpr = 0):
     tile = tl.program_id(0).to(tl.int64)
     if pairs is None:
-        _compute_tile(a, b, blocks, mapping, out, tile, tile, tile, tile,
-                      M, N, K, 16, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
+        _compute_tile(a, b, blocks, mapping, map_offsets, out, tile, tile, tile, tile,
+                      M, N, K, 16, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
     else:
         first = tl.load(pairs + GROUP * tile).to(tl.int64)
         second = tl.load(pairs + GROUP * tile + 1).to(tl.int64)
@@ -205,14 +247,14 @@ def _tile_sddmm(a, b, blocks, mapping, out, M: tl.constexpr, N: tl.constexpr, K:
             third = tl.load(pairs + GROUP * tile + 2).to(tl.int64)
             if third >= 0:
                 fourth = tl.load(pairs + GROUP * tile + 3).to(tl.int64)
-                _compute_tile(a, b, blocks, mapping, out, first, second, third, fourth,
-                              M, N, K, 64, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
+                _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, third, fourth,
+                              M, N, K, 64, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
             else:
-                _compute_pair_or_single(a, b, blocks, mapping, out, first, second,
-                                        M, N, K, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
+                _compute_pair_or_single(a, b, blocks, mapping, map_offsets, out, first, second,
+                                        M, N, K, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
         else:
-            _compute_pair_or_single(a, b, blocks, mapping, out, first, second,
-                                    M, N, K, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR)
+            _compute_pair_or_single(a, b, blocks, mapping, map_offsets, out, first, second,
+                                    M, N, K, row_order, col_order, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
 
 
 def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False):
@@ -229,7 +271,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
             or not a.is_cuda or b.device != a.device or b.dtype != a.dtype
             or a.dtype not in (torch.float16, torch.bfloat16)
             or not a.is_contiguous() or not b.is_contiguous()
-            or any(t.device != a.device or t.dtype != torch.int32 or not t.is_contiguous() for t in plan[2:])):
+            or any(t.device != a.device or t.dtype != torch.int32 or not t.is_contiguous() for t in plan[2:-1])):
         raise ValueError("Expected matching CUDA FP16/BF16 features and a CUDA int32 tile plan")
     group_by_key = key_groups is not None
     if type(key_row_major) is not bool or (key_row_major and not group_by_key):
@@ -239,6 +281,18 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
             raise ValueError("Expected a key group schedule without a row group schedule")
         pairs = key_groups.tile_ids
     tile_count = plan.blocks.shape[0]
+    if plan.map_offsets is not None:
+        offsets = plan.map_offsets
+        if (offsets.shape != (tile_count,) or offsets.dtype != torch.int64
+                or offsets.device != a.device or not offsets.is_contiguous() or plan.mapping.ndim != 1):
+            raise ValueError("Expected valid mixed CSR mapping metadata")
+        map_kind = 1
+    elif plan.mapping.shape == (tile_count, 16):
+        map_kind = 2
+    elif plan.mapping.shape == (tile_count, 256):
+        map_kind = 0
+    else:
+        raise ValueError("Expected a dense or compressed tile mapping")
     if pairs is not None and (not isinstance(pairs, torch.Tensor) or pairs.ndim != 2
                               or pairs.shape[1] not in (2, 4)
                               or not triton.cdiv(tile_count, pairs.shape[1]) <= pairs.shape[0] <= tile_count
@@ -259,8 +313,8 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                 m, n = n, m
                 row_order, col_order = col_order, row_order
             _tile_sddmm[(programs,)](
-                x, y, plan.blocks, plan.mapping, out, m, n, k, row_order, col_order,
-                pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major,
+                x, y, plan.blocks, plan.mapping, plan.map_offsets, out, m, n, k, row_order, col_order,
+                pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
             )
         nnz_tail = plan.tail_rows.numel()
         if nnz_tail:
