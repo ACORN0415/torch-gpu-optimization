@@ -1,0 +1,14 @@
+trace,kernel,grid_x,grid_y,grid_z,block_x,registers_per_thread,dynamic_shared_bytes,calls,median_us
+fp16-case-0-direct-r1-bk1024-w4-stage4,_gemv_partials,32,1,1,128,38,12288,32,32.0665
+fp16-case-0-direct-r1-bk1024-w4,_gemv_partials,32,1,1,128,40,16,32,40.3695
+fp16-case-0-simt-split,_gemv_partials,16,16,1,128,40,2048,32,20.498
+fp16-case-0-simt-split,_reduce,1,1,1,128,40,2048,32,1.6165
+fp16-case-3-direct-r1-bk256-w2,_gemv_partials,256,1,1,64,41,8,32,14.2085
+fp16-case-3-tensor-core,_partial,8,16,1,128,46,12288,32,14.2245
+fp16-case-3-tensor-core,_reduce,1,1,1,128,40,2048,32,1.728
+fp16-case-4-direct-r1-bk256-w2,_gemv_partials,513,1,1,64,41,8,32,14.177
+fp16-case-4-torch,kernel,65,1,1,32,162,1056,32,15.937
+fp16-holdout-case-1-direct-r4-bk1024-w4-stage4,_gemv_partials,24,1,1,128,64,30720,32,30.114
+fp16-holdout-case-1-direct-r4-bk1024-w4,_gemv_partials,24,1,1,128,64,64,32,73.636
+fp16-holdout-case-1-simt-split,_gemv_partials,48,16,1,128,40,2048,32,29.058
+fp16-holdout-case-1-simt-split,_reduce,1,1,1,128,40,2048,32,1.728
