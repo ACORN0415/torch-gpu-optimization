@@ -8,3 +8,5 @@ SDDMM은 CSR 패턴이 지정한 위치의 내적만 계산합니다. 비교 대
 - [키 그룹에서 행 우선 누산과 원래 CSR 순서 저장](paired-tiles/key-groups/row-major/README.ko.md)
 - [Tensor Core 타일의 CSR 목적지 압축](compact-tile-map/README.ko.md)
 - [압축 목적지를 직접 생성하고 CPU 버킷으로 집계](compact-tile-map/direct-plan/bucketed/README.ko.md)
+
+[SDDMM 행 패널별 열 묶기](panel-local-keys/README.ko.md)

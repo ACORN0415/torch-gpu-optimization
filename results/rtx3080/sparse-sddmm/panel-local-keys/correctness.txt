@@ -1,0 +1,2 @@
+torch.float16 panel partial tiles, CSR ordering, compact mapping, row groups, legacy key groups and graph updates passed
+torch.bfloat16 panel partial tiles, CSR ordering, compact mapping, row groups, legacy key groups and graph updates passed

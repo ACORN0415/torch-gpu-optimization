@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+59.2,987071,32,30846.0,30849.0,30721,30977,64.2,_sampled_dot
+40.8,679062,32,21220.7,21184.5,21024,21857,162.5,_tile_sddmm

@@ -44,3 +44,5 @@ The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the
 [Query reuse across paired SDDMM tiles](paired-tiles/)
 
 [Compact CSR destination maps for tensor-core tiles](compact-tile-map/)
+
+[Panel-local key ordering for SDDMM](panel-local-keys/)
