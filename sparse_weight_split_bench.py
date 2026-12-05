@@ -6,6 +6,8 @@ import statistics
 
 import torch
 
+from sparse_weight_residual import PreparedResidual
+
 
 def make_weights(size, layout, generator):
     groups = torch.randn(size, size // 4, 4, device="cuda",
@@ -55,7 +57,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--size", type=int, choices=(1024, 4096), required=True)
-    parser.add_argument("--profile", choices=("dense", "csr", "split", "structured"))
+    parser.add_argument("--profile", choices=("dense", "csr", "split", "structured", "split-i32", "split-u16"))
     parser.add_argument("--out")
     args = parser.parse_args()
     if args.profile and args.out:
@@ -78,6 +80,9 @@ def main():
         assert not (structured.ne(0) & remainder.ne(0)).any().item()
         residual = int32_csr(remainder) if layout == "random" else None
         del remainder
+        if residual is not None:
+            residual_i32 = PreparedResidual(residual, compact=False)
+            residual_u16 = PreparedResidual(residual)
         for rhs in ((8, 32, 128) if not args.profile else (32,)):
             x = torch.randn(args.size, rhs, device="cuda", dtype=w.dtype, generator=generator)
             methods = {
@@ -89,6 +94,13 @@ def main():
             else:
                 methods["split"] = (lambda: (packed @ x) + (residual @ x),
                                     packed_bytes + csr_bytes(residual))
+                methods["split-i32"] = (lambda: residual_i32._add_to_fresh_output(x, packed @ x),
+                                        packed_bytes + residual_i32.nbytes)
+                methods["split-u16"] = (lambda: residual_u16._add_to_fresh_output(x, packed @ x),
+                                        packed_bytes + residual_u16.nbytes)
+            if residual is not None and not args.profile:
+                torch.testing.assert_close(methods["split-i32"][0](), methods["split-u16"][0](),
+                                           atol=0, rtol=0)
             if args.seed % 2 == 0:
                 methods = dict(reversed(list(methods.items())))
             reference = (w.double() @ x.double()).half()
