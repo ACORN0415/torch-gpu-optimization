@@ -51,3 +51,5 @@ nsys stats --report cuda_gpu_kern_sum --format csv /tmp/cutlass-profile.nsys-rep
 ```
 
 [Seed 1](seed-1.csv) · [Seed 2](seed-2.csv) · [Seed 3](seed-3.csv)
+
+[Stream-K tile height and producer pipeline follow-up](stream-tiles/)

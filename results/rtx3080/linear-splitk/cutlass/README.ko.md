@@ -34,3 +34,5 @@ M=16에서 Eager 호출 32회를 프로파일링했습니다. Triton Split-K의 
 [Triton Split-K](case-1-triton-splitk.csv) · [CUTLASS Split-K](case-1-cutlass-splitk-64.csv) · [Triton Stream-K](case-3-triton-streamk.csv) · [CUTLASS Stream-K](case-3-cutlass-streamk-64.csv) · [CUTLASS GEMM](case-3-cutlass-basic-64.csv)
 
 [재현 명령](README.md#reproduce) · [시드 1](seed-1.csv) · [시드 2](seed-2.csv) · [시드 3](seed-3.csv)
+
+[Stream-K 타일 높이와 부분합 생성 파이프라인 후속 실험](stream-tiles/README.ko.md)
