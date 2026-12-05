@@ -1,0 +1,1 @@
+Passed FP16 and BF16, empty shapes, odd tails and multiple split and tile sizes against FP64.

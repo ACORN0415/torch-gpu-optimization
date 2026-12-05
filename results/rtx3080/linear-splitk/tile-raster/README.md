@@ -30,3 +30,5 @@ CUDA Graph latency in µs. Medians across three processes.
 | 1024 × 2048 × 1024 | 4 | 232.78 | 239.62 | 237.36 | 237.45 | 82.60 |
 
 At 512 × 4096 × 4096 and one split, Nsight median kernel times are 1167.27 µs, 672.11 µs, and 662.82 µs for group sizes 1, 4, and 8 respectively. Each capture has one kernel per call. The profile measures latency, with no memory transactions collected. Other shapes show mixed results, so grouped traversal is opt-in.
+
+[Output row tile size sweep](row-tile-size/)
