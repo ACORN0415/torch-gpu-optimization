@@ -36,3 +36,5 @@ done
 [Weight row pitch and packed layout cost](weight-pitch/)
 
 [Prepared single-launch GEMV crossover and loop pipelining](prepared-crossover/)
+
+[Eight-way SIMT for narrow deep-K shapes](narrow-split-tuning/)

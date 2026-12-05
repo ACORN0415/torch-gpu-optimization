@@ -13,3 +13,5 @@
 [CUTLASS 일반 GEMM, Split-K, Stream-K 직접 비교](cutlass/README.ko.md)
 
 [한 번 실행하는 GEMV와 K 루프 파이프라인 비교](simt-gemv/prepared-crossover/README.ko.md)
+
+[좁은 출력의 긴 K GEMV에서 8분할과 16분할 비교](simt-gemv/narrow-split-tuning/README.ko.md)
