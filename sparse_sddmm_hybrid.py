@@ -315,7 +315,8 @@ def _tile_feature_step(a, b, row, col, k, acc, M: tl.constexpr, N: tl.constexpr,
     y = tl.load(b + col[:, None] * B_PITCH + k[None, :], col_valid, 0)
     if KEY_ROW_MAJOR:
         return tl.dot(y, tl.trans(x), acc)
-    return tl.dot(x, tl.trans(y), acc)
+    else:
+        return tl.dot(x, tl.trans(y), acc)
 
 
 @triton.jit
