@@ -17,6 +17,8 @@ def main():
     parser.add_argument("--out")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--profile", type=int, choices=(1, 4, 8))
+    parser.add_argument("--profile-tile-m", type=int, default=16, choices=(16, 32, 64))
+    parser.add_argument("--tile-sweep", action="store_true")
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None):
         parser.error("select exactly one of --out and --profile")
@@ -33,16 +35,16 @@ def main():
         out = torch.empty((m, n), device=a.device, dtype=a.dtype)
         reference = (a.double() @ w.double().T).half() if not args.profile else None
         for splits in ((1,) if args.profile else (1, 4)):
-            def run(group):
-                return linear_splitk(a, w, splits=splits, group_m=group, out=out)
+            def run(group, tile_m=16):
+                return linear_splitk(a, w, splits=splits, group_m=group, tile_m=tile_m, out=out)
 
             if args.profile:
-                run(args.profile)
+                run(args.profile, args.profile_tile_m)
                 torch.cuda.synchronize()
                 torch.cuda.cudart().cudaProfilerStart()
                 try:
                     for _ in range(32):
-                        run(args.profile)
+                        run(args.profile, args.profile_tile_m)
                     torch.cuda.synchronize()
                 finally:
                     torch.cuda.cudart().cudaProfilerStop()
@@ -50,9 +52,19 @@ def main():
             original = run(1).clone()
             torch.testing.assert_close(original, reference, atol=0.125, rtol=0.002)
             graphs = {}
-            for group in (1, 2, 4, 8):
-                torch.testing.assert_close(run(group), original, atol=0, rtol=0)
-                graphs[str(group)], _ = capture(lambda: run(group))
+            controls = {}
+            configs = [(16, g) for g in (1, 2, 4, 8)]
+            if args.tile_sweep:
+                configs = [(tile_m, group) for tile_m in (16, 32, 64) for group in (1, 4, 8)]
+            for tile_m, group in configs:
+                result = run(group, tile_m)
+                if tile_m == 16:
+                    torch.testing.assert_close(result, original, atol=0, rtol=0)
+                else:
+                    torch.testing.assert_close(result, reference, atol=0.125, rtol=0.002)
+                name = f"{tile_m}:{group}" if args.tile_sweep else str(group)
+                controls[name] = result.clone()
+                graphs[name], _ = capture(lambda: run(group, tile_m))
             graphs["torch"], _ = capture(lambda: torch.mm(a, w.T, out=out))
             a.neg_()
             for name, graph in graphs.items():
@@ -60,7 +72,7 @@ def main():
                 if name == "torch":
                     torch.testing.assert_close(out, -reference, atol=0.125, rtol=0.002)
                 else:
-                    torch.testing.assert_close(out, -original, atol=0, rtol=0)
+                    torch.testing.assert_close(out, -controls[name], atol=0, rtol=0)
                 for _ in range(10):
                     graph.replay()
             torch.cuda.synchronize()
