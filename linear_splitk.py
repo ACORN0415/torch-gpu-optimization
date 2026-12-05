@@ -196,7 +196,7 @@ def _storage_alias(a, b):
             and b_start < a_start + a_storage.nbytes())
 
 
-def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False):
+def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False, max_tile_k=64):
     if (a.ndim != 2 or weight.ndim != 2 or a.shape[1] != weight.shape[1]
             or not a.is_cuda or a.dtype not in (torch.float16, torch.bfloat16)
             or weight.device != a.device or weight.dtype != a.dtype
@@ -206,7 +206,7 @@ def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False):
             ))):
         raise ValueError("Expected CUDA FP16/BF16 matrices with compatible layout and shared K")
     if (type(tile_n) is not int or tile_n not in (16, 32, 64)
-            or type(tile_k) is not int or tile_k not in (32, 64)):
+            or type(tile_k) is not int or tile_k not in (32, 64, max_tile_k)):
         raise ValueError("Unsupported output or reduction tile size")
     m, k = a.shape
     n = weight.shape[0]
@@ -237,7 +237,7 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     if stages is not None and (type(stages) is not int or stages not in (1, 2, 3, 4, 5)):
         raise ValueError("Expected a pipeline depth between 1 and 5")
     launch_options = {} if stages is None else {"num_stages": stages}
-    m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
+    m, n, k, output = _validate(a, weight, tile_n, tile_k, out, max_tile_k=128)
     if not m or not n:
         return output
     if not k:
