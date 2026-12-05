@@ -52,11 +52,14 @@ def main():
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--pipeline-sweep", action="store_true")
     study.add_argument("--split-sweep", action="store_true")
+    parser.add_argument("--split-control-check", action="store_true")
     parser.add_argument("--holdout", action="store_true")
     parser.add_argument("--profile", choices=("torch", "tensor-core", "simt-split", *DIRECT, *PIPELINED, *SPLIT_SWEEP))
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or (args.profile and args.case is None):
         parser.error("select --out or --case with --profile")
+    if args.split_control_check and (not args.split_sweep or args.profile):
+        parser.error("--split-control-check requires --split-sweep timing")
     split_study = args.split_sweep or args.profile in SPLIT_SWEEP
     if split_study:
         shapes = SPLIT_HOLDOUT if args.holdout else SPLIT_SHAPES
@@ -102,6 +105,11 @@ def main():
                 calls[name] = prepare_gemv_split(a, packed, splits=parts, rows_per_cta=tile, block_k=bk,
                                                 num_warps=4, fast_bulk=True, loop_stages=depth, out=out)
                 scratch[name] = parts * n * 4
+        if args.split_control_check:
+            prefix, depth = ("simt-r2-bk512", 4) if n <= 48 else ("simt-r1-bk1024", 0)
+            names = ("simt-split", "simt-r2-bk512-s16-stage0",
+                     f"{prefix}-s8-stage{depth}", f"{prefix}-s16-stage{depth}")
+            calls = {name: calls[name] for name in names}
         if args.profile:
             if args.profile not in calls:
                 parser.error("profile is not available in this study")
