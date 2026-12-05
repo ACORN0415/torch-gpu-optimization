@@ -95,17 +95,45 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_o
                     col_order.contiguous().clone() if col_order is not None else empty)
 
 
+def make_row_pairs(plan):
+    """Pair tiles sharing a logical query block, with -1 for unpaired tiles."""
+    if plan.blocks.device.type != "cpu":
+        raise ValueError("Build row pairs before uploading the tile plan")
+    row_blocks = plan.blocks[:, 0].numpy()
+    order = np.argsort(row_blocks, kind="stable")
+    pairs = []
+    first = None
+    for tile in order:
+        if first is not None and row_blocks[first] == row_blocks[tile]:
+            pairs.append((first, tile))
+            first = None
+        else:
+            if first is not None:
+                pairs.append((first, -1))
+            first = tile
+    if first is not None:
+        pairs.append((first, -1))
+    return torch.tensor(pairs, dtype=torch.int32).reshape(-1, 2)
+
+
 @triton.jit
-def _tile_sddmm(a, b, blocks, mapping, out, M: tl.constexpr, N: tl.constexpr, K: tl.constexpr, row_order=None, col_order=None):
-    tile = tl.program_id(0).to(tl.int64)
-    row = tl.load(blocks + 2 * tile).to(tl.int64) * 16 + tl.arange(0, 16)
-    col = tl.load(blocks + 2 * tile + 1).to(tl.int64) * 16 + tl.arange(0, 16)
+def _compute_tile(a, b, blocks, mapping, out, first, second,
+                  M: tl.constexpr, N: tl.constexpr, K: tl.constexpr, BN: tl.constexpr,
+                  row_order, col_order):
+    axis = tl.arange(0, 16)
+    col_lane = tl.arange(0, BN)
+    row = tl.load(blocks + 2 * first).to(tl.int64) * 16 + axis
+    if BN == 16:
+        tiles = first
+    else:
+        tiles = tl.where(col_lane < 16, first, second)
+    col = tl.load(blocks + 2 * tiles + 1).to(tl.int64) * 16 + col_lane % 16
     if row_order is not None:
         row = tl.load(row_order + row, row < M, M).to(tl.int64)
     if col_order is not None:
         col = tl.load(col_order + col, col < N, N).to(tl.int64)
     feature = tl.arange(0, 32)
-    acc = tl.zeros((16, 16), tl.float32)
+    acc = tl.zeros((16, BN), tl.float32)
     for block in range(tl.cdiv(K, 32)):
         k = block * 32 + feature
         x = tl.load(a + row[:, None] * K + k[None, :],
@@ -113,16 +141,31 @@ def _tile_sddmm(a, b, blocks, mapping, out, M: tl.constexpr, N: tl.constexpr, K:
         y = tl.load(b + col[:, None] * K + k[None, :],
                     (col[:, None] < N) & (k[None, :] < K), 0)
         acc = tl.dot(x, tl.trans(y), acc)
-    axis = tl.arange(0, 16)
-    dest = tl.load(mapping + tile * 256 + axis[:, None] * 16 + axis[None, :])
+    dest = tl.load(mapping + tiles * 256 + axis[:, None] * 16 + col_lane[None, :] % 16)
     tl.store(out + dest, acc, dest >= 0)
 
 
-def sampled_dot_hybrid(a, b, plan):
+@triton.jit
+def _tile_sddmm(a, b, blocks, mapping, out, M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
+                row_order=None, col_order=None, pairs=None):
+    tile = tl.program_id(0).to(tl.int64)
+    if pairs is None:
+        _compute_tile(a, b, blocks, mapping, out, tile, tile, M, N, K, 16, row_order, col_order)
+    else:
+        first = tl.load(pairs + 2 * tile).to(tl.int64)
+        second = tl.load(pairs + 2 * tile + 1).to(tl.int64)
+        if second >= 0:
+            _compute_tile(a, b, blocks, mapping, out, first, second, M, N, K, 32, row_order, col_order)
+        else:
+            _compute_tile(a, b, blocks, mapping, out, first, first, M, N, K, 16, row_order, col_order)
+
+
+def sampled_dot_hybrid(a, b, plan, *, pairs=None):
     """Sample FP16/BF16 features to FP32 values in the original CSR order.
 
     Supply a plan from make_hybrid_plan whose index tensors have not been
-    modified. Its mask structure is fixed for the lifetime of the plan.
+    modified. Optional pairs must come from make_row_pairs on the same CPU
+    plan and remain unchanged.
     """
     if (a.ndim != 2 or b.ndim != 2 or (a.shape[0], b.shape[0]) != plan.shape
             or a.shape[1] != b.shape[1] or not 1 <= a.shape[1] <= 1024
@@ -131,13 +174,20 @@ def sampled_dot_hybrid(a, b, plan):
             or not a.is_contiguous() or not b.is_contiguous()
             or any(t.device != a.device or t.dtype != torch.int32 or not t.is_contiguous() for t in plan[2:])):
         raise ValueError("Expected matching CUDA FP16/BF16 features and a CUDA int32 tile plan")
+    tile_count = plan.blocks.shape[0]
+    if pairs is not None and (pairs.ndim != 2 or pairs.shape[1] != 2
+                              or not (tile_count + 1) // 2 <= pairs.shape[0] <= tile_count
+                              or pairs.device != a.device or pairs.dtype != torch.int32
+                              or not pairs.is_contiguous()):
+        raise ValueError("Expected a CUDA int32 row-pair schedule for the tile plan")
     out = torch.empty(plan.nnz, dtype=torch.float32, device=a.device)
     k = a.shape[1]
     with torch.cuda.device(a.device):
-        if plan.blocks.shape[0]:
-            _tile_sddmm[(plan.blocks.shape[0],)](a, b, plan.blocks, plan.mapping, out, *plan.shape, k,
+        if tile_count:
+            programs = tile_count if pairs is None else pairs.shape[0]
+            _tile_sddmm[(programs,)](a, b, plan.blocks, plan.mapping, out, *plan.shape, k,
                                                         plan.row_order if plan.row_order.numel() else None,
-                                                        plan.col_order if plan.col_order.numel() else None)
+                                                        plan.col_order if plan.col_order.numel() else None, pairs)
         nnz_tail = plan.tail_rows.numel()
         if nnz_tail:
             _sampled_dot[(triton.cdiv(nnz_tail, 8),)](
