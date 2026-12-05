@@ -27,6 +27,7 @@ class TilePlan(NamedTuple):
     tile_columns: torch.Tensor | None = None
     tail_row_bases: torch.Tensor | None = None
     tail_segments: torch.Tensor | None = None
+    tail_flat_edges: torch.Tensor | None = None
 
     def to(self, device):
         return TilePlan(self.shape, self.nnz, *(tensor.to(device) if tensor is not None else None for tensor in self[2:]))
@@ -51,7 +52,7 @@ def _panel_column_order(rows, columns, n, row_panels):
 
 def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
                      col_order=None, tail_order="tile", compact_mapping=False, bucket_tiles=False,
-                     panel_columns=False, compact_tail=False, tail_row_segment_size=0):
+                     panel_columns=False, compact_tail=False, tail_row_segment_size=0, tail_row_min_run=0):
     """Partition a CPU CSR pattern into dense 16×16 tiles and sampled edges.
 
     Tail execution follows first-seen tile order or original CSR order.
@@ -65,6 +66,8 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     where their ranges allow it.
     A nonzero tail_row_segment_size groups consecutive same-row edges into
     bounded segments with one stored row ID per segment.
+    With tail_row_min_run, shorter runs share programs in a flat queue and
+    longer runs use row segments. Both queues index the same tail columns.
     """
     if tail_order not in ("tile", "csr") or type(compact_mapping) is not bool or type(bucket_tiles) is not bool:
         raise ValueError("Expected a valid tail order and boolean planner options")
@@ -74,6 +77,10 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
         raise ValueError("Expected a boolean compact_tail option")
     if type(tail_row_segment_size) is not int or tail_row_segment_size not in (0, 8, 16, 32):
         raise ValueError("Expected a supported SIMT row segment size")
+    if type(tail_row_min_run) is not int or tail_row_min_run not in (0, 4, 8, 16, 32) or (
+        tail_row_min_run and not tail_row_segment_size
+    ):
+        raise ValueError("Expected a supported SIMT row run threshold with row segmentation")
     m, n = shape
     if (min(m, n) < 0 or max(m, n) > np.iinfo(np.int32).max or not 1 <= minimum <= 256 or offsets.shape != (m + 1,)
             or cols.ndim != 1 or offsets.device.type != "cpu" or cols.device.type != "cpu"
@@ -123,7 +130,7 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     if not dense.size:
         plan = TilePlan((m, n), len(indices), empty.view(0, 2), empty.view(0, 256),
                         torch.from_numpy(rows), cols.contiguous().clone(), empty, empty, empty)
-        return _prepare_tail(plan, compact_tail, tail_row_segment_size, ordered=True)
+        return _prepare_tail(plan, compact_tail, tail_row_segment_size, tail_row_min_run, ordered=True)
 
     # Preserve first-seen tile order, including the optional tile-ordered tail.
     if use_buckets:
@@ -165,34 +172,76 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
                     col_order.contiguous().clone() if col_order is not None else empty, map_offsets, tile_columns)
     if compact_mapping and tile_columns is not None:
         plan = compact_tile_mapping(plan)
-    return _prepare_tail(plan, compact_tail, tail_row_segment_size, ordered=tail_order == "csr")
+    return _prepare_tail(plan, compact_tail, tail_row_segment_size, tail_row_min_run, ordered=tail_order == "csr")
 
 
-def _prepare_tail(plan, compact, segment_size, *, ordered):
+def _prepare_tail(plan, compact, segment_size, min_run, *, ordered):
     if not plan.tail_rows.numel() or not (compact or segment_size):
         return plan
     cols = plan.tail_cols
+    destinations = plan.destinations
+    rows, bases = plan.tail_rows, None
+    segments, flat_edges = None, None
+    if segment_size:
+        segments, flat_edges = _tail_row_segments(rows, segment_size, min_run)
+        if segments is not None:
+            rows = rows.new_empty(0) if flat_edges is None else rows[flat_edges.long()]
+            if flat_edges is not None and destinations.numel():
+                # Reuse the existing CSR scatter map to put the flat queue first.
+                order, segments = _pack_tail_queues(flat_edges, segments, len(cols))
+                cols, destinations = cols[order], destinations[order]
+                flat_edges = None
     if compact:
         cols = _compact_columns_for_max(cols, cols.max().item())
-    if segment_size:
-        rows = plan.tail_rows.numpy()
-        starts = np.r_[0, np.flatnonzero(rows[1:] != rows[:-1]) + 1]
-        lengths = np.diff(np.r_[starts, len(rows)])
-        counts = (lengths + segment_size - 1) // segment_size
-        first = counts.cumsum() - counts
-        pos = np.repeat(starts, counts) + (np.arange(counts.sum()) - np.repeat(first, counts)) * segment_size
+        if flat_edges is not None:
+            flat_edges = _compact_columns_for_max(flat_edges, flat_edges[-1].item())
+    # One or two edges cannot amortize an int32 row base for a uint16 tile.
+    # Such a short tail can still use a uint8 or uint16 column vector.
+    if compact and rows.numel() > 2:
+        rows, bases = _encode_row_tiles(rows, TAIL_EDGES, ordered=ordered)
+    return plan._replace(tail_rows=rows, tail_cols=cols, destinations=destinations,
+                         tail_row_bases=bases, tail_segments=segments, tail_flat_edges=flat_edges)
+
+
+def _tail_row_segments(row_ids, segment_size, min_run):
+    rows = row_ids.numpy()
+    starts = np.r_[0, np.flatnonzero(rows[1:] != rows[:-1]) + 1]
+    lengths = np.diff(np.r_[starts, len(rows)])
+    eligible = lengths >= min_run
+    if not eligible.any():
+        return None, None
+
+    flat_edges = None
+    if not eligible.all():
+        flat_edges = torch.from_numpy(np.flatnonzero(~np.repeat(eligible, lengths)).astype(np.int32))
+        starts, lengths = starts[eligible], lengths[eligible]
+    counts = (lengths + segment_size - 1) // segment_size
+    first = counts.cumsum() - counts
+    pos = np.repeat(starts, counts) + (np.arange(counts.sum()) - np.repeat(first, counts)) * segment_size
+    if flat_edges is None:
         segments = np.empty((len(pos) + 1, 2), dtype=np.int32)
         segments[:-1, 0] = rows[pos]
         segments[:-1, 1] = pos
         segments[-1] = (-1, len(rows))
-        return plan._replace(tail_rows=plan.tail_rows.new_empty(0), tail_cols=cols,
-                             tail_segments=torch.from_numpy(segments))
-    rows, bases = plan.tail_rows, None
-    # One or two edges cannot amortize an int32 row base for a uint16 tile.
-    # Such a short tail can still use a uint8 or uint16 column vector.
-    if rows.numel() > 2:
-        rows, bases = _encode_row_tiles(rows, TAIL_EDGES, ordered=ordered)
-    return plan._replace(tail_rows=rows, tail_cols=cols, tail_row_bases=bases)
+    else:
+        end = np.minimum(pos + segment_size, np.repeat(starts + lengths, counts))
+        segments = np.column_stack((rows[pos], pos, end)).astype(np.int32)
+    return torch.from_numpy(segments), flat_edges
+
+
+def _pack_tail_queues(flat_edges, segments, nnz_tail):
+    flat = flat_edges.long()
+    selected = torch.ones(nnz_tail, dtype=torch.bool)
+    selected[flat] = False
+    order = torch.cat((flat, selected.nonzero().flatten()))
+    lengths = segments[:, 2] - segments[:, 1]
+    starts = lengths.cumsum(0, dtype=torch.int32) - lengths + len(flat)
+    packed_segments = torch.empty((len(segments) + 1, 2), dtype=torch.int32)
+    packed_segments[:-1, 0] = segments[:, 0]
+    packed_segments[:-1, 1] = starts
+    packed_segments[-1, 0] = -1
+    packed_segments[-1, 1] = nnz_tail
+    return order, packed_segments
 
 
 def _mapping_from_edges(tile_ids, lanes, destinations, counts, *, compact, column_order, column_blocks):
@@ -443,11 +492,13 @@ def _segment_dot(keys, col, valid_edge, query, features, K: tl.constexpr, B_PITC
 @triton.jit
 def _sampled_dot_row_segments(a, b, cols, segments, out, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr,
                               SUFFIX: tl.constexpr, A_PITCH: tl.constexpr, B_PITCH: tl.constexpr,
-                              destinations=None):
-    pid = tl.program_id(0).to(tl.int64)
-    row = tl.load(segments + pid * 2).to(tl.int64)
-    start = tl.load(segments + pid * 2 + 1).to(tl.int64)
-    stop = tl.load(segments + pid * 2 + 3).to(tl.int64)
+                              destinations=None, GAPPED: tl.constexpr = False, program_offset=0):
+    pid = (tl.program_id(0) - program_offset).to(tl.int64)
+    stride: tl.constexpr = 3 if GAPPED else 2
+    descriptor = segments + pid * stride
+    row = tl.load(descriptor).to(tl.int64)
+    start = tl.load(descriptor + 1).to(tl.int64)
+    stop = tl.load(descriptor + (2 if GAPPED else 3)).to(tl.int64)
     features = tl.arange(0, F)
     query = tl.load(a + row * A_PITCH + features, features < K, 0).to(tl.float32)
     if SUFFIX:
@@ -464,8 +515,23 @@ def _sampled_dot_row_segments(a, b, cols, segments, out, K: tl.constexpr, E: tl.
         tl.store(out + dst, value, valid_edge)
 
 
+@triton.jit
+def _sampled_dot_selective(a, b, rows, cols, out, nnz_flat, flat_programs, segments,
+                           K: tl.constexpr, E: tl.constexpr, F: tl.constexpr, SUFFIX: tl.constexpr,
+                           A_PITCH: tl.constexpr, B_PITCH: tl.constexpr, GAPPED: tl.constexpr,
+                           ROW_GROUP: tl.constexpr, destinations, row_bases, edge_indices):
+    if tl.program_id(0) < flat_programs:
+        _sampled_dot(a, b, rows, cols, out, nnz_flat, K, E, F, destinations,
+                     row_bases=row_bases, ROW_GROUP=ROW_GROUP, SUFFIX=SUFFIX,
+                     A_PITCH=A_PITCH, B_PITCH=B_PITCH, edge_indices=edge_indices)
+    else:
+        _sampled_dot_row_segments(a, b, cols, segments, out, K, E, F, SUFFIX, A_PITCH, B_PITCH,
+                                  destinations, GAPPED, program_offset=flat_programs)
+
+
 def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False,
-                       tail_edges_per_program=TAIL_EDGES, tail_num_warps=4, tail_split_features=False):
+                       tail_edges_per_program=TAIL_EDGES, tail_num_warps=4, tail_split_features=False,
+                       tail_fuse_queues=False):
     """Sample FP16/BF16 features to FP32 values in the original CSR order.
 
     Supply a plan from make_hybrid_plan whose index tensors have not been
@@ -474,6 +540,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     All plan and group tensors must remain unchanged. Key grouping can use
     the conventional query-by-key accumulator via key_row_major.
     Tail launch settings reuse the plan's stored edge order and index encoding.
+    Tail queue fusion runs the flat and segmented queues in one grid when both exist.
     Tail feature splitting reduces the power-of-two prefix and remaining
     features separately in the same kernel, with FP32 accumulation.
     Row-pitched features can use different row strides, with consecutive
@@ -498,26 +565,35 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     if (type(tail_edges_per_program) is not int or tail_edges_per_program not in (4, 8, 16, 32)
             or type(tail_num_warps) is not int or tail_num_warps not in (1, 2, 4)):
         raise ValueError("Expected a supported SIMT tail edge tile and warp count")
-    if type(tail_split_features) is not bool:
-        raise ValueError("Expected a boolean tail_split_features option")
+    if type(tail_split_features) is not bool or type(tail_fuse_queues) is not bool:
+        raise ValueError("Expected boolean tail_split_features and tail_fuse_queues options")
     tail_rows, tail_cols, tail_bases = plan.tail_rows, plan.tail_cols, plan.tail_row_bases
-    segments = plan.tail_segments
+    segments, flat_edges = plan.tail_segments, plan.tail_flat_edges
     nnz_tail = tail_cols.numel()
+    nnz_flat = tail_rows.numel()
+    gapped = flat_edges is not None
+    sentinel = 0 if gapped else 1
     if (
         tail_rows.ndim != 1 or tail_cols.ndim != 1
         or any(t.device != a.device or not t.is_contiguous() for t in (tail_rows, tail_cols))
         or tail_cols.dtype not in (torch.int32, torch.uint8, torch.uint16)
-        or (segments is None and tail_cols.shape != tail_rows.shape)
+        or (segments is None and (gapped or nnz_tail != nnz_flat))
+        or (gapped and (
+            not 0 < nnz_flat < nnz_tail or flat_edges.shape != tail_rows.shape
+            or flat_edges.dtype not in (torch.int32, torch.uint8, torch.uint16)
+            or flat_edges.device != a.device or not flat_edges.is_contiguous()
+        ))
         or (segments is not None and (
-            tail_rows.numel() or tail_bases is not None or segments.ndim != 2 or segments.shape[1] != 2
-            or not 2 <= segments.shape[0] <= nnz_tail + 1 or segments.dtype != torch.int32
+            (not gapped and nnz_flat and plan.destinations.shape != tail_cols.shape)
+            or segments.ndim != 2 or segments.shape[1] != 3 - sentinel
+            or not sentinel < segments.shape[0] <= nnz_tail - nnz_flat + sentinel or segments.dtype != torch.int32
             or segments.device != a.device or not segments.is_contiguous()
         ))
         or (tail_bases is None and tail_rows.dtype != torch.int32)
         or (tail_bases is not None and (
             tail_rows.dtype not in (torch.uint8, torch.uint16)
             or tail_bases.dtype != torch.int32 or tail_bases.device != a.device
-            or tail_bases.shape != (triton.cdiv(nnz_tail, TAIL_EDGES),) or not tail_bases.is_contiguous()
+            or tail_bases.shape != (triton.cdiv(nnz_flat, TAIL_EDGES),) or not tail_bases.is_contiguous()
         ))
     ):
         raise ValueError("Expected valid SIMT tail indices")
@@ -573,15 +649,24 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                 features //= 2
                 suffix = triton.next_power_of_2(k - features)
             destinations = plan.destinations if plan.destinations.numel() else None
-            if segments is None:
-                _sampled_dot[(triton.cdiv(nnz_tail, tail_edges_per_program),)](
-                    a, b, tail_rows, tail_cols, out, nnz_tail, k, tail_edges_per_program, features, destinations,
-                    row_bases=tail_bases, ROW_GROUP=TAIL_EDGES, SUFFIX=suffix, A_PITCH=a_pitch, B_PITCH=b_pitch,
+            flat_programs = triton.cdiv(nnz_flat, tail_edges_per_program)
+            segment_programs = 0 if segments is None else segments.shape[0] - sentinel
+            if tail_fuse_queues and flat_programs and segment_programs:
+                _sampled_dot_selective[(flat_programs + segment_programs,)](
+                    a, b, tail_rows, tail_cols, out, nnz_flat, flat_programs, segments, k, tail_edges_per_program,
+                    features, suffix, a_pitch, b_pitch, gapped, TAIL_EDGES, destinations, tail_bases, flat_edges,
                     num_warps=tail_num_warps,
                 )
             else:
-                _sampled_dot_row_segments[(segments.shape[0] - 1,)](
-                    a, b, tail_cols, segments, out, k, tail_edges_per_program, features, suffix, a_pitch, b_pitch,
-                    destinations, num_warps=tail_num_warps,
-                )
+                if flat_programs:
+                    _sampled_dot[(flat_programs,)](
+                        a, b, tail_rows, tail_cols, out, nnz_flat, k, tail_edges_per_program, features, destinations,
+                        row_bases=tail_bases, ROW_GROUP=TAIL_EDGES, SUFFIX=suffix, A_PITCH=a_pitch, B_PITCH=b_pitch,
+                        edge_indices=flat_edges, num_warps=tail_num_warps,
+                    )
+                if segment_programs:
+                    _sampled_dot_row_segments[(segment_programs,)](
+                        a, b, tail_cols, segments, out, k, tail_edges_per_program, features, suffix, a_pitch, b_pitch,
+                        destinations, GAPPED=gapped, num_warps=tail_num_warps,
+                    )
     return out

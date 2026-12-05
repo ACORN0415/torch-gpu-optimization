@@ -23,6 +23,7 @@ from sparse_weight_residual_tune import capture
 
 FIXTURES = ("panel-mixed", "bcsstk17.tar.gz", "ca-GrQc.txt.gz", "p2p-Gnutella31.txt.gz", "wiki-Vote.txt.gz")
 ROW_FIXTURES = (*FIXTURES, "row-runs")
+SELECTIVE_FIXTURES = (*ROW_FIXTURES, "row-imbalanced")
 HOLDOUT_FIXTURES = ("ca-HepTh.txt.gz", "email-Eu-core.txt.gz")
 METHODS = ("edge", "compact-edge", "natural", "global-rcm", "panel", "row-rcm-panel")
 TAIL_METHODS = ("edge", "compact-edge", "panel", "panel-compact", "panel-csr", "panel-csr-compact")
@@ -47,6 +48,22 @@ ROW_METHODS = {
         for edges, warps in TAIL_GEOMETRIES if edges <= size
     },
 }
+SELECTIVE_METHODS = {
+    **ROW_METHODS,
+    **{
+        f"min{threshold}-e{edges}-w{warps}": (f"min{threshold}", dict(
+            tail_edges_per_program=edges, tail_num_warps=warps, tail_split_features=True
+        ))
+        for threshold in (4, 8, 16, 32)
+        for edges, warps in ((4, 1), (8, 2), (16, 2), (32, 4))
+    },
+    **{
+        f"fused{threshold}-e{edges}-w{warps}": (f"min{threshold}", dict(
+            tail_edges_per_program=edges, tail_num_warps=warps, tail_split_features=True, tail_fuse_queues=True
+        ))
+        for threshold in (4, 8, 16, 32) for edges, warps in ((4, 1), (8, 2))
+    },
+}
 CALLS = 16
 
 
@@ -65,10 +82,11 @@ def panel_mask(seed):
 def pattern_fixture(name, directory, seed):
     if name == "panel-mixed":
         return panel_mask(seed)
-    if name == "row-runs":
-        m, n = 1024, 8192
+    if name in ("row-runs", "row-imbalanced"):
+        m, n = (1024 if name == "row-runs" else 4096), 8192
         rng = np.random.default_rng(seed)
-        degree = np.resize(np.array([4, 15, 33, 64, 128], dtype=np.int32), m)
+        pattern = (4, 15, 33, 64, 128) if name == "row-runs" else (1, 1, 2, 2, 2, 4, 4, 8, 16, 128)
+        degree = np.resize(np.array(pattern, dtype=np.int32), m)
         offsets = np.r_[np.int32(0), np.cumsum(degree, dtype=np.int32)]
         cols = np.concatenate([np.sort(rng.choice(n, value, replace=False)) for value in degree])
         return torch.from_numpy(offsets), torch.from_numpy(cols).int(), (m, n)
@@ -90,22 +108,27 @@ def main():
     mode.add_argument("--tail-geometry", action="store_true")
     mode.add_argument("--tail-features", action="store_true")
     mode.add_argument("--tail-rows", action="store_true")
+    mode.add_argument("--tail-selective", action="store_true")
     parser.add_argument("--holdout", action="store_true")
     parser.add_argument("--profile", choices=sorted(set(METHODS + TAIL_METHODS).union(
-        GEOMETRY_METHODS, FEATURE_METHODS, ROW_METHODS
+        GEOMETRY_METHODS, FEATURE_METHODS, SELECTIVE_METHODS
     )))
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or (args.profile and args.case is None):
         parser.error("select --out or --case with --profile")
     launch_methods = next((methods for enabled, methods in (
-        (args.tail_rows, ROW_METHODS), (args.tail_features, FEATURE_METHODS), (args.tail_geometry, GEOMETRY_METHODS)
+        (args.tail_selective, SELECTIVE_METHODS), (args.tail_rows, ROW_METHODS),
+        (args.tail_features, FEATURE_METHODS), (args.tail_geometry, GEOMETRY_METHODS)
     ) if enabled), None)
     names = launch_methods or (TAIL_METHODS if args.tail_sweep else METHODS)
     if args.profile and args.profile not in names:
         parser.error("select a profile method available in the chosen sweep")
     if not 1 <= args.width <= 1024:
         parser.error("select a feature width between 1 and 1024")
-    fixtures = HOLDOUT_FIXTURES if args.holdout else ROW_FIXTURES if args.tail_rows else FIXTURES
+    row_sweep = args.tail_rows or args.tail_selective
+    fixtures = next((cases for enabled, cases in (
+        (args.holdout, HOLDOUT_FIXTURES), (args.tail_selective, SELECTIVE_FIXTURES), (args.tail_rows, ROW_FIXTURES)
+    ) if enabled), FIXTURES)
     if args.case is not None and not 0 <= args.case < len(fixtures):
         parser.error("select a case index in the chosen fixture set")
     torch.manual_seed(args.seed)
@@ -130,17 +153,18 @@ def main():
         edge_bytes = row_ids_gpu.nbytes + cols_gpu.nbytes
         compact_bytes = compact.nbytes + cols_gpu.nbytes
         plan_info = {
-            "edge": (0, cols.numel(), edge_bytes, 0, edge_bytes, 0),
-            "compact-edge": (0, cols.numel(), compact_bytes, compact_ms, compact_bytes, 0),
+            "edge": (0, cols.numel(), edge_bytes, 0, edge_bytes, 0, cols.numel()),
+            "compact-edge": (0, cols.numel(), compact_bytes, compact_ms, compact_bytes, 0, cols.numel()),
         }
         reorder_ms = 0
         if launch_methods:
             kinds = dict.fromkeys(kind for kind, launch in launch_methods.values())
-            options = {
-                kind: dict(panel_columns=True, tail_order="csr", compact_tail=kind != "raw",
-                           tail_row_segment_size=int(kind[3:]) if kind.startswith("row") else 0)
-                for kind in kinds
-            }
+            options = {}
+            for kind in kinds:
+                threshold = int(kind[3:]) if kind.startswith("min") else 0
+                segment_size = int(kind[3:]) if kind.startswith("row") else 32 if threshold else 0
+                options[kind] = dict(panel_columns=True, tail_order="csr", compact_tail=kind != "raw",
+                                     tail_row_segment_size=segment_size, tail_row_min_run=threshold)
         elif args.tail_sweep:
             options = {
                 "panel": dict(panel_columns=True),
@@ -178,11 +202,13 @@ def main():
             segments = 0
             if plan.tail_segments is not None:
                 index_bytes += plan.tail_segments.nbytes
-                segments = len(plan.tail_segments) - 1
+                segments = len(plan.tail_segments) - (plan.tail_flat_edges is None)
+            if plan.tail_flat_edges is not None:
+                index_bytes += plan.tail_flat_edges.nbytes
             info = (len(plan.blocks), len(plan.tail_cols), plan.nbytes,
-                    plan_ms + (reorder_ms if "rcm" in kind else 0), index_bytes, segments)
+                    plan_ms + (reorder_ms if "rcm" in kind else 0), index_bytes, segments, len(plan.tail_rows))
             gpu_plan = plan.to("cuda")
-            if (args.tail_features or args.tail_rows) and plan.blocks.numel():
+            if (args.tail_features or row_sweep) and plan.blocks.numel():
                 tail_mask = torch.zeros(plan.nnz, dtype=torch.bool, device=a.device)
                 tail_mask[gpu_plan.destinations.long()] = True
             for method, launch in launches.items():
@@ -234,10 +260,11 @@ def main():
             for method in names:
                 samples[method].append(timed_replay(graphs[method], CALLS))
         for method, values in samples.items():
-            tiles, tail, plan_bytes, prep_ms, index_bytes, segments = plan_info[method]
+            tiles, tail, plan_bytes, prep_ms, index_bytes, segments, flat_edges = plan_info[method]
             results.append(dict(matrix=name, m=shape[0], n=shape[1], nnz=cols.numel(), seed=args.seed, width=args.width,
                                 minimum=args.minimum, method=method, tiles=tiles, simt_edges=tail,
                                 plan_bytes=plan_bytes, tail_index_bytes=index_bytes, row_segments=segments,
+                                flat_edges=flat_edges,
                                 cpu_prep_ms=prep_ms, max_abs_error=errors[method],
                                 graph_us=median(values), rounds_us=" ".join(f"{value:.5f}" for value in values)))
     with open(args.out, "w", newline="") as stream:
