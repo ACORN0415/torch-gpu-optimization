@@ -25,6 +25,20 @@ from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tun
 MODES = ("separate", "packed-copy", "packed-direct")
 
 
+def mixed_fixture(size):
+    """Alternate dense 16-row windows and irregular SIMT rows."""
+    lengths, columns = [], []
+    for row in range(size):
+        if row // 16 % 2 == 0:
+            keys = torch.arange(32, dtype=torch.int32) + ((row // 16) * 32) % (size - 31)
+        else:
+            keys = ((row * 5 + torch.arange(row % 7, dtype=torch.int32) * 17) % size).unique()
+        lengths.append(keys.numel())
+        columns.append(keys)
+    offsets = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
+    return offsets, torch.cat(columns), (size, size)
+
+
 def choose_rows(offsets, cols, seed):
     selected = torch.randperm(len(offsets) - 1, generator=torch.Generator().manual_seed(seed))[:64].sort().values
     lengths = offsets.diff()[selected].long()
@@ -127,7 +141,8 @@ def benchmark(plan, sample, width, value_width, seed, args, order_rng):
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--matrices", type=Path, nargs="+", required=True)
+    parser.add_argument("--matrices", type=Path, nargs="+", default=())
+    parser.add_argument("--synthetic", type=int, nargs="+", default=(), metavar="SIZE")
     parser.add_argument("--widths", type=int, nargs="+", default=(79, 127))
     parser.add_argument("--value-widths", type=int, nargs="+", default=(64,))
     parser.add_argument("--seeds", type=int, nargs="+", default=(57, 83))
@@ -140,15 +155,24 @@ def main():
     dest.add_argument("--profile")
     args = parser.parse_args()
     widths = args.widths + list(args.value_widths)
+    if (not args.matrices and not args.synthetic) or any(size < 128 for size in args.synthetic):
+        parser.error("choose matrix files or synthetic sizes of at least 128")
     if min(widths) < 1 or max(widths) > 128 or args.reduction < 1:
         parser.error("expected feature widths in [1, 128] and positive reduction size")
-    if args.profile and any(len(v) != 1 for v in (args.matrices, args.widths, args.value_widths, args.seeds)):
+    fixture_count = len(args.matrices) + len(args.synthetic)
+    if args.profile and (fixture_count != 1 or any(len(v) != 1 for v in (args.widths, args.value_widths, args.seeds))):
         parser.error("profiling requires one condition")
     torch.set_num_threads(2)
     order_rng = random.Random(19)
     records = []
-    for path in args.matrices:
-        offsets, cols, _, shape = load_matrix(path)
+    def fixtures():
+        for path in args.matrices:
+            offsets, cols, _, shape = load_matrix(path)
+            yield path.name, (offsets, cols, shape)
+        for size in args.synthetic:
+            yield f"synthetic-{size}", mixed_fixture(size)
+
+    for name, (offsets, cols, shape) in fixtures():
         if shape[0] != shape[1] or not cols.numel():
             parser.error("shared Q/K input requires a nonempty square CSR mask")
         cpu = make_attention_window_plan(offsets, cols, shape, minimum=args.minimum,
@@ -157,9 +181,9 @@ def main():
         samples = {seed: choose_rows(offsets, cols, seed) for seed in args.seeds}
         for width, value_width, seed in product(args.widths, args.value_widths, args.seeds):
             rows = benchmark(plan, samples[seed], width, value_width, seed, args, order_rng)
-            records.extend(dict(matrix=path.name, **row) for row in rows)
+            records.extend(dict(matrix=name, **row) for row in rows)
             if rows:
-                print(path.name, width, value_width, seed,
+                print(name, width, value_width, seed,
                       {r["method"]: round(r["graph_us"], 3) for r in rows}, flush=True)
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
