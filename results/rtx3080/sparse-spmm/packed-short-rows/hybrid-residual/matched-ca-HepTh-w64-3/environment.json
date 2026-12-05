@@ -1,0 +1,39 @@
+{
+  "source": "e71a31f2d58e19bdf7ef291a9975947fb0329dfe",
+  "matrix": "ca-HepTh.txt.gz",
+  "phase": 3,
+  "rows": 68746,
+  "columns": 68746,
+  "nnz": 51971,
+  "width": 64,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "native_pin": "1985f7a89ba2b08b6ab5c10754be1ea7576743d7",
+  "native_clock": "graph-gpu",
+  "native_matrix_checked": true,
+  "libc": [
+    "glibc",
+    "2.35"
+  ],
+  "tiled_rows": 139,
+  "plan_bytes": 287908,
+  "plan_ms": 46.850317012285814,
+  "cold_pack_ms": 321.0911269998178,
+  "packed_plan_ms": {
+    "4": 0.7932439912110567,
+    "8": 0.5377029883675277,
+    "16": 0.49387902254238725
+  },
+  "hybrid_packed_short_rows": {
+    "triton-hybrid-pack4-r8": 6392,
+    "triton-hybrid-pack8-r4": 8155,
+    "triton-hybrid-pack16-r4": 9245,
+    "triton-hybrid-pack16-r4-split": 9245
+  },
+  "packed_short_rows": {
+    "4": 6418,
+    "8": 8196,
+    "16": 9296
+  },
+  "packed_plan_bytes": 274984
+}

@@ -1,0 +1,2 @@
+Hybrid packed residual: Tensor Core/short/long/empty rows, bias, ReLU, tails, packed weights and replay passed
+Packed CSR: short/long/empty rows, odd width, pitched features and changed-input replay passed

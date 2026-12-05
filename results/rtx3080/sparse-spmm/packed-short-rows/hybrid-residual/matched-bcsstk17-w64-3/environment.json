@@ -1,0 +1,39 @@
+{
+  "source": "e71a31f2d58e19bdf7ef291a9975947fb0329dfe",
+  "matrix": "bcsstk17.tar.gz",
+  "phase": 3,
+  "rows": 10974,
+  "columns": 10974,
+  "nnz": 428650,
+  "width": 64,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "native_pin": "1985f7a89ba2b08b6ab5c10754be1ea7576743d7",
+  "native_clock": "graph-gpu",
+  "native_matrix_checked": true,
+  "libc": [
+    "glibc",
+    "2.35"
+  ],
+  "tiled_rows": 10403,
+  "plan_bytes": 1894876,
+  "plan_ms": 184.56751000485383,
+  "cold_pack_ms": 320.80513300024904,
+  "packed_plan_ms": {
+    "4": 0.4172429908066988,
+    "8": 0.21797898807562888,
+    "16": 0.21333098993636668
+  },
+  "hybrid_packed_short_rows": {
+    "triton-hybrid-pack4-r8": 182,
+    "triton-hybrid-pack8-r4": 240,
+    "triton-hybrid-pack16-r4": 302,
+    "triton-hybrid-pack16-r4-split": 302
+  },
+  "packed_short_rows": {
+    "4": 525,
+    "8": 692,
+    "16": 1199
+  },
+  "packed_plan_bytes": 43896
+}

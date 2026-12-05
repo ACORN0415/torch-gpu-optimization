@@ -30,3 +30,5 @@ CUDA Graph 32회 재생을 Nsight로 측정했습니다. p2p-Gnutella31에서 �
 [Nsight 커널 요약과 실행 자원](profile/)
 
 [재현 명령](README.md#reproduce) · [정확도 검사](correctness.txt)
+
+[Tensor Core 윈도우와 짧은 잔여 행 묶음을 함께 실행](hybrid-residual/README.ko.md)

@@ -48,3 +48,5 @@ done
 For Nsight Systems, add `--profile triton-pack16-r2` to the benchmark and run it with `--trace=cuda --cuda-graph-trace=node --capture-range=cudaProfilerApi --capture-range-end=stop`.
 
 [Focused CUDA correctness checks](correctness.txt)
+
+[Pack short residual rows alongside Tensor Core windows](hybrid-residual/)
