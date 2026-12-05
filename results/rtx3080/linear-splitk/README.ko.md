@@ -15,3 +15,5 @@
 [한 번 실행하는 GEMV와 K 루프 파이프라인 비교](simt-gemv/prepared-crossover/README.ko.md)
 
 [좁은 출력의 긴 K GEMV에서 8분할과 16분할 비교](simt-gemv/narrow-split-tuning/README.ko.md)
+
+[SIMT GEMV에서 빈 분할과 단일 분할 합산 생략](simt-gemv/compact-empty-splits/README.ko.md)

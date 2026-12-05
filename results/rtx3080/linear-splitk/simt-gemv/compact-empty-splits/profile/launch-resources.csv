@@ -1,0 +1,14 @@
+trace,kernel,grid_x,grid_y,grid_z,block_x,registers_per_thread,dynamic_shared_bytes,calls,median_us
+fp16-case-2-compact-b16,_gemv_partials,191,33,1,128,40,16,32,36.9775
+fp16-case-2-compact-b16,_reduce,12,1,1,128,29,256,32,1.632
+fp16-case-2-compact-b256,_gemv_partials,191,33,1,128,40,16,32,37.1545
+fp16-case-2-compact-b256,_reduce,1,1,1,128,64,512,32,2.0965
+fp16-case-2-full-b256,_gemv_partials,191,64,1,128,40,16,32,41.648
+fp16-case-2-full-b256,_reduce,1,1,1,128,96,512,32,2.848
+fp16-case-4-compact-b256,_gemv_partials,257,17,1,128,33,16,32,7.232
+fp16-case-4-compact-b256,_reduce,2,1,1,128,46,512,32,1.536
+fp16-case-4-full-b256,_gemv_partials,257,128,1,128,33,16,32,30.979
+fp16-case-4-full-b256,_reduce,2,1,1,128,255,512,32,3.712
+fp16-case-6-compact-b256,_gemv_partials,34,1,1,128,33,2048,32,1.728
+fp16-case-6-full-b256,_gemv_partials,34,128,1,128,33,2048,32,19.3275
+fp16-case-6-full-b256,_reduce,1,1,1,128,255,512,32,2.496

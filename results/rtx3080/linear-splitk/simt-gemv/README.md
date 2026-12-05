@@ -38,3 +38,5 @@ done
 [Prepared single-launch GEMV crossover and loop pipelining](prepared-crossover/)
 
 [Eight-way SIMT for narrow deep-K shapes](narrow-split-tuning/)
+
+[Empty-split compaction and singleton launch elision](compact-empty-splits/)
