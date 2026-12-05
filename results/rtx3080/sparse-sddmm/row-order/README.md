@@ -63,3 +63,5 @@ done
 ```
 
 Pass `--bsmr-exporter results/local/sddmm-row-order/export-bsmr-rows` and point `--bsmr-rows` at a new local JSON path. The harness prepares the canonical SMTX mask, runs the exporter with alpha 0.3 by default and records the exact CSR fingerprint.
+
+[Adaptive 64-row bands](adaptive-bands/)

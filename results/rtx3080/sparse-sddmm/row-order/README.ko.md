@@ -31,3 +31,5 @@ ca-GrQc의 자연 순서는 SIMT 커널만 실행합니다. 그리드를 합치�
 ## 재현
 
 [영문 재현 명령](README.md#reproduce)에서 세 행렬의 원본과 저장된 행 순서를 지정하면 됩니다. 입력 CSR 해시, 저자 코드 커밋, alpha가 맞는 경우에 측정합니다. 같은 명령에 `--order-seed 719`를 붙이면 두 번째 세션, `--one-grid --order-seed 553`을 붙이면 융합 그리드 세션을 재현합니다. 행 순서 재생성용 CUDA 코드와 빌드 명령도 영문 문서에 있습니다.
+
+[64행 단위 적응형 재배치](adaptive-bands/README.ko.md)
