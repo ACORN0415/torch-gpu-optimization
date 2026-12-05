@@ -201,7 +201,7 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
                             BV: tl.constexpr, GROUPS: tl.constexpr, QK: tl.constexpr,
                             Q_PITCH: tl.constexpr, K_PITCH: tl.constexpr, PEEL_QK: tl.constexpr,
                             ONLINE: tl.constexpr, FULL_V: tl.constexpr, V_PITCH: tl.constexpr,
-                            HEAVY_COUNT: tl.constexpr, HEAVY_START: tl.constexpr):
+                            HEAVY_COUNT: tl.constexpr, HEAVY_START: tl.constexpr, SHORT_F: tl.constexpr):
     program = tl.program_id(0)
     if HEAVY_COUNT:
         # Move the high-degree suffix ahead of the window and shorter CSR CTAs.
@@ -221,14 +221,14 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
             q, k, v, offsets, remaining, out, rows, row_ends, grid_ends,
             TILES, 4, LIMIT, D, F, W, V, D ** -0.5,
             empty, empty_count, active_grid, ONLINE=ONLINE, FULL_V=FULL_V,
-            PID_OFFSET=WINDOWS, A_PITCH=Q_PITCH, B_PITCH=K_PITCH, V_PITCH=V_PITCH, program=program,
+            PID_OFFSET=WINDOWS, A_PITCH=Q_PITCH, B_PITCH=K_PITCH, V_PITCH=V_PITCH, program=program, SHORT_F=SHORT_F,
         )
 
 
 def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                                  single_launch=False, remainder_warps=2, output_dtype=torch.float32,
                                  qk_tile=32, peel_qk=False, remainder_schedule="auto",
-                                 heavy_first_degree=None):
+                                 heavy_first_degree=None, short_qk_tile=None):
     """Run a window plan with finite BF16 features and FP32 accumulation.
 
     Store the final output directly in FP32 or BF16. Query, key and value
@@ -241,7 +241,8 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     limit it keeps the existing two-pass fallback. "online" streams rows
     longer than 32 edges. "whole" uses the whole-row schedule and fallback.
     heavy_first_degree moves residual bands at or above that padded degree
-    to the front of an eligible single mixed grid.
+    to the front of an eligible single mixed grid. short_qk_tile optionally
+    sets the feature tile for non-streaming SIMT rows in an online launch.
     """
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
@@ -267,6 +268,8 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         not single_launch or type(heavy_first_degree) is not int or heavy_first_degree not in (128, 256)
     ):
         raise ValueError("Heavy-first scheduling requires a single mixed grid and a degree cutoff of 128 or 256")
+    if short_qk_tile is not None and (type(short_qk_tile) is not int or short_qk_tile not in (16, 32, 64)):
+        raise ValueError("Expected a short-row QK tile of 16, 32 or 64")
     windows = plan.starts.numel()
     width = v.shape[1]
     shape = (q.shape[0], width)
@@ -280,12 +283,14 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     online = ((remainder_schedule == "online" and max_tile > 32)
               or (remainder_schedule == "auto" and max_tile >= 512 and whole_elements == 32768))
     online_edges = 32 if online else 0
+    short_feature_tile = feature_tile
     if online:
+        short_feature_tile = min(short_qk_tile or 16, feature_tile)
         feature_tile = min(16, feature_tile)
     if single_launch and windows and (needs_remainder or len(plan.tile_groups) > 1):
         padded_elements = online_edges * max(feature_tile, full_value_tile) if online else whole_elements
         if padded_elements <= 32768:
-            limit = min(32, 32768 // (4 * max(feature_tile, value_tile)))
+            limit = min(32, 32768 // (4 * max(short_feature_tile, value_tile)))
             tiles, row_ends, grid_ends = [], [], []
             grid = heavy_start = 0
             for tile, begin, count in plan.buckets.bands:
@@ -308,6 +313,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     max(16, full_value_tile), plan.tile_groups, qk_tile, q.stride(0), k.stride(0), peel_qk,
                     online_edges, full_value_tile if online else 0, v.stride(0),
                     heavy_count, heavy_start if heavy_count else 0,
+                    short_feature_tile if short_feature_tile != feature_tile else None,
                     num_warps=remainder_warps,
                 )
             return result
@@ -320,6 +326,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
             num_warps=remainder_warps, rows_per_cta=4, pack_degree=32, block_v=64,
             empty_rows=empty_rows, _reserved_rows=reserved, output_dtype=output_dtype,
             block_qk=16 if online else None, online_edges=online_edges or None,
+            short_qk_tile=short_qk_tile,
         )
     elif covered_rows == q.shape[0]:
         result = torch.empty(shape, device=q.device, dtype=output_dtype)

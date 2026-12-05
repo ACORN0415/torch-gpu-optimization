@@ -35,3 +35,5 @@ for phase in 1 2 3; do
     --out "results/local/sddmm-attention-qk/wiki-Vote.txt.gz-$phase"
 done
 ```
+
+[Independent short-row tiles in online attention](short-row-tile/) · [한국어](short-row-tile/README.ko.md)
