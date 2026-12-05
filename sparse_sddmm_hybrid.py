@@ -302,8 +302,26 @@ def _tile_destinations(mapping, offsets, tile, row_lane, col_lane, MAP_KIND: tl.
 
 
 @triton.jit
+def _tile_feature_step(a, b, row, col, k, acc, M: tl.constexpr, N: tl.constexpr,
+                       K_LIMIT: tl.constexpr, A_PITCH: tl.constexpr, B_PITCH: tl.constexpr,
+                       KEY_ROW_MAJOR: tl.constexpr):
+    row_valid = row[:, None] < M
+    col_valid = col[:, None] < N
+    if K_LIMIT is not None:
+        feature_valid = k[None, :] < K_LIMIT
+        row_valid = row_valid & feature_valid
+        col_valid = col_valid & feature_valid
+    x = tl.load(a + row[:, None] * A_PITCH + k[None, :], row_valid, 0)
+    y = tl.load(b + col[:, None] * B_PITCH + k[None, :], col_valid, 0)
+    if KEY_ROW_MAJOR:
+        return tl.dot(y, tl.trans(x), acc)
+    return tl.dot(x, tl.trans(y), acc)
+
+
+@triton.jit
 def _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, third, fourth,
                   M: tl.constexpr, N: tl.constexpr, K: tl.constexpr, BN: tl.constexpr,
+                  A_PITCH: tl.constexpr, B_PITCH: tl.constexpr,
                   row_order, col_order, tile_columns, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr, MAP_KIND: tl.constexpr):
     axis = tl.arange(0, 16)
     col_lane = tl.arange(0, BN)
@@ -330,16 +348,15 @@ def _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, third,
         acc = tl.zeros((BN, 16), tl.float32)
     else:
         acc = tl.zeros((16, BN), tl.float32)
-    for block in range(tl.cdiv(K, 32)):
+    peel: tl.constexpr = (A_PITCH != K or B_PITCH != K) and K % 32 != 0 and A_PITCH % 8 == 0 and B_PITCH % 8 == 0
+    blocks_k: tl.constexpr = K // 32 if peel else tl.cdiv(K, 32)
+    limit: tl.constexpr = None if peel else K
+    for block in range(blocks_k):
         k = block * 32 + feature
-        x = tl.load(a + row[:, None] * K + k[None, :],
-                    (row[:, None] < M) & (k[None, :] < K), 0)
-        y = tl.load(b + col[:, None] * K + k[None, :],
-                    (col[:, None] < N) & (k[None, :] < K), 0)
-        if KEY_ROW_MAJOR:
-            acc = tl.dot(y, tl.trans(x), acc)
-        else:
-            acc = tl.dot(x, tl.trans(y), acc)
+        acc = _tile_feature_step(a, b, row, col, k, acc, M, N, limit, A_PITCH, B_PITCH, KEY_ROW_MAJOR)
+    if peel:
+        k = blocks_k * 32 + feature
+        acc = _tile_feature_step(a, b, row, col, k, acc, M, N, K, A_PITCH, B_PITCH, KEY_ROW_MAJOR)
     if KEY_ROW_MAJOR:
         tile_ids = tiles[:, None] if BN > 16 else tiles
         dest = _tile_destinations(mapping, map_offsets, tile_ids, col_lane[:, None] % 16,
@@ -356,23 +373,25 @@ def _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, third,
 @triton.jit
 def _compute_pair_or_single(a, b, blocks, mapping, map_offsets, out, first, second,
                             M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
+                            A_PITCH: tl.constexpr, B_PITCH: tl.constexpr,
                             row_order, col_order, tile_columns, KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr, MAP_KIND: tl.constexpr):
     if second >= 0:
         _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, first, first,
-                      M, N, K, 32, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                      M, N, K, 32, A_PITCH, B_PITCH, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
     else:
         _compute_tile(a, b, blocks, mapping, map_offsets, out, first, first, first, first,
-                      M, N, K, 16, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                      M, N, K, 16, A_PITCH, B_PITCH, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
 
 
 @triton.jit
 def _tile_sddmm(a, b, blocks, mapping, map_offsets, out, M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
+                A_PITCH: tl.constexpr, B_PITCH: tl.constexpr,
                 row_order=None, col_order=None, tile_columns=None, pairs=None, GROUP: tl.constexpr = 2,
                 KEY_GROUP: tl.constexpr = False, KEY_ROW_MAJOR: tl.constexpr = False, MAP_KIND: tl.constexpr = 0):
     tile = tl.program_id(0).to(tl.int64)
     if pairs is None:
         _compute_tile(a, b, blocks, mapping, map_offsets, out, tile, tile, tile, tile,
-                      M, N, K, 16, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                      M, N, K, 16, A_PITCH, B_PITCH, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
     else:
         first = tl.load(pairs + GROUP * tile).to(tl.int64)
         second = tl.load(pairs + GROUP * tile + 1).to(tl.int64)
@@ -381,13 +400,16 @@ def _tile_sddmm(a, b, blocks, mapping, map_offsets, out, M: tl.constexpr, N: tl.
             if third >= 0:
                 fourth = tl.load(pairs + GROUP * tile + 3).to(tl.int64)
                 _compute_tile(a, b, blocks, mapping, map_offsets, out, first, second, third, fourth,
-                              M, N, K, 64, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                              M, N, K, 64, A_PITCH, B_PITCH, row_order, col_order, tile_columns,
+                              KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
             else:
                 _compute_pair_or_single(a, b, blocks, mapping, map_offsets, out, first, second,
-                                        M, N, K, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                                        M, N, K, A_PITCH, B_PITCH, row_order, col_order, tile_columns,
+                                        KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
         else:
             _compute_pair_or_single(a, b, blocks, mapping, map_offsets, out, first, second,
-                                    M, N, K, row_order, col_order, tile_columns, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+                                    M, N, K, A_PITCH, B_PITCH, row_order, col_order, tile_columns,
+                                    KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
 
 
 def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False,
@@ -402,13 +424,15 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     Tail launch settings reuse the plan's stored edge order and index encoding.
     Tail feature splitting reduces the power-of-two prefix and remaining
     features separately in the same kernel, with FP32 accumulation.
+    Row-pitched features can use different row strides, with consecutive
+    columns and no overlap between rows.
     """
     indices = (plan.blocks, plan.mapping, plan.destinations, plan.row_order, plan.col_order)
     if (a.ndim != 2 or b.ndim != 2 or (a.shape[0], b.shape[0]) != plan.shape
             or a.shape[1] != b.shape[1] or not 1 <= a.shape[1] <= 1024
             or not a.is_cuda or b.device != a.device or b.dtype != a.dtype
             or a.dtype not in (torch.float16, torch.bfloat16)
-            or not a.is_contiguous() or not b.is_contiguous()
+            or any(not t.is_contiguous() and (t.stride(1) != 1 or t.stride(0) < t.shape[1]) for t in (a, b))
             or any(t.device != a.device or t.dtype != torch.int32 or not t.is_contiguous() for t in indices)):
         raise ValueError("Expected matching CUDA FP16/BF16 features and a CUDA int32 tile plan")
     group_by_key = key_groups is not None
@@ -464,19 +488,23 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
         raise ValueError("Expected a CUDA int32 group schedule for the tile plan")
     out = torch.empty(plan.nnz, dtype=torch.float32, device=a.device)
     k = a.shape[1]
+    a_pitch, b_pitch = (k if t.is_contiguous() else t.stride(0) for t in (a, b))
     with torch.cuda.device(a.device):
         if tile_count:
             programs = tile_count if pairs is None else pairs.shape[0]
             row_order = plan.row_order if plan.row_order.numel() else None
             col_order = plan.col_order if plan.col_order.numel() else None
             x, y = a, b
+            x_pitch, y_pitch = a_pitch, b_pitch
             m, n = plan.shape
             if group_by_key:
                 x, y = b, a
+                x_pitch, y_pitch = b_pitch, a_pitch
                 m, n = n, m
                 row_order, col_order = col_order, row_order
             _tile_sddmm[(programs,)](
-                x, y, plan.blocks, plan.mapping, plan.map_offsets, out, m, n, k, row_order, col_order, tile_columns,
+                x, y, plan.blocks, plan.mapping, plan.map_offsets, out, m, n, k, x_pitch, y_pitch,
+                row_order, col_order, tile_columns,
                 pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
             )
         if nnz_tail:
@@ -488,6 +516,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
             _sampled_dot[(triton.cdiv(nnz_tail, tail_edges_per_program),)](
                 a, b, tail_rows, tail_cols, out, nnz_tail, k, tail_edges_per_program, features,
                 plan.destinations if plan.destinations.numel() else None,
-                row_bases=tail_bases, ROW_GROUP=TAIL_EDGES, SUFFIX=suffix, num_warps=tail_num_warps,
+                row_bases=tail_bases, ROW_GROUP=TAIL_EDGES, SUFFIX=suffix, A_PITCH=a_pitch, B_PITCH=b_pitch,
+                num_warps=tail_num_warps,
             )
     return out

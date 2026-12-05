@@ -8,17 +8,20 @@ import triton.language as tl
 
 
 @triton.jit
-def _sum_sampled_features(a, b, row, col, edge_valid, features, K: tl.constexpr):
+def _sum_sampled_features(a, b, row, col, edge_valid, features, K: tl.constexpr,
+                          A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
     valid = edge_valid[:, None] & (features[None, :] < K)
-    x = tl.load(a + row[:, None] * K + features[None, :], valid, 0).to(tl.float32)
-    y = tl.load(b + col[:, None] * K + features[None, :], valid, 0).to(tl.float32)
+    x = tl.load(a + row[:, None] * A_PITCH + features[None, :], valid, 0).to(tl.float32)
+    y = tl.load(b + col[:, None] * B_PITCH + features[None, :], valid, 0).to(tl.float32)
     return tl.sum(x * y, axis=1)
 
 
 @triton.jit
 def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr,
                  destinations=None, row_bases=None, column_high_bits=None, ROW_GROUP: tl.constexpr = None,
-                 SUFFIX: tl.constexpr = 0):
+                 SUFFIX: tl.constexpr = 0, A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None):
+    a_pitch: tl.constexpr = K if A_PITCH is None else A_PITCH
+    b_pitch: tl.constexpr = K if B_PITCH is None else B_PITCH
     edge = tl.program_id(0).to(tl.int64) * E + tl.arange(0, E)
     edge_valid = edge < nnz
     row = tl.load(rows + edge, edge_valid, 0).to(tl.int64)
@@ -34,9 +37,9 @@ def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F
         word = tl.load(column_high_bits + tl.program_id(0) // (32 // E)).to(tl.uint32, bitcast=True)
         high = ((word >> (edge % 32).to(tl.uint32)) & 1).to(tl.int64)
         col += high << 16
-    value = _sum_sampled_features(a, b, row, col, edge_valid, tl.arange(0, F), K)
+    value = _sum_sampled_features(a, b, row, col, edge_valid, tl.arange(0, F), K, a_pitch, b_pitch)
     if SUFFIX:
-        value += _sum_sampled_features(a, b, row, col, edge_valid, F + tl.arange(0, SUFFIX), K)
+        value += _sum_sampled_features(a, b, row, col, edge_valid, F + tl.arange(0, SUFFIX), K, a_pitch, b_pitch)
     dst = edge if destinations is None else tl.load(destinations + edge, edge_valid, 0).to(tl.int64)
     tl.store(out + dst, value, edge_valid)
 
