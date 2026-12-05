@@ -1,0 +1,2 @@
+matrix,rows,columns,nnz,width,tiles64,tiles16,tiles8,gamma,delta,threshold64,threshold16,threshold8,tilespmm_prepare_ms,tilespmm_ms,tilespmm_tflops,cusparse_prepare_ms,cusparse_ms,cusparse_tflops
+pattern.mtx,8298,8298,103689,32,0,0,5995,5.0,3.0,32,32,16,5.33477604,0.0157962237,0.420106485,2.505,0.0287539195,0.230789267

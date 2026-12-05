@@ -62,3 +62,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [FP16 sparse weight decomposition and cuSPARSELt on RTX 3080](weight-split/)
 
 [Native TileSpMM comparison with complete SpMM CUDA Graph replay](tilespmm/)
+
+[Packed short rows for CSR SpMM](packed-short-rows/)

@@ -9,3 +9,5 @@
 - [잔여 타일 크기와 주소 계산, 패킹 비교](weight-split/fused-residual/tiles/README.ko.md)
 
 [독립 SpMM을 CUDA Graph로 재생한 공식 TileSpMM 비교](tilespmm/README.ko.md)
+
+[CSR SpMM 짧은 행 묶음 처리](packed-short-rows/README.ko.md)

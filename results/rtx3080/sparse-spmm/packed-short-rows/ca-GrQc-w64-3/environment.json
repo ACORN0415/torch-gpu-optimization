@@ -1,0 +1,33 @@
+{
+  "source": "f0a4d760845893bfcba618923d16716ed40691d8",
+  "matrix": "ca-GrQc.txt.gz",
+  "phase": 3,
+  "rows": 26197,
+  "columns": 26197,
+  "nnz": 28980,
+  "width": 64,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "native_pin": "1985f7a89ba2b08b6ab5c10754be1ea7576743d7",
+  "native_clock": "graph-gpu",
+  "native_matrix_checked": true,
+  "libc": [
+    "glibc",
+    "2.35"
+  ],
+  "tiled_rows": 289,
+  "plan_bytes": 135984,
+  "plan_ms": 26.39832001295872,
+  "cold_pack_ms": 326.21711801039055,
+  "packed_plan_ms": {
+    "4": 0.6056349957361817,
+    "8": 0.45399399823509157,
+    "16": 0.38409000262618065
+  },
+  "packed_short_rows": {
+    "4": 3585,
+    "8": 4406,
+    "16": 4877
+  },
+  "packed_plan_bytes": 104788
+}
