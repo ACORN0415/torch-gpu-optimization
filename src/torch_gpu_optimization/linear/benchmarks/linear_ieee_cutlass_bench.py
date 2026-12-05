@@ -34,6 +34,7 @@ TILES = {
     "triton-128x32-w4": (128, 32, 4),
 }
 METHODS = ("cutlass-simt", "triton-policy", *TILES)
+PITCHED_METHODS = ("cutlass-pitched", "triton-pitched-masked", "triton-pitched-policy")
 
 
 class CutlassPartials:
@@ -65,19 +66,23 @@ def create_methods(a, weight, span, cutlass, names):
     n = weight.shape[0]
     splits = triton.cdiv(k, span)
     methods = {}
+    pitched = None
+    if any(name in PITCHED_METHODS for name in names):
+        pitched = pack_linear_ieee_weight(weight, align_columns=True)
     for name in names:
-        if name == "triton-policy":
-            methods[name] = (prepare_linear_ieee(a, weight, split_k=span), None)
+        operand = pitched if name in PITCHED_METHODS else weight
+        if name in ("triton-policy", "triton-pitched-policy"):
+            methods[name] = (prepare_linear_ieee(a, operand, split_k=span), None)
             continue
 
         output = a.new_empty((m, n))
         partials = a.new_empty((splits, m, n)) if splits > 1 else output
-        if name == "cutlass-simt":
-            producer = cutlass.bind(a, weight, partials, span)
+        if name in ("cutlass-simt", "cutlass-pitched"):
+            producer = cutlass.bind(a, operand, partials, span)
         else:
-            bn, bk, warps = TILES[name]
+            bn, bk, warps = TILES["triton-128x16-w2"] if name == "triton-pitched-masked" else TILES[name]
             grid = (triton.cdiv(m, 16), triton.cdiv(n, bn), splits)
-            producer = partial(_ieee_partials[grid], a, weight, partials, m, n, k, a.stride(0), weight.stride(1),
+            producer = partial(_ieee_partials[grid], a, operand, partials, m, n, k, a.stride(0), operand.stride(1),
                                16, bn, bk, span, PACKED_WEIGHT=True, num_warps=warps, num_stages=1)
 
         def run(produce=producer, parts=partials, out=output):
@@ -106,12 +111,14 @@ def main():
     ))
     parser.add_argument("--dtypes", nargs="+", choices=DTYPES, default=tuple(DTYPES))
     parser.add_argument("--seeds", nargs="+", type=int, default=(1, 2, 3))
-    parser.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
+    available = (*METHODS, *PITCHED_METHODS)
+    parser.add_argument("--methods", nargs="+", choices=available, default=METHODS)
+    parser.add_argument("--distribution", choices=("normal", "uniform"), default="normal")
     parser.add_argument("--split-k", type=int, default=512, choices=(128, 256, 512, 1024, 2048))
     parser.add_argument("--order-seed", type=int, default=0)
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--calls", type=int, default=16)
-    parser.add_argument("--profile", choices=METHODS)
+    parser.add_argument("--profile", choices=available)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     if (args.profile is None) == (args.out is None) or min(args.rounds, args.calls) < 1:
@@ -130,8 +137,16 @@ def main():
         for dtype in args.dtypes:
             for seed in args.seeds:
                 generator = torch.Generator().manual_seed(seed)
-                a = (torch.randn((m, k), generator=generator) * k**-0.5).cuda()
-                weight = pack_linear_ieee_weight(torch.randn((n, k), generator=generator).to(device="cuda", dtype=DTYPES[dtype]))
+                if args.distribution == "normal":
+                    a_host = torch.randn((m, k), generator=generator) * k**-0.5
+                    weight_host = torch.randn((n, k), generator=generator)
+                else:
+                    scale = k**-0.5
+                    a_host = torch.empty((m, k)).uniform_(-scale, scale, generator=generator)
+                    weight_host = torch.empty((n, k)).uniform_(-0.5, 0.5, generator=generator)
+                a = a_host.cuda()
+                weight = pack_linear_ieee_weight(weight_host.to(device="cuda", dtype=DTYPES[dtype]))
+                del a_host, weight_host
                 methods = create_methods(a, weight, args.split_k, cutlass, names)
                 outputs = {name: run() for name, (run, _) in methods.items()}
                 torch.cuda.synchronize()
@@ -172,7 +187,9 @@ def main():
                             method=name, median_us=median(values), rounds_us=" ".join(f"{value:.5f}" for value in values),
                             output_differences=initial[name], replay_differences=replay[name],
                             partial_differences=initial_partials[name],
-                            scratch_bytes=4 * m * n * triton.cdiv(k, args.split_k) if k > args.split_k else 0))
+                            scratch_bytes=4 * m * n * triton.cdiv(k, args.split_k) if k > args.split_k else 0,
+                            packed_padding_bytes=(triton.cdiv(n, 128) * 128 - n) * k * weight.element_size()
+                            if name in PITCHED_METHODS else 0))
                 print(f"{m}x{n}x{k} {dtype} seed={seed}: FP64 and replay checked", flush=True)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -189,6 +206,7 @@ def main():
         gpu=torch.cuda.get_device_name(), compute_capability=torch.cuda.get_device_capability(),
         torch=str(torch.__version__), triton=triton.__version__, shapes=args.shapes, dtypes=args.dtypes, seeds=args.seeds,
         rounds=args.rounds, calls=args.calls, split_k=args.split_k, order_seed=args.order_seed, methods=names,
+        distribution=args.distribution,
     ), indent=2) + "\n")
 
 

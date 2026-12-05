@@ -10,9 +10,36 @@ from torch_gpu_optimization.linear.linear_splitk import _storage_alias
 
 
 @triton.jit
+def _ieee_dot(a, weight, row, col, m, n, k, a_pitch, w_pitch, start,
+              BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, SPAN: tl.constexpr,
+              PACKED_WEIGHT: tl.constexpr, FULL_COLUMNS: tl.constexpr, FULL_FEATURES: tl.constexpr):
+    lane = tl.arange(0, BK)
+    acc = tl.full((BM, BN), 0, tl.float32)
+    steps = SPAN // BK if FULL_FEATURES else tl.minimum(tl.cdiv(k - start, BK), SPAN // BK)
+    for block in range(steps):
+        depth = start + block * BK + lane
+        a_mask = row[:, None] < m
+        w_mask = tl.full((BK, BN), True, tl.int1)
+        if not FULL_FEATURES:
+            a_mask = a_mask & (depth[None, :] < k)
+            w_mask = w_mask & (depth[:, None] < k)
+        if not FULL_COLUMNS:
+            w_mask = w_mask & (col[None, :] < n)
+        x = tl.load(a + row[:, None] * a_pitch + depth[None, :], a_mask, 0)
+        if PACKED_WEIGHT:
+            index = depth[:, None] * w_pitch + col[None, :]
+        else:
+            index = col[None, :] * w_pitch + depth[:, None]
+        w = tl.load(weight + index, w_mask, 0).to(tl.float32)
+        acc = tl.dot(x, w, acc, input_precision="ieee")
+    return acc
+
+
+@triton.jit
 def _ieee_partials(a, weight, partials, m, n, k, a_pitch, w_pitch,
                    BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, SPAN: tl.constexpr,
-                   FLAT_GRID: tl.constexpr = False, PACKED_WEIGHT: tl.constexpr = False):
+                   FLAT_GRID: tl.constexpr = False, PACKED_WEIGHT: tl.constexpr = False,
+                   INTERIOR_TILES: tl.constexpr = False):
     if FLAT_GRID:
         program = tl.program_id(0).to(tl.int64)
         m_tiles = tl.cdiv(tl.cast(m, tl.int64), BM)
@@ -25,20 +52,23 @@ def _ieee_partials(a, weight, partials, m, n, k, a_pitch, w_pitch,
         col_tile = tl.program_id(1).to(tl.int64)
         split = tl.program_id(2).to(tl.int64)
     row = row_tile * BM + tl.arange(0, BM)
-    col = col_tile * BN + tl.arange(0, BN)
-    lane = tl.arange(0, BK)
-    acc = tl.full((BM, BN), 0, tl.float32)
+    first_col = col_tile * BN
+    col = first_col + tl.arange(0, BN)
     start = split * SPAN
-    for block in range(tl.minimum(tl.cdiv(k - start, BK), SPAN // BK)):
-        depth = start + block * BK + lane
-        x = tl.load(a + row[:, None] * a_pitch + depth[None, :],
-                    (row[:, None] < m) & (depth[None, :] < k), 0)
-        if PACKED_WEIGHT:
-            index = depth[:, None] * w_pitch + col[None, :]
+    # A whole CTA can omit each mask when its tile remains inside the logical shape.
+    if INTERIOR_TILES and first_col + BN <= n:
+        if start + SPAN <= k:
+            acc = _ieee_dot(a, weight, row, col, m, n, k, a_pitch, w_pitch, start,
+                            BM, BN, BK, SPAN, PACKED_WEIGHT, True, True)
         else:
-            index = col[None, :] * w_pitch + depth[:, None]
-        w = tl.load(weight + index, (col[None, :] < n) & (depth[:, None] < k), 0).to(tl.float32)
-        acc = tl.dot(x, w, acc, input_precision="ieee")
+            acc = _ieee_dot(a, weight, row, col, m, n, k, a_pitch, w_pitch, start,
+                            BM, BN, BK, SPAN, PACKED_WEIGHT, True, False)
+    elif INTERIOR_TILES and start + SPAN <= k:
+        acc = _ieee_dot(a, weight, row, col, m, n, k, a_pitch, w_pitch, start,
+                        BM, BN, BK, SPAN, PACKED_WEIGHT, False, True)
+    else:
+        acc = _ieee_dot(a, weight, row, col, m, n, k, a_pitch, w_pitch, start,
+                        BM, BN, BK, SPAN, PACKED_WEIGHT, False, False)
     index = (split * m + row[:, None]) * n + col[None, :]
     tl.store(partials + index, acc, (row[:, None] < m) & (col[None, :] < n))
 
@@ -88,15 +118,23 @@ def _unit_inner_stride(tensor):
 
 
 @torch.no_grad()
-def pack_linear_ieee_weight(weight):
-    """Return logical (N, K) weights whose backing storage is contiguous K-by-N.
+def pack_linear_ieee_weight(weight, *, align_columns=False):
+    """Return logical (N, K) weights in K-by-N storage.
+
+    Set align_columns to pad the physical row pitch to a multiple of 128
+    elements. The logical shape is unchanged.
 
     May reuse a suitable view. When packing copies, later mutations of the
     original weights do not affect the returned tensor.
     """
     if weight.ndim != 2 or not weight.is_cuda or weight.dtype not in _WEIGHT_DTYPES or weight.is_neg():
         raise ValueError("Expected a CUDA FP16, BF16 or FP32 weight matrix")
-    return weight.mT.contiguous().mT
+    n, k = weight.shape
+    if not align_columns or not (n and k) or n % 128 == 0:
+        return weight.mT.contiguous().mT
+    pitch = triton.cdiv(n, 128) * 128
+    return weight.new_empty((k, pitch))[:, :n].mT.copy_(weight)
+
 
 def prepare_linear_ieee(a, weight, *, split_k=512, out=None):
     """Bind a CUDA FP32 activation and FP16/BF16/FP32 rows of weights.
@@ -146,6 +184,10 @@ def prepare_linear_ieee(a, weight, *, split_k=512, out=None):
         bk = 16 if k % 32 == 16 else 32
         if n >= 4096 and k >= 4096 and m > 16:
             bk, warps = 16, 2
+    pitched_interior = (sm86_packed and 9 <= m <= 16 and n >= 4096 and k >= 2048 and split_k == 512
+                        and n % 128 != 0 and weight.stride(1) % 128 == 0 and weight.data_ptr() % 16 == 0)
+    if pitched_interior:
+        bk, warps = 16, 2
     if single_row:
         rows, columns = packed_columns, m
     else:
@@ -163,7 +205,7 @@ def prepare_linear_ieee(a, weight, *, split_k=512, out=None):
         dot = partial(_ieee_packed_partials[grid], *inputs, split_k, 128, bk, flat, num_warps=4)
     else:
         dot = partial(_ieee_partials[grid], *inputs, bm, bn, bk, split_k, FLAT_GRID=flat,
-                      PACKED_WEIGHT=packed, num_warps=warps, num_stages=1)
+                      PACKED_WEIGHT=packed, INTERIOR_TILES=pitched_interior, num_warps=warps, num_stages=1)
     reduce = partial(_sum_partials_in_order[sum_grid],
                      partials, out, m * n, splits, sum_block, num_warps=4) if splits > 1 else None
 

@@ -48,6 +48,40 @@ def verify_shape(m, n, k, dtype, split_k):
     equal_bits(out, packed_out)
 
 
+def check_aligned_weights():
+    device = "cuda"
+    for dtype, k in product((torch.float16, torch.bfloat16), (1536, 2048, 2049, 2064)):
+        m, n = 9, 4097
+        a = torch.randn((m, k), device=device).mul_(k**-0.5)
+        weight = torch.randn((n, k), dtype=dtype, device=device)
+        aligned = pack_linear_ieee_weight(weight, align_columns=True)
+        pitch = 4224
+        assert aligned.shape == weight.shape
+        assert aligned.stride() == (1, pitch)
+        assert aligned.untyped_storage().nbytes() == k * pitch * weight.element_size()
+        # Arbitrary pitch padding must not contribute to an output or a partial.
+        aligned.as_strided((k, pitch), (pitch, 1))[:, n:].fill_(float("nan"))
+        reference = prepare_linear_ieee(a, pack_linear_ieee_weight(weight))
+        run = prepare_linear_ieee(a, aligned)
+        out = run()
+        equal_bits(reference(), out)
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            run()
+        a.neg_()
+        out.fill_(float("nan"))
+        graph.replay()
+        equal_bits(reference(), out)
+
+    # Exercise a full K16 tail and the optimized path with negative-zero products.
+    a = -torch.full((9, 2064), torch.finfo(torch.float32).tiny, device=device)
+    weight = torch.zeros((4097, 2064), device=device, dtype=torch.bfloat16)
+    weight[:, -1] = torch.finfo(torch.bfloat16).tiny
+    aligned = pack_linear_ieee_weight(weight, align_columns=True)
+    equal_bits(linear_ieee(a, pack_linear_ieee_weight(weight)), linear_ieee(a, aligned))
+
+
 def check_edges():
     a = torch.ones((2, 3), device="cuda", dtype=torch.float32)
     w = torch.ones((2, 3), device="cuda", dtype=torch.bfloat16)
@@ -90,7 +124,9 @@ def main():
     for (m, n, k), dtype in product(shapes, (torch.float16, torch.bfloat16)):
         verify_shape(m, n, k, dtype, 512 if n >= 1024 else 128)
     check_edges()
+    check_aligned_weights()
     print("Sixteen packed and row-major replay cases, flattened grids, and empty, signed-zero and negative views passed")
+    print("Aligned packed weights passed FP16/BF16 replay, NaN padding and K-tail parity")
 
 
 if __name__ == "__main__":
