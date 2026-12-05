@@ -63,15 +63,26 @@ def check_edges():
 
 
 def check_tail_edges():
+    cases = (
+        (17, 129, 257, 4, {}),
+        (35, 129, 257, 5, {}),
+        (1, 65, 7, 4, {}),
+        (193, 129, 257, 10, {"tile_m": 64, "full_k": True, "group_m": 4, "stages": 3}),
+        (129, 129, 193, 5, {"tile_m": 32, "full_k": True, "group_m": 2, "stages": 4}),
+        (65, 129, 257, 3, {"tile_m": 32, "full_k": True, "group_m": 4}),
+    )
     for dtype in (torch.float16, torch.bfloat16):
-        for m, n, k, wave in ((17, 129, 257, 4), (35, 129, 257, 5), (1, 65, 7, 4)):
+        for m, n, k, wave, options in cases:
             a, w = inputs((m, n, k), dtype)
             out = a.new_empty((m, n))
             for compact in (False, True):
                 def run():
-                    return linear_tail_splitk(a, w, splits=8, wave_size=wave, compact_workspace=compact, out=out)
+                    return linear_tail_splitk(a, w, splits=8, wave_size=wave, compact_workspace=compact,
+                                              out=out, **options)
 
+                out.fill_(float("nan"))
                 assert run() is out
+                torch.testing.assert_close(out, (a.double() @ w.double().T).to(dtype), atol=0.008, rtol=0.008)
                 graph = capture(run)
                 a.mul_(0.5)
                 out.fill_(float("nan"))
@@ -81,7 +92,7 @@ def check_tail_edges():
             torch.testing.assert_close(linear_tail_splitk(a[:, :0].contiguous(), w[:, :0].contiguous(), out=out),
                                        torch.zeros_like(out), atol=0, rtol=0)
             assert linear_tail_splitk(a[:0], w).shape == (0, n)
-    print("Padded and compact tail Split-K odd axes, out and Graph replay passed", flush=True)
+    print("Tail Split-K padded/compact, grouped prefix, odd axes, and Graph replay passed", flush=True)
 
 
 def check_stream_edges():

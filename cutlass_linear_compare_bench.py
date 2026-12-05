@@ -10,7 +10,7 @@ import statistics
 
 import torch
 
-from linear_splitk import linear_splitk, linear_streamk
+from linear_splitk import _compact_tail_span, linear_splitk, linear_streamk, linear_tail_splitk
 from sparse_weight_residual_tune import capture, measure
 
 
@@ -25,6 +25,14 @@ STREAM_OPTIONS = {
     "triton-streamk-16x3": (16, 3, 3),
     "triton-streamk-64x2": (64, 2, 3),
     "triton-streamk-64x3": (64, 3, 3),
+}
+TAIL_SHAPES = ((129, 4096, 2048), (512, 4096, 4096), (513, 4096, 4096),
+               (64, 4384, 4096), (65, 2049, 1025), (257, 4032, 3072))
+TAIL_OPTIONS = {
+    "triton-tail-32x2": (32, 2, 1, 4),
+    "triton-tail-64x2": (64, 2, 1, 4),
+    "triton-tail-64x4-wave2": (64, 4, 2, 4),
+    "triton-tail-64x2-row-major": (64, 2, 1, 1),
 }
 CUTLASS_METHODS = tuple(
     f"cutlass-{schedule}-{tile}"
@@ -76,8 +84,11 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out")
     parser.add_argument("--case", type=int, choices=range(len(SHAPES)))
-    parser.add_argument("--profile", choices=("torch", *TRITON_METHODS, *CUTLASS_METHODS, *STREAM_OPTIONS))
-    parser.add_argument("--stream-tiles", action="store_true")
+    parser.add_argument("--profile", choices=("torch", *TRITON_METHODS, *CUTLASS_METHODS,
+                                              *STREAM_OPTIONS, *TAIL_OPTIONS))
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument("--stream-tiles", action="store_true")
+    study.add_argument("--tail-tiles", action="store_true")
     args = parser.parse_args()
     if args.profile is not None:
         if args.case is None or args.out is not None:
@@ -86,12 +97,16 @@ def main():
         parser.error("timing requires --out")
     if args.profile in STREAM_OPTIONS and not args.stream_tiles:
         parser.error("the selected profile requires --stream-tiles")
+    if args.profile in TAIL_OPTIONS and not args.tail_tiles:
+        parser.error("the selected profile requires --tail-tiles")
     torch.manual_seed(args.seed)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     rng = random.Random(args.seed)
     cutlass = Cutlass(args.library)
     rows = []
     shapes = STREAM_SHAPES if args.stream_tiles else SHAPES
+    if args.tail_tiles:
+        shapes = TAIL_SHAPES
     if args.case is not None:
         shapes = (shapes[args.case],)
     sms = torch.cuda.get_device_properties(0).multi_processor_count
@@ -116,6 +131,18 @@ def main():
                                         programs=workers, stages=stages, full_k=True,
                                         compact_workspace=True)
                 workspaces[name] = stream_workspace_bytes(m, n, k, tile_m, workers)
+        if args.tail_tiles:
+            for name, (tile_m, splits, waves, group_m) in TAIL_OPTIONS.items():
+                wave_size = sms * waves
+                entries[name] = partial(linear_tail_splitk, a, w, out=out, tile_m=tile_m,
+                                        splits=splits, wave_size=wave_size, group_m=group_m, stages=3,
+                                        full_k=True, compact_workspace=True)
+                tiles = math.ceil(m / tile_m) * math.ceil(n / 64)
+                prefix, tail = divmod(tiles, wave_size)
+                workspaces[name] = (
+                    splits * 4 * _compact_tail_span(m, n, prefix * wave_size, 64, tile_m)
+                    if tail and k > 32 else 0
+                )
         statuses = {name: 0 for name in entries}
         plans = []
         graphs = {}

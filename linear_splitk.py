@@ -43,6 +43,15 @@ def _dot(a, w, rows, cols, m, n, k, first, end,
 
 
 @triton.jit
+def _grouped_tile(tile, n_tiles, m_tiles, GROUP_M: tl.constexpr):
+    group = tile // (GROUP_M * n_tiles)
+    first_row = group * GROUP_M
+    live_rows = tl.minimum(GROUP_M, m_tiles - first_row)
+    within = tile % (GROUP_M * n_tiles)
+    return first_row + within % live_rows, within // live_rows
+
+
+@triton.jit
 def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
              SPLITS: tl.constexpr, bias=None, GELU: tl.constexpr = None, residual=None,
              GROUP_M: tl.constexpr = 1, a_pitch=None, w_pitch=None, FULL_K: tl.constexpr = False, out_pitch=None, residual_pitch=None,
@@ -53,12 +62,7 @@ def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.cons
         row_tile = tile // n_tiles
         col_tile = tile % n_tiles
     else:
-        group = tile // (GROUP_M * n_tiles)
-        first_row = group * GROUP_M
-        live_rows = tl.minimum(GROUP_M, tl.cdiv(m, BM) - first_row)
-        within = tile % (GROUP_M * n_tiles)
-        row_tile = first_row + within % live_rows
-        col_tile = within // live_rows
+        row_tile, col_tile = _grouped_tile(tile, n_tiles, tl.cdiv(m, BM), GROUP_M)
     rows = row_tile * BM + tl.arange(0, BM)
     cols = col_tile * BN + tl.arange(0, BN)
     split = tl.program_id(1)
@@ -139,7 +143,7 @@ def _compact_tail_offset(tile, prefix, m, n, row_lane, col_lane, BM: tl.constexp
 @triton.jit
 def _tail_partial(a, w, out, workspace, m, n, k, prefix, tail, span,
                   BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, SPLITS: tl.constexpr,
-                  COMPACT: tl.constexpr):
+                  COMPACT: tl.constexpr, FULL_K: tl.constexpr, GROUP_M: tl.constexpr):
     job = tl.program_id(0)
     full = job < prefix
     local = tl.maximum(job - prefix, 0)
@@ -147,13 +151,20 @@ def _tail_partial(a, w, out, workspace, m, n, k, prefix, tail, span,
     tail_tile = local // SPLITS
     tile = tl.where(full, job, prefix + tail_tile)
     n_tiles = tl.cdiv(n, BN)
-    rows = tile // n_tiles * BM + tl.arange(0, BM)
-    cols = tile % n_tiles * BN + tl.arange(0, BN)
+    row_tile = tile // n_tiles
+    col_tile = tile % n_tiles
+    if GROUP_M > 1:
+        # The reducer and compact workspace require the suffix to stay row-major.
+        prefix_rows = prefix // n_tiles
+        if row_tile < prefix_rows:
+            row_tile, col_tile = _grouped_tile(tile, n_tiles, prefix_rows, GROUP_M)
+    rows = row_tile * BM + tl.arange(0, BM)
+    cols = col_tile * BN + tl.arange(0, BN)
     blocks = tl.cdiv(k, BK)
     chunk = tl.cdiv(blocks, SPLITS)
     first = tl.where(full, 0, split * chunk)
     end = tl.where(full, blocks, tl.minimum((split + 1) * chunk, blocks))
-    result = _dot(a, w, rows, cols, m, n, k, first, end, BM, BN, BK)
+    result = _dot(a, w, rows, cols, m, n, k, first, end, BM, BN, BK, FULL_K=FULL_K)
     valid = (rows[:, None] < m) & (cols[None, :] < n)
     if full:
         tl.store(out + rows[:, None].to(tl.int64) * n + cols[None, :], result, valid)
@@ -396,22 +407,33 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     return output
 
 
-def _compact_tail_span(m, n, prefix, tile_n):
+def _compact_tail_span(m, n, prefix, tile_n, tile_m=16):
     row, col = divmod(prefix, triton.cdiv(n, tile_n))
-    remaining_rows = m - row * 16
-    return remaining_rows * n - min(remaining_rows, 16) * col * tile_n
+    remaining_rows = m - row * tile_m
+    return remaining_rows * n - min(remaining_rows, tile_m) * col * tile_n
 
 
-def linear_tail_splitk(a, weight, *, splits=4, tile_n=64, tile_k=32, wave_size=None,
+def linear_tail_splitk(a, weight, *, splits=4, tile_m=16, tile_n=64, tile_k=32,
+                       wave_size=None, group_m=1, stages=None, full_k=False,
                        compact_workspace=False, out=None):
     """Split K only for output tiles in the final partial wave.
 
     compact_workspace stores valid output elements without tile padding.
+    tile_m and stages control the row tile and producer pipeline depth.
+    full_k handles complete K tiles separately from a masked final tile.
+    group_m interleaves complete prefix rows while preserving the tail order.
     """
-    if type(compact_workspace) is not bool:
-        raise ValueError("Expected a boolean compact_workspace option")
+    if type(compact_workspace) is not bool or type(full_k) is not bool:
+        raise ValueError("Expected boolean compact_workspace and full_k options")
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16):
         raise ValueError("Expected a split count of 1, 2, 4, 8 or 16")
+    if type(tile_m) is not int or tile_m not in (16, 32, 64):
+        raise ValueError("Expected a row tile size of 16, 32, or 64")
+    if type(group_m) is not int or group_m not in (1, 2, 4, 8):
+        raise ValueError("Expected a tile row group size of 1, 2, 4, or 8")
+    if stages is not None and (type(stages) is not int or stages not in (1, 2, 3, 4, 5)):
+        raise ValueError("Expected a pipeline depth between 1 and 5")
+    launch_options = {} if stages is None else {"num_stages": stages}
     m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
     if wave_size is None:
         wave_size = torch.cuda.get_device_properties(a.device).multi_processor_count
@@ -421,22 +443,24 @@ def linear_tail_splitk(a, weight, *, splits=4, tile_n=64, tile_k=32, wave_size=N
         return output
     if not k:
         return output.zero_()
-    tiles = triton.cdiv(m, 16) * triton.cdiv(n, tile_n)
+    tiles = triton.cdiv(m, tile_m) * triton.cdiv(n, tile_n)
     prefix, tail = divmod(tiles, wave_size)
     prefix *= wave_size
     if not tail or splits == 1 or triton.cdiv(k, tile_k) == 1:
         with torch.cuda.device(a.device):
-            _partial[(tiles, 1)](a, weight, output, m, n, k, 16, tile_n, tile_k, 1, num_warps=4)
+            _partial[(tiles, 1)](a, weight, output, m, n, k, tile_m, tile_n, tile_k, 1,
+                                  GROUP_M=group_m, FULL_K=full_k, num_warps=4, **launch_options)
         return output
     with torch.cuda.device(a.device):
-        span = _compact_tail_span(m, n, prefix, tile_n) if compact_workspace else tail * 16 * tile_n
+        span = _compact_tail_span(m, n, prefix, tile_n, tile_m) if compact_workspace else tail * tile_m * tile_n
         workspace = a.new_empty((splits, span), dtype=torch.float32)
         _tail_partial[(prefix + tail * splits,)](
             a, weight, output, workspace, m, n, k, prefix, tail, span,
-            16, tile_n, tile_k, splits, compact_workspace, num_warps=4,
+            tile_m, tile_n, tile_k, splits, compact_workspace, full_k, group_m, num_warps=4,
+            **launch_options,
         )
         _tail_reduce[(tail,)](
-            workspace, output, m, n, prefix, span, 16, tile_n, splits, compact_workspace, num_warps=4,
+            workspace, output, m, n, prefix, span, tile_m, tile_n, splits, compact_workspace, num_warps=4,
         )
     return output
 
