@@ -1,0 +1,2 @@
+Tail Split-K padded/compact, grouped prefix, odd axes, and Graph replay passed
+Stream-K boundaries, wide tiles, full-K, grid cap and Graph replay passed

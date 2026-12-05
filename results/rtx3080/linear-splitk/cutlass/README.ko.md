@@ -36,3 +36,5 @@ M=16에서 Eager 호출 32회를 프로파일링했습니다. Triton Split-K의 
 [재현 명령](README.md#reproduce) · [시드 1](seed-1.csv) · [시드 2](seed-2.csv) · [시드 3](seed-3.csv)
 
 [Stream-K 타일 높이와 부분합 생성 파이프라인 후속 실험](stream-tiles/README.ko.md)
+
+[넓은 출력 타일과 앞쪽 타일 그룹화를 적용한 마지막 구간 Split-K](tail-tiles/README.ko.md)
