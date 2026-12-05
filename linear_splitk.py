@@ -280,7 +280,7 @@ def pack_linear_rows(tensor, *, alignment_bytes=256):
     return padded[:, :width].copy_(tensor)
 
 
-def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, bias=None, gelu=None, residual=None, out=None):
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, bias=None, gelu=None, residual=None, out=None, workspace=None):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output.
 
     Optional out accepts padded rows with unit inner stride and must not alias inputs.
@@ -291,6 +291,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     bias is added to the FP32 accumulation before the output rounding.
     gelu optionally applies "none" (exact) or "tanh" after rounding the linear result.
     residual is added after rounding the linear or GELU result.
+    workspace optionally reuses contiguous FP32 partial storage for splits > 1.
+    Its shape must be (splits, M, N); concurrent calls require distinct storage.
     full_k specializes the complete reduction tiles without K masks.
     """
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16, 32, 64, 128):
@@ -320,6 +322,13 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
                     residual.stride(1) == 1 and residual.stride(0) >= n
                 ))):
             raise ValueError("Expected a compatible non-aliasing residual")
+    if workspace is not None:
+        if (splits == 1 or workspace.shape != (splits, m, n)
+                or workspace.dtype != torch.float32 or workspace.device != output.device
+                or not workspace.is_contiguous()
+                or any(_storage_alias(workspace, t)
+                       for t in (a, weight, output, bias, residual) if t is not None)):
+            raise ValueError("Expected non-aliasing CUDA FP32 Split-K workspace of shape (splits, M, N)")
     if not m or not n:
         return output
     if not k:
@@ -330,7 +339,9 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     out_pitch = output.stride(0) if not output.is_contiguous() else None
     residual_pitch = residual.stride(0) if residual is not None else None
     with torch.cuda.device(a.device):
-        partial = a.new_empty((splits, m, n), dtype=torch.float32) if splits > 1 else output
+        partial = output
+        if splits > 1:
+            partial = workspace if workspace is not None else a.new_empty((splits, m, n), dtype=torch.float32)
         _partial[(triton.cdiv(m, tile_m) * triton.cdiv(n, tile_n), splits)](
             a, weight, partial, m, n, k, tile_m, tile_n, tile_k, splits, GROUP_M=group_m, num_warps=4,
             a_pitch=a.stride(0) if not a.is_contiguous() else None,
