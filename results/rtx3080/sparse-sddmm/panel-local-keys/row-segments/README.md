@@ -50,3 +50,5 @@ nsys stats --report cuda_gpu_kern_sum,cuda_gpu_trace --format csv k257-case4-row
 ```
 
 [Width 128](k128-seed-1.csv) · [Width 257](k257-seed-1.csv) · [Width 513](k513-seed-1.csv) · [Width 257 holdout](k257-holdout-seed-1.csv)
+
+[Selective row reuse and fused SIMT queues](selective/)

@@ -28,3 +28,5 @@
 구성별로 단일 호출 CUDA Graph를 32회 재생했습니다. 폭 257의 wiki-Vote에서 SIMT 노드 중앙값은 49.60 → 40.64 µs, 실행 블록 수는 24,653 → 10,617개였습니다. Tensor Core 중앙값은 각각 6.82와 6.66 µs였습니다. row-runs의 SIMT 중앙값은 25.63 → 19.30 µs였습니다. 반면 폭 128의 bcsstk17에서는 SIMT 블록 수가 1,887 → 6,857개로 늘고 중앙값도 10.05 → 17.38 µs로 늘었습니다. 이 프로파일은 표의 배치 재생과 별도입니다. [원본 프로파일과 블록 자원](profile/)
 
 [환경과 재현 명령](README.md#reproduce) · [폭 128](k128-seed-1.csv) · [폭 257](k257-seed-1.csv) · [폭 513](k513-seed-1.csv) · [폭 257 별도 입력](k257-holdout-seed-1.csv)
+
+[긴 행만 쿼리 재사용하고 SIMT 큐 통합](selective/README.ko.md)
