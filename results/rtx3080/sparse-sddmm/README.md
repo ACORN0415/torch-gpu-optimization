@@ -38,3 +38,5 @@ The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the
 [17-bit column packing for larger sparse matrices](column-bitplane/)
 
 [Fused sampled dot and CSR row softmax](row-softmax/)
+
+[Query reuse across paired SDDMM tiles](paired-tiles/)

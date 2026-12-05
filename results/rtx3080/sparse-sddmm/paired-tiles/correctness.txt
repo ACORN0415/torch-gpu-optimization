@@ -1,0 +1,1 @@
+Passed original hybrid and paired SDDMM checks, including FP16/BF16, permutations, singleton, paired and SIMT-only tiles, and changed-input CUDA Graph replay
