@@ -34,3 +34,5 @@ The Nsight case uses 99 output tiles. It retains two kernels per call, with the 
 [Balanced contiguous Split-K partitions](balanced/)
 
 [Direct output for a single active partition](single-active/)
+
+[Narrower Split-K reduction](narrow-reduce/)

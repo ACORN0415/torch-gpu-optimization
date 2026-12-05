@@ -30,3 +30,5 @@ done
 ```
 
 [활성 분할 하나를 출력에 직접 쓰기](single-active/README.ko.md)
+
+[Split-K 합산 폭 축소](narrow-reduce/README.ko.md)
