@@ -49,5 +49,5 @@ for group in 64 32 128; do
     (cd "$target" && "$repo/.venv/bin/python" -m torch_gpu_optimization.moe.benchmarks.moe_int4_bench --group-size "$group")
   done
 done
-.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
+.venv/bin/python -m torch_gpu_optimization.grouped.checks.grouped_gemm_reference_check
 ```

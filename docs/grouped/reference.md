@@ -1,29 +1,30 @@
 # Sync-free packed FP16 grouped GEMM (SM86 prototype)
 
-Independent Claude prototype for the [grouped GEMM plan](../../GROUPED_GEMM_PLAN.md). The coordinator ran the full correctness suite on RTX 3080 and recorded [benchmark results](../../results/rtx3080/claude-grouped-gemm.csv).
+Independent Claude prototype for the [grouped GEMM plan](plan.md). The coordinator ran the full correctness suite on RTX 3080 and recorded [benchmark results](../../results/rtx3080/claude-grouped-gemm.csv).
 
 Files:
 - [`grouped_gemm.py`](../../src/torch_gpu_optimization/grouped/reference/grouped_gemm.py): kernels and wrappers. It uses the `grouped_mm` contract: `a [M,K]`, `b [E,K,N]` with any strides, and int32 GPU `offs` holding cumulative row ends.
-- [`test_grouped_gemm.py`](../../src/torch_gpu_optimization/grouped/reference/test_grouped_gemm.py): correctness tests, a BF16 check, and a CUDA Graph replay with changed offsets.
-- [`bench_grouped_gemm.py`](../../src/torch_gpu_optimization/grouped/reference/bench_grouped_gemm.py): timing for the packed-input comparators.
+- [`grouped_gemm_reference_check.py`](../../src/torch_gpu_optimization/grouped/checks/grouped_gemm_reference_check.py): correctness tests, a BF16 check, and a CUDA Graph replay with changed offsets.
+- [`grouped_gemm_reference_bench.py`](../../src/torch_gpu_optimization/grouped/benchmarks/grouped_gemm_reference_bench.py): timing for the packed-input comparators.
 
 ## Run (coordinator, sequentially)
 
 ```bash
 export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
-cd experiments/claude_grouped_gemm
-../../.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
-../../.venv/bin/python -m torch_gpu_optimization.grouped.reference.bench_grouped_gemm --quick --csv quick.csv
-../../.venv/bin/python -m torch_gpu_optimization.grouped.reference.bench_grouped_gemm --csv full.csv          # larger sweep
-../../.venv/bin/python -m torch_gpu_optimization.grouped.reference.bench_grouped_gemm --cold --csv cold.csv   # working set > L2
+mkdir -p results/local/grouped-reference
+cd results/local/grouped-reference
+../../../.venv/bin/python -m torch_gpu_optimization.grouped.checks.grouped_gemm_reference_check
+../../../.venv/bin/python -m torch_gpu_optimization.grouped.benchmarks.grouped_gemm_reference_bench --quick --csv quick.csv
+../../../.venv/bin/python -m torch_gpu_optimization.grouped.benchmarks.grouped_gemm_reference_bench --csv full.csv          # larger sweep
+../../../.venv/bin/python -m torch_gpu_optimization.grouped.benchmarks.grouped_gemm_reference_bench --cold --csv cold.csv   # working set > L2
 ```
 
 CPU-only logic check, already passed with no GPU. The first command installs numpy, which the Triton interpreter needs, in a local folder. The shared venv is not modified.
 
 ```bash
-../../.venv/bin/python -m pip install --target .interp-deps numpy
+../../../.venv/bin/python -m pip install --target .interp-deps numpy
 CUDA_VISIBLE_DEVICES= TRITON_INTERPRET=1 PYTHONPATH=".interp-deps:$PYTHONPATH" \
-  ../../.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
+  ../../../.venv/bin/python -m torch_gpu_optimization.grouped.checks.grouped_gemm_reference_check
 ```
 
 Interpreter result: all 34 FP16 cases passed for `direct`, `mapped-gpu` and `mapped-cpu`. The cases cover E of 8, 16 and 64, balanced, skewed and half-empty routing, and empty experts in the first, middle and last positions. They also cover all-empty routing, odd M, N and K, tile boundaries, `offs[-1] < M` with uncovered rows checked as untouched, and both B layouts. The GPU-built and CPU-built tile maps matched exactly. BF16 and graph replay were skipped because the interpreter computes BF16 `tl.dot` incorrectly: a 16×16 probe with FP16 is correct, and BF16 copies are correct. Both of those checks need the GPU.

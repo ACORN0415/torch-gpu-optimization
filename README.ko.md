@@ -9,7 +9,7 @@ PyTorch와 Triton으로 GPU 커널을 구현하고 재현 가능한 벤치마크
 
 [src/torch_gpu_optimization](src/torch_gpu_optimization)에 Python과 CUDA 소스를 모았습니다. 커널, 벤치마크, 검증 코드는 주제별 패키지를 사용합니다.
 
-각 주제 폴더의 최상위에는 커널과 실행 계획 코드가 있습니다. 성능 측정과 프로파일링은 `benchmarks/`, 정확도 검증은 `checks/`에서 실행합니다. Linear와 SpMM의 `native/`에는 CUDA 비교 소스가 있습니다. 특정 실험을 재현하는 스크립트는 해당 결과 폴더에 있습니다.
+각 주제 폴더의 최상위에는 커널과 실행 계획 코드가 있습니다. 성능 측정과 프로파일링은 `benchmarks/`, 정확도 검증은 `checks/`에서 실행합니다. `linear/`, `sparse/spmm/`, `sparse/sddmm/`의 `native/`에는 CUDA 소스와 비교 도구가 있습니다. 특정 실험의 재현 스크립트는 해당 측정 결과와 함께 둡니다.
 
 | 폴더 | 내용 |
 | --- | --- |
@@ -18,7 +18,9 @@ PyTorch와 Triton으로 GPU 커널을 구현하고 재현 가능한 벤치마크
 | [`moe/`](src/torch_gpu_optimization/moe) · [`granite/`](src/torch_gpu_optimization/granite) | MoE 라우팅·결합·양자화와 Granite 실모델 |
 | [`sparse/`](src/torch_gpu_optimization/sparse) | SpMM, SDDMM, 희소 어텐션과 희소 가중치 |
 | [`normalization/`](src/torch_gpu_optimization/normalization) · [`probes/`](src/torch_gpu_optimization/probes) | RMSNorm, 히스토그램, CUDA Graph 및 GPU 검사 |
-| [`results/`](results) | GPU별 원본 결과, 프로파일, 결과에 딸린 검증 스크립트 |
+| [`scripts/`](scripts) | 히스토그램과 Granite 실행 스크립트 |
+| [`docs/grouped/`](docs/grouped) | 그룹 GEMM 설계와 참조 구현 문서 |
+| [`results/`](results) | GPU별 원본 결과, 오프라인 컴파일 결과, 프로파일과 실험별 재현 스크립트 |
 
 저장소 루트에서 아래 환경을 설정한 뒤 README의 `python -m` 명령을 실행합니다. 활성화한 환경에 `python -m pip install -e . --no-deps`로 소스를 설치해도 됩니다. GPU별 PyTorch·Triton 의존성은 각 실험의 안내에 맞춥니다.
 
@@ -42,7 +44,7 @@ Linux, Python 3.10, PyTorch 2.14.1+cu126, Triton 3.8.0에서 검증했습니다.
 python3 -m venv .venv
 .venv/bin/python -m pip install 'torch==2.14.1' --index-url https://download.pytorch.org/whl/cu126
 export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
-bash run.sh results/local
+bash scripts/probes/run_histogram.sh results/local
 .venv/bin/python -m torch_gpu_optimization.probes.compile_targets
 ```
 
@@ -58,7 +60,7 @@ bash run.sh results/local
 
 18개 조건에서 네 구현의 결과가 일치했습니다. `histc`는 상한값을 포함하므로 비교에는 범위 안의 라벨만 사용했습니다. CUDA Graph에서 `histc`와 Triton은 입력을 바꾼 뒤에도 정확히 재실행됐습니다. `bincount`는 CPU와 GPU 사이의 복사에서 캡처에 실패했습니다.
 
-위 표는 RTX 3080의 측정 결과입니다. 히스토그램, grouped GEMM, MoE의 [RTX 4090 실측 결과](results/rtx4090/README.md)도 확인할 수 있습니다. Ampere, Ada, Hopper, Blackwell의 5개 타깃에 대해서는 오프라인 컴파일을 확인했습니다. [전체 실측 CSV](results/rtx3080/histogram.csv) · [컴파일 결과](compile-targets.csv)
+위 표는 RTX 3080의 측정 결과입니다. 히스토그램, grouped GEMM, MoE의 [RTX 4090 실측 결과](results/rtx4090/README.md)도 확인할 수 있습니다. Ampere, Ada, Hopper, Blackwell의 5개 타깃에 대해서는 오프라인 컴파일을 확인했습니다. [전체 실측 CSV](results/rtx3080/histogram.csv) · [컴파일 결과](results/offline/histogram/compile-targets.csv)
 
 ## 그룹 행렬곱
 
@@ -81,13 +83,13 @@ GPU 경계 직접 탐색, GPU 타일 맵 생성, 고정 CTA 스케줄링을 비�
 ```bash
 .venv/bin/python -m torch_gpu_optimization.grouped.benchmarks.grouped_mm_probe
 .venv/bin/python -m torch_gpu_optimization.grouped.checks.grouped_gemm_test
-.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
+.venv/bin/python -m torch_gpu_optimization.grouped.checks.grouped_gemm_reference_check
 mkdir -p results/local
 (cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.grouped.benchmarks.grouped_gemm_bench)
 (cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.grouped.benchmarks.grouped_gemm_graph_bench)
 ```
 
-[설계 및 참고 논문](GROUPED_GEMM_PLAN.md) · [일반 호출 시간과 피크 메모리](results/rtx3080/grouped-gemm.csv) · [동일 타일 CUDA Graph 결과](results/rtx3080/grouped-gemm-graph.csv)
+[설계 및 참고 논문](docs/grouped/plan.md) · [일반 호출 시간과 피크 메모리](results/rtx3080/grouped-gemm.csv) · [동일 타일 CUDA Graph 결과](results/rtx3080/grouped-gemm-graph.csv)
 
 ### 토큰 읽기와 그룹 행렬곱 융합
 
@@ -316,7 +318,7 @@ mkdir -p results/local
   'pyarrow==25.0.0' 'safetensors==0.8.0'
 export PYTHONPATH="$PWD/results/local/granite-deps:$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 HF_HUB_DISABLE_XET=1 .venv/bin/python -m torch_gpu_optimization.granite.granite_prepare results/local/granite-input
-bash granite_validate.sh results/local/granite-input results/local/granite-validation
+bash scripts/granite/validate_moe.sh results/local/granite-input results/local/granite-validation
 ```
 
 모드는 서로 다른 프로세스에서 실행합니다. 기본값으로 WikiText 8,192토큰의 perplexity를 측정합니다. 속도 측정은 128·512토큰 프리필과 128토큰 프롬프트에서 12토큰을 생성하는 전체 시간입니다. 메모리 수치는 프로세스의 PyTorch CUDA 할당량이며, 생성 비교는 프롬프트 한 건을 대상으로 합니다.

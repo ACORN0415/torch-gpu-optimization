@@ -9,7 +9,7 @@ GPU kernel experiments and reproducible benchmarks for PyTorch and Triton. Curre
 
 The [source package](src/torch_gpu_optimization) groups kernels, benchmarks and checks by topic.
 
-Kernel and planner modules live at the top of each topic package. Run measurements and profiling from its `benchmarks/` package and correctness checks from `checks/` where present. The Linear and SpMM `native/` directories contain CUDA comparison sources. Each result directory can also include a script that reproduces that specific experiment.
+Kernel and planner modules live at the top of each topic package. Run measurements and profiling from its `benchmarks/` package and correctness checks from `checks/` where present. The `native/` directories under `linear/`, `sparse/spmm/`, and `sparse/sddmm/` contain CUDA sources and comparator tooling. Experiment-specific scripts sit beside the measurements they reproduce.
 
 | Directory | Contents |
 | --- | --- |
@@ -18,7 +18,9 @@ Kernel and planner modules live at the top of each topic package. Run measuremen
 | [`moe/`](src/torch_gpu_optimization/moe) · [`granite/`](src/torch_gpu_optimization/granite) | MoE routing, combination, quantization and Granite model experiments |
 | [`sparse/`](src/torch_gpu_optimization/sparse) | SpMM, SDDMM, sparse attention and sparse weights |
 | [`normalization/`](src/torch_gpu_optimization/normalization) · [`probes/`](src/torch_gpu_optimization/probes) | RMSNorm, histogram, CUDA Graph and GPU probes |
-| [`results/`](results) | GPU measurements, profiles and experiment-specific reproduction scripts |
+| [`scripts/`](scripts) | Histogram and Granite workflows |
+| [`docs/grouped/`](docs/grouped) | Grouped GEMM design and reference implementation notes |
+| [`results/`](results) | GPU measurements, offline compilation, profiles and experiment-specific reproduction scripts |
 
 Set the source path from the repository root before running the `python -m` commands. For an editable install, run `python -m pip install -e . --no-deps` in the environment you use for the benchmarks. Use the PyTorch and Triton versions specified by the experiment.
 
@@ -42,7 +44,7 @@ Tested on Linux with Python 3.10, PyTorch 2.14.1+cu126, and Triton 3.8.0.
 python3 -m venv .venv
 .venv/bin/python -m pip install 'torch==2.14.1' --index-url https://download.pytorch.org/whl/cu126
 export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
-bash run.sh results/local
+bash scripts/probes/run_histogram.sh results/local
 .venv/bin/python -m torch_gpu_optimization.probes.compile_targets
 ```
 
@@ -58,7 +60,7 @@ Times are in microseconds per call. Each figure is the median of five synchroniz
 
 All four implementations agreed on the 18 benchmark cases. The fixed-range `histc` baseline was compared on valid labels because its upper endpoint is inclusive. In the CUDA Graph probe, `histc` and Triton replayed correctly after the input changed. `bincount` failed capture at a CPU–GPU copy.
 
-[Raw RTX 3080 timings](results/rtx3080/histogram.csv) and [offline compile results](compile-targets.csv) are included. Separate [RTX 4090 runtime results](results/rtx4090/README.md) cover the histogram, grouped GEMM, and MoE experiments. The five offline targets cover variants of Ampere, Ada, Hopper, and Blackwell.
+[Raw RTX 3080 timings](results/rtx3080/histogram.csv) and [offline compile results](results/offline/histogram/compile-targets.csv) are included. Separate [RTX 4090 runtime results](results/rtx4090/README.md) cover the histogram, grouped GEMM, and MoE experiments. The five offline targets cover variants of Ampere, Ada, Hopper, and Blackwell.
 
 
 ## Grouped matrix multiplication
@@ -82,13 +84,13 @@ Run the tests and benchmarks from the repository root with the environment above
 ```bash
 .venv/bin/python -m torch_gpu_optimization.grouped.benchmarks.grouped_mm_probe
 .venv/bin/python -m torch_gpu_optimization.grouped.checks.grouped_gemm_test
-.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
+.venv/bin/python -m torch_gpu_optimization.grouped.checks.grouped_gemm_reference_check
 mkdir -p results/local
 (cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.grouped.benchmarks.grouped_gemm_bench)
 (cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.grouped.benchmarks.grouped_gemm_graph_bench)
 ```
 
-[Design and research notes](GROUPED_GEMM_PLAN.md) · [Eager timings and peak memory](results/rtx3080/grouped-gemm.csv) · [Matched-tile graph timings](results/rtx3080/grouped-gemm-graph.csv)
+[Design and research notes](docs/grouped/plan.md) · [Eager timings and peak memory](results/rtx3080/grouped-gemm.csv) · [Matched-tile graph timings](results/rtx3080/grouped-gemm-graph.csv)
 
 ### Fusing token gathers into grouped GEMM
 
@@ -317,7 +319,7 @@ mkdir -p results/local
   'pyarrow==25.0.0' 'safetensors==0.8.0'
 export PYTHONPATH="$PWD/results/local/granite-deps:$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 HF_HUB_DISABLE_XET=1 .venv/bin/python -m torch_gpu_optimization.granite.granite_prepare results/local/granite-input
-bash granite_validate.sh results/local/granite-input results/local/granite-validation
+bash scripts/granite/validate_moe.sh results/local/granite-input results/local/granite-validation
 ```
 
 Each mode runs in a separate process. The default evaluates 8,192 WikiText tokens. The latency samples cover 128/512-token prefill and greedy generation of 12 tokens from a 128-token prompt, including prefill. The measured allocator footprint is PyTorch CUDA memory within the process. WikiText perplexity covers the sampled text; the greedy run uses one prompt.
