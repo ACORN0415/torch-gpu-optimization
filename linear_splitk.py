@@ -326,7 +326,7 @@ def deep_splitk_config(m: int, n: int, k: int, sm_count: int):
     return dict(tile_n=tile_n, tile_k=tile_k, splits=min(desired, max_splits), compact_splits=True)
 
 
-def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, producer_warps=4, full_k=False, bias=None, gelu=None, residual=None, out=None, workspace=None, compact_splits=False, balanced_splits=False, direct_single_split=False, narrow_reduce=False):
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, producer_warps=4, full_k=False, bias=None, gelu=None, residual=None, out=None, workspace=None, compact_splits=False, balanced_splits=False, direct_single_split=False, narrow_reduce=False, reduction_block=256):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output.
 
     Optional out accepts padded rows with unit inner stride and must not alias inputs.
@@ -349,6 +349,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     narrow_reduce rounds the active partition count up to a power of two
     for the reducer when compact_splits omits a suffix. Its FP32 summation
     order may differ.
+    reduction_block controls the output elements per reduction CTA and may
+    change the FP32 summation order.
     full_k specializes the complete reduction tiles without K masks.
     """
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16, 32, 64, 128):
@@ -361,6 +363,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         raise ValueError("Expected a pipeline depth between 1 and 5")
     if type(producer_warps) is not int or producer_warps not in (1, 2, 4, 8):
         raise ValueError("Expected 1, 2, 4 or 8 producer warps")
+    if type(reduction_block) is not int or reduction_block not in (16, 32, 64, 128, 256):
+        raise ValueError("Expected a reduction block size of 16, 32, 64, 128 or 256")
     if any(type(flag) is not bool for flag in (full_k, compact_splits, balanced_splits, direct_single_split, narrow_reduce)):
         raise ValueError("Expected boolean full_k and split scheduling settings")
     if gelu not in (None, "none", "tanh"):
@@ -421,8 +425,9 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         )
         if kernel_splits > 1:
             reduce_width = triton.next_power_of_2(active) if narrow_reduce else splits
-            _reduce[(triton.cdiv(m * n, 256),)](
-                partial, output, m * n, reduce_width, 256, n if out_pitch is not None or residual is not None or bias is not None else None,
+            _reduce[(triton.cdiv(m * n, reduction_block),)](
+                partial, output, m * n, reduce_width, reduction_block,
+                n if out_pitch is not None or residual is not None or bias is not None else None,
                 out_pitch, GELU=gelu, residual=residual, residual_pitch=residual_pitch, bias=bias,
                 ACTIVE=active if active != reduce_width else None,
                 NORMALIZE_ZERO=reduce_width < splits, num_warps=4,
@@ -431,7 +436,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
 
 
 @torch.no_grad()
-def prepare_deep_splitk(a, weight, *, splits=None, stages=None, producer_warps=4, pack_input=False, out=None):
+def prepare_deep_splitk(a, weight, *, splits=None, stages=None, producer_warps=4, reduction_block=256,
+                        pack_input=False, out=None):
     """Bind small-M, long-K inference with aligned weights and reusable scratch.
 
     Update activation values in place. Treat weights as fixed for the life of
@@ -439,6 +445,7 @@ def prepare_deep_splitk(a, weight, *, splits=None, stages=None, producer_warps=4
     activation packing copies fresh values inside each call. Shapes and layouts
     stay fixed and every call overwrites the shared output and workspace.
     stages optionally overrides the producer pipeline depth.
+    reduction_block selects the output elements per reduction CTA.
     Keep the binding alive until calls and graph replays complete. Order input
     producers and output consumers with stream dependencies across streams.
     """
@@ -448,6 +455,8 @@ def prepare_deep_splitk(a, weight, *, splits=None, stages=None, producer_warps=4
         raise ValueError("Expected a pipeline depth between 1 and 5")
     if type(producer_warps) is not int or producer_warps not in (1, 2, 4, 8):
         raise ValueError("Expected 1, 2, 4 or 8 producer warps")
+    if type(reduction_block) is not int or reduction_block not in (16, 32, 64, 128, 256):
+        raise ValueError("Expected a reduction block size of 16, 32, 64, 128 or 256")
     if out is not None and out.requires_grad:
         raise ValueError("Expected an inference output without gradients")
     m, n, k, output = _validate(a, weight, 32, 64, out, allow_input_pitch=True,
@@ -472,6 +481,7 @@ def prepare_deep_splitk(a, weight, *, splits=None, stages=None, producer_warps=4
         if packed_a is not a:
             packed_a.copy_(a)
         linear_splitk(packed_a, packed_weight, producer_warps=producer_warps, stages=stages,
+                      reduction_block=reduction_block,
                       full_k=True, workspace=workspace, out=bound_output, **settings)
         return output
 

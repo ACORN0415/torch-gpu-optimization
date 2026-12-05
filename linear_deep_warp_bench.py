@@ -21,6 +21,12 @@ HOLDOUT_SHAPES = ((2, 160, 49152), (2, 160, 49155), (7, 640, 28672), (7, 640, 28
 HOLDOUT_SPLITS = (32, 32, 8, 8, 4, 4)
 WARPS = (1, 2, 4, 8)
 STAGES = (1, 2, 3, 4, 5)
+REDUCTION_BLOCKS = (16, 32, 64, 128, 256)
+REDUCTION_SHAPES = (*SHAPES, (1, 32, 196608), (1, 96, 81920), (16, 4096, 4096))
+REDUCTION_SPLITS = (*SPLITS, 128, 64, 4)
+REDUCTION_HOLDOUT_SHAPES = ((1, 128, 98304), (1, 63, 131075), (2, 257, 49155),
+                            (1, 512, 49152), (7, 640, 28675))
+REDUCTION_HOLDOUT_SPLITS = (64, 128, 32, 32, 8)
 DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16}
 
 
@@ -32,17 +38,29 @@ def main():
     parser.add_argument("--dtype", choices=DTYPES, default="fp16")
     parser.add_argument("--out")
     parser.add_argument("--stage-holdout", action="store_true")
+    parser.add_argument("--reduction-holdout", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--profile", type=int, choices=WARPS)
     mode.add_argument("--profile-stage", type=int, choices=STAGES)
+    mode.add_argument("--profile-reduction", type=int, choices=REDUCTION_BLOCKS)
     mode.add_argument("--stage-sweep", action="store_true")
+    mode.add_argument("--reduction-sweep", action="store_true")
     args = parser.parse_args()
-    profiling = args.profile is not None or args.profile_stage is not None
+    profiling = any(value is not None for value in (args.profile, args.profile_stage, args.profile_reduction))
     if (args.out is not None) == profiling or (profiling and args.case is None):
         parser.error("select --out or --case with one profile option")
     if args.stage_holdout and not (args.stage_sweep or args.profile_stage is not None):
         parser.error("--stage-holdout requires a stage sweep or profile")
-    shapes, partitions = (HOLDOUT_SHAPES, HOLDOUT_SPLITS) if args.stage_holdout else (SHAPES, SPLITS)
+    if args.reduction_holdout and not (args.reduction_sweep or args.profile_reduction is not None):
+        parser.error("--reduction-holdout requires a reduction sweep or profile")
+    if args.stage_holdout:
+        shapes, partitions = HOLDOUT_SHAPES, HOLDOUT_SPLITS
+    elif args.reduction_holdout:
+        shapes, partitions = REDUCTION_HOLDOUT_SHAPES, REDUCTION_HOLDOUT_SPLITS
+    elif args.reduction_sweep or args.profile_reduction is not None:
+        shapes, partitions = REDUCTION_SHAPES, REDUCTION_SPLITS
+    else:
+        shapes, partitions = SHAPES, SPLITS
     if args.case is not None and not 0 <= args.case < len(shapes):
         parser.error("--case is out of range for this study")
     torch.manual_seed(args.seed)
@@ -64,7 +82,8 @@ def main():
         run = partial(linear_splitk, a, packed, tile_m=16, tile_n=32, tile_k=64, splits=splits,
                       compact_splits=True, full_k=True, out=out, workspace=workspace)
         if profiling:
-            selected = partial(run, producer_warps=args.profile or 4, stages=args.profile_stage)
+            selected = partial(run, producer_warps=args.profile or 4, stages=args.profile_stage,
+                               reduction_block=args.profile_reduction or 256)
             selected()
             torch.cuda.synchronize()
             profile(selected, True)
@@ -72,8 +91,13 @@ def main():
         if args.stage_sweep:
             calls = {"default": run}
             calls.update({str(stage): partial(run, stages=stage) for stage in STAGES})
+            parameter = "stages"
+        elif args.reduction_sweep:
+            calls = {str(block): partial(run, reduction_block=block) for block in REDUCTION_BLOCKS}
+            parameter = "reduction_block"
         else:
             calls = {str(warps): partial(run, producer_warps=warps) for warps in WARPS}
+            parameter = "producer_warps"
         calls["torch"] = lambda: torch.mm(a, w.T, out=out)
         ref = (a.double() @ w.double().T).to(dtype)
         graphs = {}
@@ -100,7 +124,7 @@ def main():
                 samples[name].append(measure(graphs[name]))
         for name, times in samples.items():
             row = dict(m=m, n=n, k=k, seed=args.seed, dtype=args.dtype, splits=splits)
-            row["stages" if args.stage_sweep else "producer_warps"] = name
+            row[parameter] = name
             row.update(workspace_bytes=bytes_ if name != "torch" else "",
                        max_abs_from_fp64=errors[name], graph_us=median(times),
                        rounds_us=" ".join(f"{v:.5f}" for v in times))
