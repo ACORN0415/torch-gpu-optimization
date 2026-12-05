@@ -98,7 +98,15 @@ def check_stream_edges():
             graph.replay()
             expected = (a.double() @ w.double().T).to(dtype)
             torch.testing.assert_close(output, expected, atol=0.008, rtol=0.008)
-    print("Stream-K boundary, grid cap and Graph replay passed", flush=True)
+    a = torch.empty((1, 32800), device="cuda", dtype=torch.float16)
+    w = torch.empty((64, 32800), device="cuda", dtype=a.dtype)
+    try:
+        linear_streamk(a, w, programs=1025)
+    except ValueError as error:
+        assert "Triton limit" in str(error)
+    else:
+        raise AssertionError("Unsupported Stream-K reduction should be rejected")
+    print("Stream-K boundary, grid cap, oversize guard and Graph replay passed", flush=True)
 
 
 @torch.inference_mode()

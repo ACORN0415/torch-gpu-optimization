@@ -295,11 +295,13 @@ def linear_streamk(a, weight, *, programs=None, tile_n=64, tile_k=32, out=None):
         if programs == 1 or tiles % programs == 0 or blocks == 1:
             _partial[(tiles, 1)](a, weight, output, m, n, k, 16, tile_n, tile_k, 1, num_warps=4)
             return output
+        owners = triton.next_power_of_2(min(programs, triton.cdiv(programs, tiles) + 2))
+        if owners * 16 * tile_n > 1_048_576:
+            raise ValueError("Stream-K reduction tile exceeds the Triton limit; use fewer programs")
         workspace = a.new_empty((programs, 2, 16, tile_n), dtype=torch.float32)
         _streamk_partial[(programs,)](
             a, weight, output, workspace, m, n, k, total, programs, blocks, nt, 16, tile_n, tile_k, num_warps=4,
         )
-        owners = triton.next_power_of_2(min(programs, triton.cdiv(programs, tiles) + 2))
         _streamk_reduce[(programs - 1,)](
             workspace, output, m, n, total, programs, blocks, nt, 16, tile_n, owners, num_warps=4,
         )
