@@ -121,6 +121,10 @@ def experiment(plan, offsets, cols, args, width, dtype, seed, distribution, rng)
         for bk in args.tile_k:
             run = bind_experiment(pqa, pqb, pitched_scales, plan, out, bk)
             add(f"int8-quantize-align-{rows}-k{bk}", then(packed_quantize, run), original_bytes, pitched_bytes)
+            if args.fused_tight_control:
+                pack_tight = bind_pack(a, b, qa, qb, scales, rows)
+                tight = bind_experiment(qa, qb, scales, plan, out, bk)
+                add(f"int8-quantize-tight-{rows}-k{bk}", then(pack_tight, tight), original_bytes, quant_bytes)
 
     refresh_pitched = bind_pack(a, b, pqa, pqb, pitched_scales, args.pack_rows[0])
     for bk in args.tile_k:
@@ -218,6 +222,8 @@ def main():
     parser.add_argument("--minimum", type=int, default=64)
     parser.add_argument("--alignment", type=int, choices=(8, 16, 32), default=16)
     parser.add_argument("--pack-rows", type=int, nargs="+", choices=(1, 4, 8, 16), default=(4, 8))
+    parser.add_argument("--fused-tight-control", action="store_true",
+                        help="Include one-launch quantization without changing the output pitch")
     parser.add_argument("--tile-k", type=int, nargs="+", choices=(32, 64, 128), default=(32, 128))
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--out", type=Path)
