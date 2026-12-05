@@ -1,5 +1,6 @@
 """Encode exact 16-by-16 SDDMM tile destination maps by occupied column."""
 
+from functools import cache
 from typing import NamedTuple
 
 import numpy as np
@@ -84,6 +85,39 @@ def encode_column_bitmap(mapping, *, expected_valid=None, nnz=None):
     masks = (present.astype(np.int64) << _ROW_BITS).sum(axis=-1, dtype=np.int64)
     headers = (starts << 32) | masks
     return ColumnBitmapMap(torch.from_numpy(headers), torch.from_numpy(destinations))
+
+
+@cache
+def _row_popcounts():
+    return np.fromiter(map(int.bit_count, range(1 << TILE_SIZE)), dtype=np.uint8)
+
+
+def _encode_column_bitmap_edges(tile_ids, lanes, destinations, tile_count):
+    """Encode validated, unique tile/lane coordinates with int32 destinations."""
+    _check_counts(len(destinations), None, None)
+    popcounts = _row_popcounts()
+    masks = np.zeros(tile_count * TILE_SIZE, dtype=np.uint16)
+    chunk_size = 1 << 17
+
+    def edge_columns(start):
+        stop = start + chunk_size
+        cells = lanes[start:stop]
+        columns = tile_ids[start:stop].astype(np.intp) * TILE_SIZE + cells % TILE_SIZE
+        row_bits = np.left_shift(np.uint16(1), (cells // TILE_SIZE).astype(np.uint16))
+        return columns, row_bits
+
+    for start in range(0, len(destinations), chunk_size):
+        columns, row_bits = edge_columns(start)
+        np.bitwise_or.at(masks, columns, row_bits)
+    sizes = popcounts[masks]
+    starts = sizes.cumsum(dtype=np.int32) - sizes
+    stream = np.empty_like(destinations)
+    for start in range(0, len(destinations), chunk_size):
+        columns, row_bits = edge_columns(start)
+        ranks = popcounts[masks[columns] & (row_bits - 1)]
+        stream[starts[columns] + ranks] = destinations[start:start + chunk_size]
+    headers = ((starts.astype(np.int64) << 32) | masks).reshape(tile_count, TILE_SIZE)
+    return ColumnBitmapMap(torch.from_numpy(headers), torch.from_numpy(stream))
 
 
 def decode_column_bitmap(encoded, *, expected_valid=None, nnz=None):

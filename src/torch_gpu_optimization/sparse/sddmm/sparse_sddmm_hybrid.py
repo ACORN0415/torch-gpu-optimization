@@ -14,7 +14,9 @@ from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import (
     TAIL_DESTINATION_GROUP, TAIL_DESTINATION_LOG2, _compact_columns_for_max, _encode_row_tiles,
     _sampled_dot, _tail_destination,
 )
-from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_column_mapping import encode_column_bitmap
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_column_mapping import (
+    _encode_column_bitmap_edges, encode_column_bitmap,
+)
 
 
 TAIL_EDGES = 8
@@ -75,7 +77,7 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     Both schedules store every sample at its original CSR destination.
     With compact_mapping, build affine row bases directly where possible.
     With column_bitmap, choose the smallest explicit, affine or column-bitmap
-    map. Selection builds an explicit map on the CPU during setup.
+    map and construct only that layout from the CPU CSR edge coordinates.
     With bucket_tiles, count tile IDs directly if there are no more possible
     tile IDs than CSR entries. Larger tile grids use the sorted grouping.
     With panel_columns, group columns by decreasing frequency in each
@@ -194,16 +196,14 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     del logical_rows, logical_cols, row_inverse, col_inverse
     mapping, map_offsets = _mapping_from_edges(
         tile_ids, lanes, destinations, tile_counts,
-        compact=compact_mapping and tile_columns is None and not column_bitmap,
-        column_order=column_order, column_blocks=blocks[:, 1],
+        compact=compact_mapping and tile_columns is None, column_order=column_order, column_blocks=blocks[:, 1],
+        column_bitmap=column_bitmap, panel_columns=tile_columns.numpy() if tile_columns is not None else None,
     )
     plan = TilePlan((m, n), len(indices), torch.from_numpy(blocks), mapping,
                     torch.from_numpy(rows[tail]), torch.from_numpy(indices[tail]), torch.from_numpy(tail),
                     row_order.contiguous().clone() if row_order is not None else empty,
                     col_order.contiguous().clone() if col_order is not None else empty, map_offsets, tile_columns)
-    if column_bitmap:
-        plan = compact_column_bitmap_mapping(plan)
-    elif compact_mapping and tile_columns is not None:
+    if compact_mapping and tile_columns is not None and not column_bitmap:
         plan = compact_tile_mapping(plan)
     plan = _prepare_tail(plan, compact_tail, tail_row_segment_size, tail_row_min_run, ordered=tail_order == "csr")
     if compact_segment_destinations:
@@ -346,22 +346,26 @@ def _pack_tail_queues(flat_edges, segments, nnz_tail):
     return order, packed_segments
 
 
-def _mapping_from_edges(tile_ids, lanes, destinations, counts, *, compact, column_order, column_blocks):
-    if compact:
+def _mapping_from_edges(tile_ids, lanes, destinations, counts, *, compact, column_order, column_blocks,
+                        column_bitmap=False, panel_columns=None):
+    if compact or column_bitmap:
         affine = counts == 256
-        first_col = lanes % 16 == 0
-        if column_order is not None and affine.any():
+        if (column_order is not None or panel_columns is not None) and affine.any():
             full = np.flatnonzero(affine)
-            ordered_blocks = column_order[:len(column_order) // 16 * 16].reshape(-1, 16)
-            gaps = np.diff(ordered_blocks, axis=1)
-            affine[full] = (gaps[column_blocks[full]] > 0).all(axis=1)
+            if panel_columns is None:
+                ordered_blocks = column_order[:len(column_order) // 16 * 16].reshape(-1, 16)
+                full_columns = ordered_blocks[column_blocks[full]]
+            else:
+                full_columns = panel_columns[full]
+            gaps = np.diff(full_columns, axis=1)
+            affine[full] = (gaps > 0).all(axis=1)
             verify = np.zeros_like(affine)
-            verify[full] = affine[full] & (gaps[column_blocks[full]] != 1).any(axis=1)
+            verify[full] = affine[full] & (gaps != 1).any(axis=1)
             if verify.any():
                 # Ascending but non-consecutive input columns can still have
                 # consecutive destinations if the CSR row has no intervening edges.
                 check = verify[tile_ids]
-                first = first_col & check
+                first = check & (lanes % 16 == 0)
                 row_bases = np.empty((len(counts), 16), dtype=np.int32)
                 row_bases[tile_ids[first], lanes[first] // 16] = destinations[first]
                 checked_tiles = tile_ids[check]
@@ -369,14 +373,22 @@ def _mapping_from_edges(tile_ids, lanes, destinations, counts, *, compact, colum
                 expected = row_bases[checked_tiles, checked_lanes // 16].astype(np.int64) + checked_lanes % 16
                 affine[checked_tiles[expected != destinations[check]]] = False
         if affine.all():
+            first_col = lanes % 16 == 0
             mapping = np.empty((len(counts), 16), dtype=np.int32)
             mapping[tile_ids[first_col], lanes[first_col] // 16] = destinations[first_col]
             return torch.from_numpy(mapping), None
-        if _mixed_mapping_saves_bytes(affine):
+        mixed = _mixed_mapping_saves_bytes(affine)
+        if column_bitmap:
+            affine_bytes = len(counts) * 1024
+            if mixed:
+                affine_bytes += 8 * len(counts) - 960 * np.count_nonzero(affine)
+            if 128 * len(counts) + 4 * len(destinations) < affine_bytes:
+                return _encode_column_bitmap_edges(tile_ids, lanes, destinations, len(counts))
+        if mixed:
             starts, length, offsets = _mixed_mapping_offsets(affine)
             mapping = np.full(length, -1, dtype=np.int32)
             simple = affine[tile_ids]
-            write = ~simple | first_col
+            write = ~simple | (lanes % 16 == 0)
             positions = starts[tile_ids[write]] + np.where(simple[write], lanes[write] // 16, lanes[write])
             mapping[positions] = destinations[write]
             return torch.from_numpy(mapping), torch.from_numpy(offsets)
