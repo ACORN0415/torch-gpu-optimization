@@ -61,23 +61,24 @@ def check_edges():
 
 def check_tail_edges():
     for dtype in (torch.float16, torch.bfloat16):
-        a, w = inputs((17, 129, 257), dtype)
-        out = a.new_empty((17, 129))
+        for m, n, k, wave in ((17, 129, 257, 4), (35, 129, 257, 5), (1, 65, 7, 4)):
+            a, w = inputs((m, n, k), dtype)
+            out = a.new_empty((m, n))
+            for compact in (False, True):
+                def run():
+                    return linear_tail_splitk(a, w, splits=8, wave_size=wave, compact_workspace=compact, out=out)
 
-        def run():
-            return linear_tail_splitk(a, w, splits=8, wave_size=4, out=out)
-
-        assert run() is out
-        graph = capture(run)
-        a.mul_(0.5)
-        out.fill_(float("nan"))
-        graph.replay()
-        expected = (a.double() @ w.double().T).to(dtype)
-        torch.testing.assert_close(out, expected, atol=0.008, rtol=0.008)
-        torch.testing.assert_close(linear_tail_splitk(a[:, :0].contiguous(), w[:, :0].contiguous(), out=out),
-                                   torch.zeros_like(out), atol=0, rtol=0)
-        assert linear_tail_splitk(a[:0], w).shape == (0, w.shape[0])
-    print("Tail split-K odd M/N/K, empty axes, out and Graph replay passed", flush=True)
+                assert run() is out
+                graph = capture(run)
+                a.mul_(0.5)
+                out.fill_(float("nan"))
+                graph.replay()
+                expected = (a.double() @ w.double().T).to(dtype)
+                torch.testing.assert_close(out, expected, atol=0.008, rtol=0.008)
+            torch.testing.assert_close(linear_tail_splitk(a[:, :0].contiguous(), w[:, :0].contiguous(), out=out),
+                                       torch.zeros_like(out), atol=0, rtol=0)
+            assert linear_tail_splitk(a[:0], w).shape == (0, n)
+    print("Padded and compact tail Split-K odd axes, out and Graph replay passed", flush=True)
 
 
 @torch.inference_mode()
