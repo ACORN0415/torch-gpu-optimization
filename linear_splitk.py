@@ -24,11 +24,22 @@ def _dot(a, w, rows, cols, m, n, k, first, end,
 
 @triton.jit
 def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
-             SPLITS: tl.constexpr, bias=None, GELU: tl.constexpr = None, residual=None):
+             SPLITS: tl.constexpr, bias=None, GELU: tl.constexpr = None, residual=None,
+             GROUP_M: tl.constexpr = 1):
     tile = tl.program_id(0)
     n_tiles = tl.cdiv(n, BN)
-    rows = tile // n_tiles * BM + tl.arange(0, BM)
-    cols = tile % n_tiles * BN + tl.arange(0, BN)
+    if GROUP_M == 1:
+        row_tile = tile // n_tiles
+        col_tile = tile % n_tiles
+    else:
+        group = tile // (GROUP_M * n_tiles)
+        first_row = group * GROUP_M
+        live_rows = tl.minimum(GROUP_M, tl.cdiv(m, BM) - first_row)
+        within = tile % (GROUP_M * n_tiles)
+        row_tile = first_row + within % live_rows
+        col_tile = within // live_rows
+    rows = row_tile * BM + tl.arange(0, BM)
+    cols = col_tile * BN + tl.arange(0, BN)
     split = tl.program_id(1)
     blocks = tl.cdiv(k, BK)
     chunk = tl.cdiv(blocks, SPLITS)
@@ -209,13 +220,16 @@ def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False):
     return m, n, k, output
 
 
-def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, out=None):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output.
 
     Optional out must be contiguous and must not share storage with the inputs.
+    group_m interleaves row tiles that consume the same weight tile.
     """
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16, 32, 64, 128):
         raise ValueError("Expected a power-of-two split count between 1 and 128")
+    if type(group_m) is not int or group_m not in (1, 2, 4, 8):
+        raise ValueError("Expected a tile row group size of 1, 2, 4, or 8")
     m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
     if not m or not n:
         return output
@@ -224,7 +238,7 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
     with torch.cuda.device(a.device):
         partial = a.new_empty((splits, m, n), dtype=torch.float32) if splits > 1 else output
         _partial[(triton.cdiv(m, 16) * triton.cdiv(n, tile_n), splits)](
-            a, weight, partial, m, n, k, 16, tile_n, tile_k, splits, num_warps=4,
+            a, weight, partial, m, n, k, 16, tile_n, tile_k, splits, GROUP_M=group_m, num_warps=4,
         )
         if splits > 1:
             _reduce[(triton.cdiv(m * n, 256),)](partial, output, m * n, splits, 256, num_warps=4)

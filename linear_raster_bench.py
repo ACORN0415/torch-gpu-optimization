@@ -1,0 +1,84 @@
+"""Measure tile traversal effects at fixed GEMM geometry and split count."""
+
+import argparse
+import csv
+import random
+import statistics
+
+import torch
+
+from linear_splitk import linear_splitk
+from sparse_weight_residual_tune import capture, measure
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out")
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--profile", type=int, choices=(1, 4, 8))
+    args = parser.parse_args()
+    if (args.out is None) == (args.profile is None):
+        parser.error("select exactly one of --out and --profile")
+    torch.manual_seed(args.seed)
+    torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
+    cases = ((512, 4096, 4096),) if args.profile else (
+        (65, 2049, 1025), (129, 4096, 2048), (512, 4096, 4096), (1024, 2048, 1024),
+    )
+    rows = []
+    order = random.Random(args.seed)
+    for m, n, k in cases:
+        a = torch.randn(m, k, device="cuda", dtype=torch.float16)
+        w = torch.randn(n, k, device="cuda", dtype=a.dtype)
+        out = torch.empty((m, n), device=a.device, dtype=a.dtype)
+        reference = (a.double() @ w.double().T).half() if not args.profile else None
+        for splits in ((1,) if args.profile else (1, 4)):
+            def run(group):
+                return linear_splitk(a, w, splits=splits, group_m=group, out=out)
+
+            if args.profile:
+                run(args.profile)
+                torch.cuda.synchronize()
+                torch.cuda.cudart().cudaProfilerStart()
+                try:
+                    for _ in range(32):
+                        run(args.profile)
+                    torch.cuda.synchronize()
+                finally:
+                    torch.cuda.cudart().cudaProfilerStop()
+                return
+            original = run(1).clone()
+            torch.testing.assert_close(original, reference, atol=0.125, rtol=0.002)
+            graphs = {}
+            for group in (1, 2, 4, 8):
+                torch.testing.assert_close(run(group), original, atol=0, rtol=0)
+                graphs[str(group)], _ = capture(lambda: run(group))
+            graphs["torch"], _ = capture(lambda: torch.mm(a, w.T, out=out))
+            a.neg_()
+            for name, graph in graphs.items():
+                graph.replay()
+                if name == "torch":
+                    torch.testing.assert_close(out, -reference, atol=0.125, rtol=0.002)
+                else:
+                    torch.testing.assert_close(out, -original, atol=0, rtol=0)
+                for _ in range(10):
+                    graph.replay()
+            torch.cuda.synchronize()
+            samples = {name: [] for name in graphs}
+            keys = list(graphs)
+            for _ in range(7):
+                order.shuffle(keys)
+                for name in keys:
+                    samples[name].append(measure(graphs[name]))
+            for name, times in samples.items():
+                rows.append(dict(m=m, n=n, k=k, splits=splits, raster=name, seed=args.seed,
+                                 graph_us=statistics.median(times), timings=" ".join(f"{v:.5f}" for v in times)))
+            a.neg_()
+    with open(args.out, "w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+if __name__ == "__main__":
+    main()
