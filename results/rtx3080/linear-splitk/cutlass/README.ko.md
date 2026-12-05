@@ -27,6 +27,14 @@ CUTLASS v3.8.0의 FP16 텐서 코어 커널을 SM86용으로 컴파일했습니�
 
 M=16의 Split-K 작업공간은 두 구현 모두 512 KiB였습니다. M=1에서 가장 빠른 Stream-K의 작업공간은 Triton 34 KiB, CUTLASS 약 2 MiB였습니다. M=65에서는 가장 빠른 CUTLASS Stream-K가 약 32 KiB를 사용했고 Triton은 544 KiB를 사용했습니다. CSV의 작업공간 수치는 입출력 텐서와 런타임 관리 비용을 제외한 값입니다. PyTorch 내부 작업공간은 별도로 집계하지 않았습니다.
 
+## 소스에서 확인한 성능 차이
+
+CUTLASS v3.8.0은 출력 타일 수, 타일당 K 반복 수, 사용 가능한 SM 수, SM당 동시에 실행할 수 있는 블록 수로 Stream-K 적용 여부를 판단합니다. 대부분의 타일을 일반 GEMM 방식으로 처리하고 남은 구간에만 K 분할을 적용할 수 있습니다. 비용 대비 이득이 낮으면 전체에 일반 방식을 씁니다. 분할된 타일의 부분합은 마지막 계산 블록이나 같은 커널 실행에 포함된 전용 리덕션 블록이 합칩니다. Nsight에서 커널이 한 번 보이는 것은 두 방식 모두와 일치합니다. [스케줄 선택](https://github.com/NVIDIA/cutlass/blob/v3.8.0/include/cutlass/gemm/threadblock/threadblock_swizzle_streamk.h#L243-L395) · [부분합 처리](https://github.com/NVIDIA/cutlass/blob/v3.8.0/include/cutlass/gemm/kernel/gemm_universal_streamk.h#L960-L1074)
+
+기존 Triton Stream-K는 전체 출력 타일의 K 반복을 고정된 실행 블록에 나눕니다. 한 블록이 타일을 끝까지 계산하면 출력에 직접 쓰고, 여러 블록에 걸친 타일은 FP32 부분합을 저장한 뒤 별도 커널로 합칩니다. 129 × 4096 × 2048에서는 기존 16 × 64 × 32 설정이 출력 타일 576개를 실행 블록 68개에 나눴고, CUTLASS의 64 × 64 × 32 설정은 출력 타일 192개에서 시작했습니다. Triton의 타일 높이, 실행 블록 수, 파이프라인을 함께 조정하자 Nsight에서 계산 커널 중앙값이 245.58에서 63.97 µs로 줄었습니다. 기존 합산은 2.27 µs였습니다. 원래 격차의 대부분은 계산 커널에서 발생했습니다. 세 설정을 함께 바꿨으므로 각 설정의 효과와 메모리 트래픽의 기여도는 이 실험에서 따로 측정되지 않았습니다. [Triton 구현](../../../../linear_splitk.py#L552) · [타일·파이프라인 실험](stream-tiles/README.ko.md)
+
+병렬 Split-K는 양쪽 모두 합산 커널을 별도로 실행합니다. 홀수 크기와 긴 K를 사용한 후속 실험에서 Triton의 분할 경계만 바꾸자 3 × 255 × 32,771의 중앙값은 30.37에서 30.66 µs로 바뀌었습니다. 같은 형상에서 패딩된 CUTLASS 출력 뷰의 입력 복사와 합산은 각각 2.75, 4.58 µs였고, 부분합 계산은 CUTLASS 27.36 µs, Triton 26.99 µs였습니다. 이 형상과 래퍼에서 관찰한 차이를 실행 단계별로 확인할 수 있습니다. [Split-K 소스와 동일 조건 실험](deep-k/odd-packed/padded-cutlass/source-comparison/README.ko.md)
+
 ## Nsight Systems 프로파일링
 
 M=16에서 Eager 호출 32회를 프로파일링했습니다. Triton Split-K의 부분합 생성과 최종 합산 커널 중앙값은 각각 27.92µs, 2.18µs였고, CUTLASS는 29.57µs, 2.27µs였습니다. M=129에서 Triton Stream-K는 부분합 생성 247.55µs, 최종 합산 2.35µs였습니다. CUTLASS 64×64 타일의 Stream-K와 일반 GEMM은 각각 커널 하나를 실행했고 중앙값은 64.81µs, 63.46µs였습니다. 프로파일링은 CUDA Graph 측정과 별도로 진행했습니다.
