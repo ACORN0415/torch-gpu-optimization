@@ -194,8 +194,11 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
 
 
 def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
-                                 single_launch=False, remainder_warps=2):
-    """Run an unmodified plan from make_attention_window_plan with finite BF16 features."""
+                                 single_launch=False, remainder_warps=2, output_dtype=torch.float32):
+    """Run a window plan with finite BF16 features and FP32 accumulation.
+
+    Store the final output directly in FP32 or BF16.
+    """
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
             or v.shape[0] != k.shape[0] or not 1 <= v.shape[1] <= 128
@@ -207,8 +210,11 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         raise ValueError("Single-launch hybrid attention requires selective fill")
     if type(remainder_warps) is not int or remainder_warps not in (2, 4):
         raise ValueError("Expected two or four remainder warps")
+    if output_dtype not in (torch.float32, torch.bfloat16):
+        raise ValueError("Expected FP32 or BF16 attention output")
     windows = plan.starts.numel()
     width = v.shape[1]
+    shape = (q.shape[0], width)
     covered_rows = windows * 16
     needs_remainder = bool(plan.remaining.numel() or plan.empty_rows.numel())
     if single_launch and windows and (needs_remainder or len(plan.tile_groups) > 1):
@@ -227,7 +233,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                 grid_ends.append(grid)
             empty_count = plan.empty_rows.numel()
             zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
-            result = torch.empty((q.shape[0], width), device=q.device, dtype=torch.float32)
+            result = torch.empty(shape, device=q.device, dtype=output_dtype)
             with torch.cuda.device(q.device):
                 _attention_window_mixed[(windows + grid + zero_tiles,)](
                     q, k, v, plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining,
@@ -244,12 +250,12 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         result = sampled_csr_attention(
             q, k, v, plan.offsets, plan.remaining, plan.buckets,
             num_warps=remainder_warps, rows_per_cta=4, pack_degree=32, block_v=64,
-            empty_rows=empty_rows, _reserved_rows=reserved,
+            empty_rows=empty_rows, _reserved_rows=reserved, output_dtype=output_dtype,
         )
     elif covered_rows == q.shape[0]:
-        result = torch.empty((q.shape[0], v.shape[1]), device=q.device, dtype=torch.float32)
+        result = torch.empty(shape, device=q.device, dtype=output_dtype)
     else:
-        result = torch.zeros((q.shape[0], v.shape[1]), device=q.device, dtype=torch.float32)
+        result = torch.zeros(shape, device=q.device, dtype=output_dtype)
     if windows:
         with torch.cuda.device(q.device):
             for size, count, first, key_base in plan.tile_groups:

@@ -27,6 +27,7 @@ WINDOW_METHOD = "hybrid-window-attention"
 WINDOW_ZERO_CONTROL = "hybrid-window-full-zero"
 WINDOW_SIMT_W4 = "window-simt-control-w4"
 WINDOW_LAUNCH_METHODS = ("hybrid-window-one-w4", "hybrid-window-two-w4", "hybrid-window-one-w2")
+WINDOW_OUTPUT_METHODS = (WINDOW_METHOD, "hybrid-window-one-w2")
 ATTENTION_METHODS = (WINDOW_METHOD, WINDOW_ZERO_CONTROL, WINDOW_SIMT_W4, *WINDOW_LAUNCH_METHODS, "window-simt-control", "dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
@@ -329,6 +330,44 @@ def check_attention_windows():
     print("Tensor Core windows and SIMT tail pass odd-width Graph replay", flush=True)
 
 
+def check_attention_window_output():
+    """Check direct BF16 storage on each hybrid output allocation path."""
+    cases = (
+        [list(range(32))] * 16,
+        [list(range(32))] * 16 + [[0, 2, 31], []],
+        [list(range(32))] * 16 + [[]],
+        [[]] + [list(range(32))] * 15,
+        [list(range(32))] * 16 + [list(range(700)), []],
+        [[0, 2, 31], []],
+        [[]] * 17,
+    )
+    for edges in cases:
+        degrees = torch.tensor([len(row) for row in edges], dtype=torch.int32)
+        offsets = torch.cat((torch.zeros(1, dtype=torch.int32), degrees.cumsum(0, dtype=torch.int32)))
+        columns = torch.tensor([col for row in edges for col in row], dtype=torch.int32)
+        plan = make_attention_window_plan(offsets, columns, (len(edges), 700)).to("cuda")
+        q, k, v = (torch.randn(shape, device="cuda", dtype=torch.bfloat16)
+                   for shape in ((len(edges), 64), (700, 64), (700, 67)))
+        empty_rows = degrees.cuda() == 0
+        for options in ({}, {"single_launch": True}, {"fuse_remainder_fill": False}):
+            def direct():
+                return sampled_csr_attention_hybrid(q, k, v, plan, output_dtype=torch.bfloat16, **options)
+
+            actual = direct()
+            expected = sampled_csr_attention_hybrid(q, k, v, plan, **options).bfloat16()
+            torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                actual = direct()
+            v.neg_()
+            actual.fill_(float("nan"))
+            graph.replay()
+            expected = sampled_csr_attention_hybrid(q, k, v, plan, **options).bfloat16()
+            torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+            assert (actual[empty_rows] == 0).all()
+    print("Hybrid BF16 output, empty rows, oversized fallback and changed-input replay passed", flush=True)
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -356,7 +395,7 @@ def main():
     parser.add_argument("--attention", action="store_true")
     parser.add_argument("--compare-merge", choices=tuple(ATTENTION_COMPACT))
     parser.add_argument("--compare-workspace", choices=tuple(ATTENTION_COMPACT))
-    parser.add_argument("--compare-output", choices=(*ATTENTION_QK_TILES, *ATTENTION_COMPACT))
+    parser.add_argument("--compare-output", choices=(*ATTENTION_QK_TILES, *ATTENTION_COMPACT, *WINDOW_OUTPUT_METHODS))
     parser.add_argument("--value-dtype", choices=("fp32", "bf16", "widened-bf16"), default="fp32")
     parser.add_argument("--value-width", type=int, default=64)
     parser.add_argument("--bucket-sweep", action="store_true")
@@ -369,13 +408,15 @@ def main():
                      or args.compare_output in ATTENTION_COMPACT or bool(args.compare_workspace or args.compare_merge))
     parallel_sweep = compact_sweep or args.attention_parallel_sweep or args.profile in ATTENTION_PARALLEL
     online_sweep = parallel_sweep or args.attention_online_sweep or args.profile in ATTENTION_ONLINE
-    qk_sweep = online_sweep or args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES or bool(args.compare_output)
+    window_output = args.compare_output in WINDOW_OUTPUT_METHODS
+    qk_sweep = (online_sweep or args.attention_qk_sweep or args.profile in ATTENTION_QK_TILES
+                or (bool(args.compare_output) and not window_output))
     pack_limits = args.attention_pack_limit_sweep or args.profile in ATTENTION_PACK_LIMITS
     pack_sweep = pack_limits or args.attention_pack_sweep or args.profile in ATTENTION_PACKS
     packs = {**ATTENTION_PACKS, **ATTENTION_PACK_LIMITS} if pack_limits else ATTENTION_PACKS
-    if (tile_sweep or split_sweep or pack_sweep or qk_sweep) and args.value_width > 128:
+    if (tile_sweep or split_sweep or pack_sweep or qk_sweep or window_output) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
-    windows = (args.attention_windows or args.window_launch_sweep
+    windows = (args.attention_windows or args.window_launch_sweep or window_output
                or args.profile in (WINDOW_METHOD, WINDOW_ZERO_CONTROL, WINDOW_SIMT_W4, *WINDOW_LAUNCH_METHODS, "window-simt-control")
                or args.window_fixture is not None or args.clustered_windows is not None)
     if sum(x is not None for x in (args.window_fixture, args.clustered_windows, args.matrix)) > 1:
@@ -630,7 +671,13 @@ def main():
                 "aligned-workspace": lambda: compact_attention(slots, aligned_workspace=True),
             }
         if args.compare_output:
-            if args.compare_output in compact_plans:
+            if window_output:
+                def attention_output(dtype):
+                    return sampled_csr_attention_hybrid(
+                        a, b, values, window_plan, output_dtype=dtype,
+                        single_launch=args.compare_output == "hybrid-window-one-w2",
+                    )
+            elif args.compare_output in compact_plans:
                 def attention_output(dtype):
                     return compact_attention(compact_plans[args.compare_output], dtype)
             elif args.compare_output in qk_tiles:
@@ -720,7 +767,7 @@ def main():
         del baseline, aligned
     if args.compare_output:
         output_fp32 = attention_output(torch.float32)
-        torch.testing.assert_close(output_fp32, expected, atol=4e-6, rtol=2e-5)
+        torch.testing.assert_close(output_fp32, expected, atol=4e-5 if window_output else 4e-6, rtol=2e-5)
         direct = methods["direct-bf16-output"]()
         cast = output_fp32.bfloat16()
         if not (torch.isfinite(direct).all() and torch.isfinite(cast).all()):
