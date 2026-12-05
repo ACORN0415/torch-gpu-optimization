@@ -58,3 +58,5 @@ done
 [QK feature tiles in Tensor Core windows](qk-feature-tiles/)
 
 [Mask only the partial QK tile in Tensor Core windows](qk-tail-peel/README.md)
+
+[High-degree CTA placement in mixed attention](grid-order/) · [한국어](grid-order/README.ko.md)

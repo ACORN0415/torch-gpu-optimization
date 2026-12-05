@@ -48,6 +48,21 @@ def check_replay(fn, q, k, v, offsets, cols, *, logits=False):
     v.mul_(2)
 
 
+def check_reordered_grid(q, k, v, plan, schedule, cutoff):
+    identity = partial(sampled_csr_attention_hybrid, q, k, v, plan,
+                       single_launch=True, remainder_schedule=schedule)
+    reordered = partial(identity, heavy_first_degree=cutoff)
+    torch.testing.assert_close(reordered().view(torch.int32), identity().view(torch.int32), atol=0, rtol=0)
+    graph, output = capture(reordered)
+    q.neg_()
+    v.mul_(0.5)
+    output.fill_(float('nan'))
+    graph.replay()
+    torch.testing.assert_close(output.view(torch.int32), identity().view(torch.int32), atol=0, rtol=0)
+    q.neg_()
+    v.mul_(2)
+
+
 @torch.inference_mode()
 def main():
     torch.manual_seed(41)
@@ -130,11 +145,18 @@ def main():
         run = partial(sampled_csr_attention_hybrid, long_q, long_k, long_v, limit_plan,
                       single_launch=one_grid)
         check_replay(run, long_q, long_k, long_v, limit_offsets.cuda(), limit_cols.cuda())
+    for cutoff in (128, 256):
+        check_reordered_grid(q, k, values, window, 'auto', cutoff)
+        check_reordered_grid(long_q, long_k, long_v, limit_plan, 'auto', cutoff)
+        check_reordered_grid(long_q, long_k, long_v, long_plan, 'online', cutoff)
+        check_reordered_grid(long_q, long_k, long_v, long_plan, 'whole', cutoff)
     row_plan = make_row_buckets(offsets_cpu).to("cuda")
     invalid_q = torch.empty((33, 17), device="cuda", dtype=q.dtype).T
     wrong_device = window._replace(buckets=window.buckets._replace(row_ids=window.buckets.row_ids.cpu()))
     calls = [partial(sampled_csr_attention_hybrid, q, k, values, wrong_device, single_launch=True),
-             partial(sampled_csr_attention_hybrid, q, k, values, window, remainder_schedule="invalid")]
+             partial(sampled_csr_attention_hybrid, q, k, values, window, remainder_schedule="invalid"),
+             partial(sampled_csr_attention_hybrid, q, k, values, window, heavy_first_degree=128),
+             partial(sampled_csr_attention_hybrid, q, k, values, window, single_launch=True, heavy_first_degree=64)]
     invalid_v = torch.empty((19, 32), device="cuda", dtype=values.dtype).T
     overlapping_v = values[:1].expand_as(values)
     for bad_q, bad_values in ((invalid_q, values), (q._neg_view(), values), (q, values._neg_view()),
@@ -147,7 +169,7 @@ def main():
         except ValueError:
             continue
         raise AssertionError("Incompatible attention input was accepted")
-    print("56 pitched attention and Graph cases passed, plus 12 invalid input checks")
+    print("56 pitched attention and Graph cases, 8 reordered grid cases and 14 invalid input checks passed")
 
 
 if __name__ == "__main__":

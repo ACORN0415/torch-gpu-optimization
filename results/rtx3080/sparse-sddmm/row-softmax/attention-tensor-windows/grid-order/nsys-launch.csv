@@ -1,0 +1,7 @@
+trace,gridX,blockX,registersPerThread,staticSharedMemory,dynamicSharedMemory,launches
+wiki-heavy-128,2142,64,128,0,16384,128
+wiki-heavy-256,2142,64,128,0,16384,128
+wiki-identity,2142,64,128,0,16384,128
+synthetic-heavy-128,361,64,138,0,16384,128
+synthetic-heavy-256,361,64,138,0,16384,128
+synthetic-identity,361,64,137,0,16384,128
