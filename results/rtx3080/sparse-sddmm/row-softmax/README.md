@@ -62,3 +62,5 @@ python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_
 [Direct BF16 output storage in CSR attention](attention-bf16-output/)
 
 [Tensor Core attention for compact dense windows](attention-tensor-windows/)
+
+[Direct pitched Q/K input for CSR attention](attention-pitched-qk/)
