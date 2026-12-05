@@ -20,25 +20,26 @@ def _sum_sampled_features(a, b, row, col, edge_valid, features, K: tl.constexpr,
 def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr,
                  destinations=None, row_bases=None, column_high_bits=None, ROW_GROUP: tl.constexpr = None,
                  SUFFIX: tl.constexpr = 0, A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None,
-                 edge_indices=None):
+                 edge_indices=None, program_offset=0):
     tl.static_assert(edge_indices is None or column_high_bits is None)
     a_pitch: tl.constexpr = K if A_PITCH is None else A_PITCH
     b_pitch: tl.constexpr = K if B_PITCH is None else B_PITCH
-    edge = tl.program_id(0).to(tl.int64) * E + tl.arange(0, E)
+    program = tl.program_id(0) - program_offset
+    edge = program.to(tl.int64) * E + tl.arange(0, E)
     edge_valid = edge < nnz
     row = tl.load(rows + edge, edge_valid, 0).to(tl.int64)
     if row_bases is not None:
         if ROW_GROUP is None or ROW_GROUP == E:
-            row += tl.load(row_bases + tl.program_id(0)).to(tl.int64)
+            row += tl.load(row_bases + program).to(tl.int64)
         elif E < ROW_GROUP:
-            row += tl.load(row_bases + tl.program_id(0) // (ROW_GROUP // E)).to(tl.int64)
+            row += tl.load(row_bases + program // (ROW_GROUP // E)).to(tl.int64)
         else:
             row += tl.load(row_bases + edge // ROW_GROUP, edge_valid, 0).to(tl.int64)
     if edge_indices is not None:
         edge = tl.load(edge_indices + edge, edge_valid, 0).to(tl.int64)
     col = tl.load(cols + edge, edge_valid, 0).to(tl.int64)
     if column_high_bits is not None:
-        word = tl.load(column_high_bits + tl.program_id(0) // (32 // E)).to(tl.uint32, bitcast=True)
+        word = tl.load(column_high_bits + program // (32 // E)).to(tl.uint32, bitcast=True)
         high = ((word >> (edge % 32).to(tl.uint32)) & 1).to(tl.int64)
         col += high << 16
     value = _sum_sampled_features(a, b, row, col, edge_valid, tl.arange(0, F), K, a_pitch, b_pitch)

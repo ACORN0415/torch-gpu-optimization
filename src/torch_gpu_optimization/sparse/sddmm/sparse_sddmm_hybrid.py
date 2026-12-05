@@ -532,10 +532,36 @@ def _sampled_dot_selective(a, b, rows, cols, out, nnz_flat, flat_programs, segme
                                   destinations, GAPPED, program_offset=flat_programs)
 
 
+@triton.jit
+def _tile_and_tail_sddmm(a, b, blocks, mapping, map_offsets, out, tile_programs,
+                         rows, cols, nnz_flat, flat_programs, segments,
+                         M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
+                         A_PITCH: tl.constexpr, B_PITCH: tl.constexpr,
+                         row_order, col_order, tile_columns, pairs, GROUP: tl.constexpr,
+                         KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr, MAP_KIND: tl.constexpr,
+                         FLAT_E: tl.constexpr, SEGMENT_E: tl.constexpr, F: tl.constexpr, SUFFIX: tl.constexpr,
+                         GAPPED: tl.constexpr, ROW_GROUP: tl.constexpr, destinations, row_bases, edge_indices):
+    pid = tl.program_id(0)
+    if pid < tile_programs:
+        if KEY_GROUP:
+            _tile_sddmm(b, a, blocks, mapping, map_offsets, out, N, M, K, B_PITCH, A_PITCH,
+                         col_order, row_order, tile_columns, pairs, GROUP, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+        else:
+            _tile_sddmm(a, b, blocks, mapping, map_offsets, out, M, N, K, A_PITCH, B_PITCH,
+                         row_order, col_order, tile_columns, pairs, GROUP, KEY_GROUP, KEY_ROW_MAJOR, MAP_KIND)
+    elif pid - tile_programs < flat_programs:
+        _sampled_dot(a, b, rows, cols, out, nnz_flat, K, FLAT_E, F, destinations,
+                     row_bases=row_bases, ROW_GROUP=ROW_GROUP, SUFFIX=SUFFIX,
+                     A_PITCH=A_PITCH, B_PITCH=B_PITCH, edge_indices=edge_indices, program_offset=tile_programs)
+    elif segments is not None:
+        _sampled_dot_row_segments(a, b, cols, segments, out, K, SEGMENT_E, F, SUFFIX, A_PITCH, B_PITCH,
+                                  destinations, GAPPED, program_offset=tile_programs + flat_programs)
+
+
 def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False,
                        tail_edges_per_program=TAIL_EDGES, tail_num_warps=4, tail_split_features=False,
                        tail_fuse_queues=False, tail_segment_edges_per_program=None, tail_segment_num_warps=None,
-                       out=None, _bind_launch=False):
+                       out=None, fuse_tile_tail=False, _bind_launch=False):
     """Sample FP16/BF16 features to FP32 values in the original CSR order.
 
     Supply a plan from make_hybrid_plan whose index tensors have not been
@@ -548,8 +574,9 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     with both queues can use different edge tile sizes but shares the warp count.
     Tail feature splitting reduces the power-of-two prefix and remaining
     features separately in the same kernel, with FP32 accumulation.
-    Row-pitched features can use different row strides, with consecutive
-    columns and no overlap between rows. Materialize lazy negation before use.
+    Row-pitched features may use separate strides with consecutive columns.
+    fuse_tile_tail combines the Tensor Core tiles and active tail queues
+    when all of them use four warps. Materialize lazy negation before use.
     Optional out is a contiguous FP32 vector of plan.nnz samples on the same
     device. Its storage must not alias feature, plan or group tensors.
     """
@@ -581,7 +608,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                 type(segment_warps) is not int or segment_warps not in (1, 2, 4)
             ))):
         raise ValueError("Expected a supported SIMT tail edge tile and warp count")
-    if type(tail_split_features) is not bool or type(tail_fuse_queues) is not bool:
+    if type(tail_split_features) is not bool or type(tail_fuse_queues) is not bool or type(fuse_tile_tail) is not bool:
         raise ValueError("Expected boolean tail_split_features and tail_fuse_queues options")
     tail_rows, tail_cols, tail_bases = plan.tail_rows, plan.tail_cols, plan.tail_row_bases
     segments, flat_edges = plan.tail_segments, plan.tail_flat_edges
@@ -652,6 +679,33 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
         launches = []
     k = a.shape[1]
     a_pitch, b_pitch = (k if t.is_contiguous() else t.stride(0) for t in (a, b))
+    if (fuse_tile_tail and tile_count and nnz_tail
+            and (not nnz_flat or tail_num_warps == 4) and (segments is None or segment_warps == 4)):
+        tile_programs = tile_count if pairs is None else pairs.shape[0]
+        flat_programs = triton.cdiv(nnz_flat, tail_edges_per_program)
+        segment_programs = 0 if segments is None else segments.shape[0] - sentinel
+        programs = tile_programs + flat_programs + segment_programs
+        if programs < (1 << 31):
+            features = triton.next_power_of_2(k)
+            suffix = 0
+            if tail_split_features and features != k:
+                features //= 2
+                suffix = triton.next_power_of_2(k - features)
+            launch = _tile_and_tail_sddmm[(programs,)]
+            arguments = (
+                a, b, plan.blocks, plan.mapping, plan.map_offsets, out, tile_programs,
+                tail_rows, tail_cols, nnz_flat, flat_programs, segments, *plan.shape, k, a_pitch, b_pitch,
+                plan.row_order if plan.row_order.numel() else None,
+                plan.col_order if plan.col_order.numel() else None, tile_columns,
+                pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
+                tail_edges_per_program, segment_edges, features, suffix, gapped, TAIL_EDGES,
+                plan.destinations if plan.destinations.numel() else None, tail_bases, flat_edges,
+            )
+            if _bind_launch:
+                return _bind_sampled_dot_launches((partial(launch, *arguments, num_warps=4),), out)
+            with torch.cuda.device(a.device):
+                launch(*arguments, num_warps=4)
+            return out
     with torch.cuda.device(a.device):
         if tile_count:
             programs = tile_count if pairs is None else pairs.shape[0]
@@ -750,7 +804,8 @@ def _bind_sampled_dot_launches(launches, out):
 
 def bind_sampled_dot_hybrid(a, b, plan, *, out, pairs=None, key_groups=None, key_row_major=False,
                             tail_edges_per_program=TAIL_EDGES, tail_num_warps=4, tail_split_features=False,
-                            tail_fuse_queues=False, tail_segment_edges_per_program=None, tail_segment_num_warps=None):
+                            tail_fuse_queues=False, tail_segment_edges_per_program=None, tail_segment_num_warps=None,
+                            fuse_tile_tail=False):
     """Validate and bind the fixed SDDMM launch sequence without launching it.
 
     The zero-argument callable uses the bound device's current PyTorch stream
@@ -765,4 +820,4 @@ def bind_sampled_dot_hybrid(a, b, plan, *, out, pairs=None, key_groups=None, key
                               tail_num_warps=tail_num_warps, tail_split_features=tail_split_features,
                               tail_fuse_queues=tail_fuse_queues,
                               tail_segment_edges_per_program=tail_segment_edges_per_program,
-                              tail_segment_num_warps=tail_segment_num_warps, _bind_launch=True)
+                              tail_segment_num_warps=tail_segment_num_warps, fuse_tile_tail=fuse_tile_tail, _bind_launch=True)
