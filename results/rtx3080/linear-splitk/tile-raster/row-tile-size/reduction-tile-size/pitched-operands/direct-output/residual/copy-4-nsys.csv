@@ -1,0 +1,4 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+81.3,668458,64,10444.7,10624.0,6528,14433,3776.6,_partial
+11.3,93223,32,2913.2,2912.0,2880,3008,28.6,_reduce
+7.3,60228,32,1882.1,1856.0,1824,2017,64.7,"void at::native::vectorized_elementwise_kernel<(int)4, at::native::CUDAFunctor_add<c10::Half>, std::array<char *, (unsigned long)3>, (bool)0>(int, T2, T3)"

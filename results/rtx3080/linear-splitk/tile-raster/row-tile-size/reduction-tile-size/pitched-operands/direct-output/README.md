@@ -32,3 +32,5 @@ CUDA Graph latencies in µs.
 Nsight records three launches per copied chain and two per direct chain at one producer split. With four producer splits, the copied chain uses four launches and the direct chain uses three. The direct store or direct reduction removes exactly the intermediate copy kernel from these captures. At M=129 and four producer splits the Graph median falls from 85.22 to 82.76 µs and required intermediate backing falls from 1,090,050 to 561,408 bytes.
 
 [Fuse GELU into direct pitched output](gelu/)
+
+[Fuse the residual into the consumer GEMM](residual/)

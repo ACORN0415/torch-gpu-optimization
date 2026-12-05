@@ -1,0 +1,1 @@
+Passed FP16/BF16 residual parity for shifted unequal pitches, GELU modes, guard lanes, empty K and Split-K.
