@@ -48,3 +48,5 @@ done
 [Independent MLP projection tile sweep and holdout](prepared-mlp-tiles/)
 
 [Splitting the final partial output wave](tail-wave/)
+
+[Balanced aggregate K-block scheduling](balanced-stream-work/)
