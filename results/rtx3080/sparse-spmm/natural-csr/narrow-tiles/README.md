@@ -2,7 +2,9 @@
 
 [한국어](README.ko.md) · [Natural CSR SpMM](../README.md)
 
-`natural_csr_spmm` selects an eight-column tile on SM86 for widths 1–8 when both inputs use FP16 or both use BF16. The tile uses two warps at widths 1–7 and one warp at width 8. It keeps four adjacent rows per CTA, the eight-entry reduction tile, and the original FP32 accumulation. The prior geometry used 16 output columns and two warps for all widths up to 16. Widths from 9 upward, other architectures, and other input dtype pairs retain their existing tiles. Both paths use the original CSR and output buffers without any intermediate workspace.
+In this comparison, `natural_csr_spmm` selects an eight-column tile on SM86 for widths 1–8 when both inputs use FP16 or both use BF16. The tile uses two warps at widths 1–7 and one warp at width 8. It keeps four adjacent rows per CTA, the eight-entry reduction tile, and the original FP32 accumulation. The prior geometry used 16 output columns and two warps for all widths up to 16. Widths from 9 upward, other architectures, and other input dtype pairs retain their existing tiles. Both paths use the original CSR and output buffers without any intermediate workspace.
+
+[The exact-width follow-up](exact-width/README.md) further tunes widths 1–4.
 
 ## RTX 3080 measurements
 
