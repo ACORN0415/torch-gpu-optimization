@@ -19,7 +19,10 @@ def main():
     parser.add_argument("--profile", choices=("copy", "direct"))
     parser.add_argument("--profile-splits", type=int, default=1, choices=(1, 4))
     parser.add_argument("--gelu", action="store_true")
+    parser.add_argument("--residual", action="store_true")
     args = parser.parse_args()
+    if args.gelu and args.residual:
+        parser.error("--residual already uses a fused GELU producer")
     if (args.out is None) == (args.profile is None):
         parser.error("select exactly one of --out and --profile")
     torch.manual_seed(args.seed)
@@ -37,16 +40,21 @@ def main():
         pitched = backing[:, :hidden]
         out = x.new_empty((m, n))
         tile = 32 if m == 65 else 64
+        skip = torch.randn_like(out) if args.residual else None
 
         def produce(destination, splits, gelu=None):
             return linear_splitk(x, first, tile_m=tile, group_m=4, full_k=True,
                                  splits=splits, gelu=gelu, out=destination)
 
-        def consume(activation):
-            return linear_splitk(activation, second, tile_m=tile, group_m=4, full_k=True, out=out)
+        def consume(activation, splits=1, residual=None):
+            return linear_splitk(activation, second, tile_m=tile, group_m=4, full_k=True,
+                                 splits=splits, residual=residual, out=out)
 
         for splits in ((args.profile_splits,) if args.profile else (1, 4)):
             def copied():
+                if args.residual:
+                    consume(produce(pitched, 1, gelu="tanh"), splits)
+                    return torch.add(out, skip, out=out)
                 produce(mid, splits)
                 if args.gelu:
                     torch.ops.aten.gelu.out(mid, approximate="tanh", out=pitched)
@@ -55,10 +63,12 @@ def main():
                 return consume(pitched)
 
             def direct():
+                if args.residual:
+                    return consume(produce(pitched, 1, gelu="tanh"), splits, residual=skip)
                 return consume(produce(pitched, splits, gelu="tanh" if args.gelu else None))
 
             methods = {"copy": copied, "direct": direct}
-            if not args.gelu:
+            if not args.gelu and not args.residual:
                 methods["contiguous"] = lambda: consume(produce(mid, splits))
             if args.profile:
                 fn = methods[args.profile]
@@ -86,7 +96,7 @@ def main():
                 torch.testing.assert_close(fn(), expected, atol=.5, rtol=.005)
                 graphs[name], _ = capture(fn)
             x.neg_()
-            replay_reference = copied().clone() if args.gelu else -expected
+            replay_reference = copied().clone() if args.gelu or args.residual else -expected
             for name, graph in graphs.items():
                 graph.replay()
                 if name == "contiguous":
@@ -103,10 +113,11 @@ def main():
                 for name in names:
                     timings[name].append(measure(graphs[name]))
             for name, times in timings.items():
-                rows.append(dict(m=m, k=k, hidden=hidden, n=n, seed=args.seed, producer_splits=splits,
+                rows.append(dict(m=m, k=k, hidden=hidden, n=n, seed=args.seed, producer_splits=1 if args.residual else splits,
+                                 consumer_splits=splits if args.residual else 1,
                                  method=name, graph_us=statistics.median(times),
-                                 intermediate_bytes=(mid.nbytes + backing.nbytes if name == "copy" else
-                                                     backing.nbytes if name == "direct" else mid.nbytes),
+                                 intermediate_bytes=(mid.nbytes + backing.nbytes if name == "copy" and not args.residual else
+                                                     backing.nbytes if name == "direct" or args.residual else mid.nbytes),
                                  rounds_us=" ".join(f"{v:.5f}" for v in times)))
             x.neg_()
     with open(args.out, "w", newline="") as stream:
