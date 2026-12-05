@@ -154,7 +154,7 @@ def main():
     dest.add_argument("--out", type=Path)
     dest.add_argument("--profile")
     args = parser.parse_args()
-    widths = args.widths + list(args.value_widths)
+    widths = (*args.widths, *args.value_widths)
     if (not args.matrices and not args.synthetic) or any(size < 128 for size in args.synthetic):
         parser.error("choose matrix files or synthetic sizes of at least 128")
     if min(widths) < 1 or max(widths) > 128 or args.reduction < 1:
