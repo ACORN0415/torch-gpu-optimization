@@ -1,0 +1,3 @@
+torch.float16 all blocks passed compact active splits, pitched output, fused epilogue and graph replay
+torch.bfloat16 all blocks passed compact active splits, pitched output, fused epilogue and graph replay
+Invalid reduction blocks rejected by both APIs.

@@ -37,3 +37,5 @@
 [FP16·BF16 부분합 생성 워프 수 비교](producer-warps/README.ko.md)
 
 [부분합 파이프라인 깊이와 K 정렬 비교](pipeline-depth/README.ko.md)
+
+[작은 출력에서 Split-K 합산 블록 크기 비교](reduction-block/README.ko.md)

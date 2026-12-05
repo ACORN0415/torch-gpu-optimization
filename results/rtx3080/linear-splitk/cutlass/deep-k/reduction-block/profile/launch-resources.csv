@@ -1,0 +1,17 @@
+trace,kernel,grid_x,grid_y,grid_z,block_x,registers_per_thread,dynamic_shared_bytes,calls,median_us
+bf16-case-1-b16,_partial,6,61,1,128,48,10240,32,38.5135
+bf16-case-1-b16,_reduce,12,1,1,128,40,256,32,1.632
+bf16-case-1-b256,_partial,6,61,1,128,48,10240,32,38.037
+bf16-case-1-b256,_reduce,1,1,1,128,96,512,32,2.848
+fp16-case-0-b256,_partial,8,31,1,128,64,10240,32,26.946
+fp16-case-0-b256,_reduce,3,1,1,128,56,512,32,2.304
+fp16-case-0-b32,_partial,8,31,1,128,64,10240,32,26.945
+fp16-case-0-b32,_reduce,24,1,1,128,40,512,32,1.6
+fp16-case-1-b16,_partial,6,61,1,128,48,10240,32,38.6905
+fp16-case-1-b16,_reduce,12,1,1,128,40,256,32,1.6
+fp16-case-1-b256,_partial,6,61,1,128,48,10240,32,38.243
+fp16-case-1-b256,_reduce,1,1,1,128,96,512,32,2.912
+fp16-case-9-b16,_partial,128,4,1,128,48,12288,32,55.235
+fp16-case-9-b16,_reduce,4096,1,1,128,16,128,32,4.736
+fp16-case-9-b256,_partial,128,4,1,128,48,12288,32,54.452
+fp16-case-9-b256,_reduce,256,1,1,128,25,2048,32,2.2725
