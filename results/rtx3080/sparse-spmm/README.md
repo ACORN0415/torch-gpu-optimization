@@ -76,3 +76,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Contiguous empty-run filling with a combined grid](row-window-hybrid/empty-runs/)
 
 [Fixed-buffer launch binding and lower host submission overhead](row-window-hybrid/launch-binding/)
+
+[Native BlockSmith FP16 reproduction](blocksmith/)

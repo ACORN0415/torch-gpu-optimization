@@ -23,3 +23,5 @@
 [연속 빈 행을 통합 그리드에서 초기화](row-window-hybrid/empty-runs/README.ko.md)
 
 [고정 버퍼 실행 바인딩과 호스트 제출 시간 단축](row-window-hybrid/launch-binding/README.ko.md)
+
+[BlockSmith FP16 저자 코드 재현](blocksmith/README.ko.md)

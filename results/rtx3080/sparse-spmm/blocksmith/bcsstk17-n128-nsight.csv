@@ -1,0 +1,6 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+24.4,1751135,51,34336.0,34306.0,33699,35715,383.9,"mma_kernel_base_transpose_balance_f4_fp16(int, int, int, const int *, const int *, const __half *, const __half *, __half *, const int *, const int *, int)"
+22.0,1574061,51,30863.9,30850.0,30082,31554,257.3,"mma_kernel_base_transpose_balance_fp16(int, int, int, const int *, const int *, const __half *, const __half *, __half *, const int *, const int *, int)"
+20.1,1443047,51,28295.0,28258.0,27554,29155,316.2,"mma_kernel_base_transpose_fp16(int, int, int, const int *, const int *, const int *, const __half *, const __half *, __half *)"
+17.6,1262902,51,24762.8,24770.0,23489,26178,712.1,"mma_kernel_base_transpose_map_f4_fp16(int, int, int, const int *, const int *, const int *, const __half *, const __half *, __half *)"
+15.9,1137840,51,22310.6,22274.0,21857,23041,239.6,"mma_kernel_base_transpose_map_f2_fp16(int, int, int, const int *, const int *, const int *, const __half *, const __half *, __half *)"
