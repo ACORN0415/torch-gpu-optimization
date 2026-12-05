@@ -22,7 +22,8 @@ def _gemv_accumulate(a, weight, acc, rows, depth, n, k, WEIGHT_STRIDE: tl.conste
 
 @triton.jit
 def _gemv_partials(a, weight, out, n, k, WEIGHT_STRIDE: tl.constexpr,
-                   ROWS: tl.constexpr, BK: tl.constexpr, SPLITS: tl.constexpr, FAST_BULK: tl.constexpr):
+                   ROWS: tl.constexpr, BK: tl.constexpr, SPLITS: tl.constexpr, FAST_BULK: tl.constexpr,
+                   LOOP_STAGES: tl.constexpr):
     rows = tl.program_id(0).to(tl.int64) * ROWS + tl.arange(0, ROWS)
     part = tl.program_id(1)
     lane = tl.arange(0, BK)
@@ -33,12 +34,12 @@ def _gemv_partials(a, weight, out, n, k, WEIGHT_STRIDE: tl.constexpr,
     acc = tl.full((ROWS, BK), 0.0, tl.float32)
     if FAST_BULK:
         full_tiles = k // BK
-        for tile in range(begin, tl.minimum(end, full_tiles)):
+        for tile in tl.range(begin, tl.minimum(end, full_tiles), num_stages=LOOP_STAGES):
             acc = _gemv_accumulate(a, weight, acc, rows, tile * BK + lane, n, k, WEIGHT_STRIDE, False)
         if (begin <= full_tiles) & (full_tiles < end):
             acc = _gemv_accumulate(a, weight, acc, rows, full_tiles * BK + lane, n, k, WEIGHT_STRIDE, True)
     else:
-        for tile in range(begin, end):
+        for tile in tl.range(begin, end, num_stages=LOOP_STAGES):
             acc = _gemv_accumulate(a, weight, acc, rows, tile * BK + lane, n, k, WEIGHT_STRIDE, True)
     value = tl.sum(acc, axis=1)
     tl.store(out + part.to(tl.int64) * n + rows, value, rows < n)
@@ -50,22 +51,26 @@ def pack_gemv_weight(weight):
     return pack_linear_rows(weight, alignment_bytes=128)
 
 
-def _validate_gemv(a, weight, splits, rows_per_cta, block_k, num_warps, fast_bulk, out):
+def _validate_gemv(a, weight, splits, rows_per_cta, block_k, num_warps, fast_bulk, loop_stages, out):
     if (type(splits) is not int or splits not in (1, 2, 4, 8, 16, 32, 64, 128)
             or type(rows_per_cta) is not int or rows_per_cta not in (1, 2, 4, 8)
             or type(block_k) is not int or block_k not in (128, 256, 512, 1024)
             or type(num_warps) is not int or num_warps not in (1, 2, 4, 8)
             or type(fast_bulk) is not bool):
         raise ValueError("Unsupported GEMV tiling or split count")
+    if loop_stages is not None and (type(loop_stages) is not int or loop_stages not in (1, 2, 3, 4)):
+        raise ValueError("Expected a GEMV loop pipeline depth between 1 and 4")
     m, n, k, output = _validate(a, weight, 64, 32, out, allow_weight_pitch=True)
     if m != 1:
         raise ValueError("Expected one input row")
     return n, k, output
 
 
-def linear_gemv_split(a, weight, *, splits=16, rows_per_cta=2, block_k=256, num_warps=4, fast_bulk=False, out=None):
-    """Compute single-row FP16/BF16 linear with FP32 accumulation."""
-    n, k, output = _validate_gemv(a, weight, splits, rows_per_cta, block_k, num_warps, fast_bulk, out)
+def linear_gemv_split(a, weight, *, splits=16, rows_per_cta=2, block_k=256, num_warps=4,
+                      fast_bulk=False, loop_stages=None, out=None):
+    """Compute single-row FP16/BF16 linear with optional K-loop pipelining."""
+    n, k, output = _validate_gemv(a, weight, splits, rows_per_cta, block_k, num_warps, fast_bulk,
+                                  loop_stages, out)
     if not n:
         return output
     if not k:
@@ -73,20 +78,23 @@ def linear_gemv_split(a, weight, *, splits=16, rows_per_cta=2, block_k=256, num_
     with torch.cuda.device(a.device):
         partial = a.new_empty((splits, n), dtype=torch.float32) if splits > 1 else output
         _gemv_partials[(triton.cdiv(n, rows_per_cta), splits)](
-            a, weight, partial, n, k, weight.stride(0), rows_per_cta, block_k, splits, fast_bulk, num_warps=num_warps,
+            a, weight, partial, n, k, weight.stride(0), rows_per_cta, block_k, splits, fast_bulk,
+            loop_stages, num_warps=num_warps,
         )
         if splits > 1:
             _reduce[(triton.cdiv(n, 256),)](partial, output, n, splits, 256, num_warps=4)
     return output
 
-def prepare_gemv_split(a, weight, *, splits=16, rows_per_cta=2, block_k=256, num_warps=4, fast_bulk=False, out=None):
+def prepare_gemv_split(a, weight, *, splits=16, rows_per_cta=2, block_k=256, num_warps=4,
+                       fast_bulk=False, loop_stages=None, out=None):
     """Bind shared output and scratch buffers for repeated single-row linear.
 
     Update inputs in place. Calls overwrite the returned output. Keep the
     binding alive and order callers and consumers that use different streams.
     The bound tensor views have fixed shape and storage.
     """
-    n, k, output = _validate_gemv(a, weight, splits, rows_per_cta, block_k, num_warps, fast_bulk, out)
+    n, k, output = _validate_gemv(a, weight, splits, rows_per_cta, block_k, num_warps, fast_bulk,
+                                  loop_stages, out)
     if not n:
         return lambda: output
     if not k:
@@ -95,7 +103,8 @@ def prepare_gemv_split(a, weight, *, splits=16, rows_per_cta=2, block_k=256, num
     device = a.device
     output_view = output.detach()
     partial = a.new_empty((splits, n), dtype=torch.float32) if splits > 1 else output_view
-    producer_args = (a.detach(), weight.detach(), partial, n, k, weight.stride(0), rows_per_cta, block_k, splits, fast_bulk)
+    producer_args = (a.detach(), weight.detach(), partial, n, k, weight.stride(0), rows_per_cta, block_k,
+                     splits, fast_bulk, loop_stages)
     produce = _gemv_partials[(triton.cdiv(n, rows_per_cta), splits)]
     if splits > 1:
         reduce = _reduce[(triton.cdiv(n, 256),)]
