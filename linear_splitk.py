@@ -9,14 +9,18 @@ from linear_gelu import _gelu
 
 @triton.jit
 def _dot(a, w, rows, cols, m, n, k, first, end,
-         BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr):
+         BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, a_pitch=None, w_pitch=None):
+    if a_pitch is None:
+        a_pitch = k
+    if w_pitch is None:
+        w_pitch = k
     inner = tl.arange(0, BK)
     result = tl.full((BM, BN), 0, tl.float32)
     for block in range(first, end):
         depth = block * BK + inner
-        x = tl.load(a + rows[:, None].to(tl.int64) * k + depth[None, :],
+        x = tl.load(a + rows[:, None].to(tl.int64) * a_pitch + depth[None, :],
                     (rows[:, None] < m) & (depth[None, :] < k), 0)
-        y = tl.load(w + cols[None, :].to(tl.int64) * k + depth[:, None],
+        y = tl.load(w + cols[None, :].to(tl.int64) * w_pitch + depth[:, None],
                     (cols[None, :] < n) & (depth[:, None] < k), 0)
         result = tl.dot(x, y, result)
     return result
@@ -25,7 +29,7 @@ def _dot(a, w, rows, cols, m, n, k, first, end,
 @triton.jit
 def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
              SPLITS: tl.constexpr, bias=None, GELU: tl.constexpr = None, residual=None,
-             GROUP_M: tl.constexpr = 1):
+             GROUP_M: tl.constexpr = 1, a_pitch=None, w_pitch=None):
     tile = tl.program_id(0)
     n_tiles = tl.cdiv(n, BN)
     if GROUP_M == 1:
@@ -44,7 +48,7 @@ def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.cons
     blocks = tl.cdiv(k, BK)
     chunk = tl.cdiv(blocks, SPLITS)
     result = _dot(a, w, rows, cols, m, n, k, split * chunk,
-                  tl.minimum((split + 1) * chunk, blocks), BM, BN, BK)
+                  tl.minimum((split + 1) * chunk, blocks), BM, BN, BK, a_pitch, w_pitch)
     if bias is not None:
         tl.static_assert(SPLITS == 1)
         result += tl.load(bias + cols, cols < n, 0).to(tl.float32)[None, :]
@@ -196,11 +200,13 @@ def _storage_alias(a, b):
             and b_start < a_start + a_storage.nbytes())
 
 
-def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False, max_tile_k=64):
+def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False, allow_input_pitch=False, max_tile_k=64):
     if (a.ndim != 2 or weight.ndim != 2 or a.shape[1] != weight.shape[1]
             or not a.is_cuda or a.dtype not in (torch.float16, torch.bfloat16)
             or weight.device != a.device or weight.dtype != a.dtype
-            or not a.is_contiguous()
+            or not (a.is_contiguous() or (
+                allow_input_pitch and a.stride(1) == 1 and a.stride(0) >= a.shape[1]
+            ))
             or not (weight.is_contiguous() or (
                 allow_weight_pitch and weight.stride(1) == 1 and weight.stride(0) >= weight.shape[1]
             ))):
@@ -227,6 +233,7 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     group_m interleaves row tiles that consume the same weight tile.
     tile_m sets the number of output rows per tile.
     stages optionally overrides Triton's software pipeline depth.
+    Input matrices can have padded row strides with unit inner strides.
     """
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16, 32, 64, 128):
         raise ValueError("Expected a power-of-two split count between 1 and 128")
@@ -237,7 +244,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     if stages is not None and (type(stages) is not int or stages not in (1, 2, 3, 4, 5)):
         raise ValueError("Expected a pipeline depth between 1 and 5")
     launch_options = {} if stages is None else {"num_stages": stages}
-    m, n, k, output = _validate(a, weight, tile_n, tile_k, out, max_tile_k=128)
+    m, n, k, output = _validate(a, weight, tile_n, tile_k, out,
+                                    allow_input_pitch=True, allow_weight_pitch=True, max_tile_k=128)
     if not m or not n:
         return output
     if not k:
@@ -246,6 +254,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         partial = a.new_empty((splits, m, n), dtype=torch.float32) if splits > 1 else output
         _partial[(triton.cdiv(m, tile_m) * triton.cdiv(n, tile_n), splits)](
             a, weight, partial, m, n, k, tile_m, tile_n, tile_k, splits, GROUP_M=group_m, num_warps=4,
+            a_pitch=a.stride(0) if not a.is_contiguous() else None,
+            w_pitch=weight.stride(0) if not weight.is_contiguous() else None,
             **launch_options,
         )
         if splits > 1:
