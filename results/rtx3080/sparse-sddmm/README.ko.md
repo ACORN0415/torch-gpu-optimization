@@ -14,3 +14,5 @@ SDDMM은 CSR 패턴이 지정한 위치의 내적만 계산합니다. 비교 대
 [고정 출력 버퍼와 SDDMM 실행 사전 바인딩](fixed-launch/README.ko.md)
 
 [Tensor Core·SIMT 단일 그리드](tile-tail-grid/README.ko.md)
+
+[BSMR·RCM·자연 행 순서 비교](row-order/README.ko.md)

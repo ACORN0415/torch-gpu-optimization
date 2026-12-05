@@ -50,3 +50,5 @@ The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the
 [Fixed output buffers and prebound SDDMM launches](fixed-launch/)
 
 [One-grid Tensor Core and SIMT dispatch](tile-tail-grid/)
+
+[Matched BSMR, RCM and natural row orders](row-order/)
