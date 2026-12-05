@@ -16,25 +16,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out")
-    parser.add_argument("--profile", choices=("full", "compact"))
+    parser.add_argument("--profile", choices=("full", "compact", "balanced"))
+    parser.add_argument("--balanced-sweep", action="store_true")
+    parser.add_argument("--profile-uneven", action="store_true")
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None):
         parser.error("select exactly one of --out and --profile")
     torch.manual_seed(args.seed)
     order = random.Random(args.seed)
     rows = []
-    cases = ((65, 2049, 65, 64),) if args.profile else (
+    profile_case = (129, 1025, 2049, 64) if args.profile_uneven else (65, 2049, 65, 64)
+    cases = (profile_case,) if args.profile else (
         (65, 2049, 65, 64), (129, 1025, 257, 16), (129, 1025, 2049, 64), (129, 1025, 2048, 64),
     )
+    if args.balanced_sweep and not args.profile:
+        cases += ((65, 129, 513, 16), (129, 1025, 960, 8))
     for m, n, k, splits in cases:
         a, w = (torch.randn(r, k, device="cuda", dtype=torch.float16) for r in (m, n))
         out = a.new_empty((m, n))
 
-        def run(compact):
+        def run(compact, balanced=False):
             return linear_splitk(a, w, tile_m=32, group_m=4, splits=splits,
-                                 compact_splits=compact, out=out)
+                                 compact_splits=compact, balanced_splits=balanced, out=out)
 
         controls = {"full": lambda: run(False), "compact": lambda: run(True)}
+        if args.balanced_sweep or args.profile == "balanced":
+            controls["balanced"] = lambda: run(True, True)
         if args.profile:
             call = controls[args.profile]
             call()
@@ -53,8 +60,14 @@ def main():
         torch.testing.assert_close(expected, reference, rtol=.002, atol=.125)
         graphs = {}
         peaks = {}
+        results = {}
         for name, call in controls.items():
-            torch.testing.assert_close(call(), expected, rtol=0, atol=0)
+            result = call()
+            if name == "balanced":
+                torch.testing.assert_close(result, reference, rtol=.002, atol=.125)
+            else:
+                torch.testing.assert_close(result, expected, rtol=0, atol=0)
+            results[name] = result.clone()
             torch.cuda.synchronize()
             before = torch.cuda.memory_allocated()
             torch.cuda.reset_peak_memory_stats()
@@ -64,9 +77,9 @@ def main():
             graphs[name], _ = capture(call)
 
         a.neg_()
-        for graph in graphs.values():
+        for name, graph in graphs.items():
             graph.replay()
-            torch.testing.assert_close(out, -expected, rtol=0, atol=0)
+            torch.testing.assert_close(out, -results[name], rtol=0, atol=0)
             for _ in range(10):
                 graph.replay()
         torch.cuda.synchronize()
@@ -80,7 +93,7 @@ def main():
         chunk = (blocks + splits - 1) // splits
         active = (blocks + chunk - 1) // chunk
         for name, times in timings.items():
-            allocated_splits = active if name == "compact" else splits
+            allocated_splits = {"compact": active, "balanced": min(blocks, splits), "full": splits}[name]
             rows.append(dict(m=m, n=n, k=k, seed=args.seed, mode=name, splits=splits,
                              allocated_splits=allocated_splits, workspace_bytes=allocated_splits*m*n*4,
                              incremental_peak_bytes=peaks[name], graph_us=statistics.median(times),

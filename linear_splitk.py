@@ -45,7 +45,8 @@ def _dot(a, w, rows, cols, m, n, k, first, end,
 @triton.jit
 def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
              SPLITS: tl.constexpr, bias=None, GELU: tl.constexpr = None, residual=None,
-             GROUP_M: tl.constexpr = 1, a_pitch=None, w_pitch=None, FULL_K: tl.constexpr = False, out_pitch=None, residual_pitch=None):
+             GROUP_M: tl.constexpr = 1, a_pitch=None, w_pitch=None, FULL_K: tl.constexpr = False, out_pitch=None, residual_pitch=None,
+             BALANCED: tl.constexpr = False):
     tile = tl.program_id(0)
     n_tiles = tl.cdiv(n, BN)
     if GROUP_M == 1:
@@ -62,9 +63,16 @@ def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.cons
     cols = col_tile * BN + tl.arange(0, BN)
     split = tl.program_id(1)
     blocks = tl.cdiv(k, BK)
-    chunk = tl.cdiv(blocks, SPLITS)
-    result = _dot(a, w, rows, cols, m, n, k, split * chunk,
-                  tl.minimum((split + 1) * chunk, blocks), BM, BN, BK, a_pitch, w_pitch, FULL_K)
+    if BALANCED:
+        base = blocks // SPLITS
+        extra = blocks % SPLITS
+        first = split * base + tl.minimum(split, extra)
+        end = first + base + (split < extra).to(tl.int32)
+    else:
+        chunk = tl.cdiv(blocks, SPLITS)
+        first = split * chunk
+        end = tl.minimum(first + chunk, blocks)
+    result = _dot(a, w, rows, cols, m, n, k, first, end, BM, BN, BK, a_pitch, w_pitch, FULL_K)
     if bias is not None:
         tl.static_assert(SPLITS == 1)
         result += tl.load(bias + cols, cols < n, 0).to(tl.float32)[None, :]
@@ -282,7 +290,7 @@ def pack_linear_rows(tensor, *, alignment_bytes=256):
     return padded[:, :width].copy_(tensor)
 
 
-def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, bias=None, gelu=None, residual=None, out=None, workspace=None, compact_splits=False):
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, bias=None, gelu=None, residual=None, out=None, workspace=None, compact_splits=False, balanced_splits=False):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output.
 
     Optional out accepts padded rows with unit inner stride and must not alias inputs.
@@ -294,9 +302,11 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     gelu optionally applies "none" (exact) or "tanh" after rounding the linear result.
     residual is added after rounding the linear or GELU result.
     workspace optionally reuses contiguous FP32 partial storage for splits > 1.
-    Workspace shape is (splits, M, N). With compact_splits enabled and K
-    positive, use (ceil(blocks / ceil(blocks / splits)), M, N), where
-    blocks = ceil(K / tile_k). Concurrent calls require distinct storage.
+    Workspace shape is (splits, M, N). With compact_splits and positive K,
+    the first dimension is ceil(blocks / ceil(blocks / splits)) by default
+    or min(blocks, splits) with balanced_splits, where blocks=ceil(K/tile_k).
+    Balanced partition lengths differ by at most one tile. Concurrent calls
+    require distinct workspace storage.
     full_k specializes the complete reduction tiles without K masks.
     """
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16, 32, 64, 128):
@@ -307,8 +317,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         raise ValueError("Expected a tile row group size of 1, 2, 4, or 8")
     if stages is not None and (type(stages) is not int or stages not in (1, 2, 3, 4, 5)):
         raise ValueError("Expected a pipeline depth between 1 and 5")
-    if type(full_k) is not bool or type(compact_splits) is not bool:
-        raise ValueError("Expected boolean full_k and compact_splits settings")
+    if any(type(flag) is not bool for flag in (full_k, compact_splits, balanced_splits)):
+        raise ValueError("Expected boolean full_k and split scheduling settings")
     if gelu not in (None, "none", "tanh"):
         raise ValueError("Expected gelu=None, 'none' or 'tanh'")
     launch_options = {} if stages is None else {"num_stages": stages}
@@ -329,7 +339,7 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     active = splits
     if compact_splits and k:
         blocks = triton.cdiv(k, tile_k)
-        active = triton.cdiv(blocks, triton.cdiv(blocks, splits))
+        active = min(blocks, splits) if balanced_splits else triton.cdiv(blocks, triton.cdiv(blocks, splits))
     if workspace is not None:
         if (splits == 1 or workspace.shape != (active, m, n)
                 or workspace.dtype != torch.float32 or workspace.device != output.device
@@ -356,7 +366,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
             w_pitch=weight.stride(0) if not weight.is_contiguous() else None, FULL_K=full_k,
             out_pitch=out_pitch if splits == 1 else None,
             bias=bias if splits == 1 else None, GELU=gelu if splits == 1 else None, residual=residual if splits == 1 else None,
-            residual_pitch=residual_pitch if splits == 1 else None, **launch_options,
+            residual_pitch=residual_pitch if splits == 1 else None,
+            BALANCED=balanced_splits and splits > 1, **launch_options,
         )
         if splits > 1:
             _reduce[(triton.cdiv(m * n, 256),)](
