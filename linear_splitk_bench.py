@@ -129,7 +129,8 @@ def main():
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     check_edges()
-    deep = args.stream_deep or args.profile in COMPACT_STREAM_METHODS
+    deep_profiles = (*COMPACT_STREAM_METHODS, *(f"k{s}" for s in DEEP_SPLITS))
+    deep = args.stream_deep or args.profile in deep_profiles
     stream_sweep = deep or args.stream_work or args.profile in STREAM_METHODS
     stream_methods = {**STREAM_METHODS, **COMPACT_STREAM_METHODS} if deep else STREAM_METHODS
     split_counts = (*SPLITS, *DEEP_SPLITS) if deep else SPLITS
@@ -149,6 +150,8 @@ def main():
         shapes = ((1, 63, 131075), (1, 191, 65539), (4, 383, 32771), (16, 1536, 16384))
     elif stream_sweep and not args.profile:
         shapes += ((16, 1536, 16384),)
+    if args.profile and tail_sweep and args.tail_profile_case >= len(shapes):
+        parser.error("The profile case is outside the selected shape list")
     env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                phase=args.phase, profile=args.profile, reduced_precision_reduction=False, wave_size=wave_size,
                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
