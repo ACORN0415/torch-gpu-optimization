@@ -34,6 +34,7 @@ class TilePlan(NamedTuple):
     tail_segments: torch.Tensor | None = None
     tail_flat_edges: torch.Tensor | None = None
     tail_destination_bases: torch.Tensor | None = None
+    tail_segment_destinations: torch.Tensor | None = None
 
     def to(self, device):
         return TilePlan(self.shape, self.nnz, *(tensor.to(device) if tensor is not None else None for tensor in self[2:]))
@@ -59,7 +60,7 @@ def _panel_column_order(rows, columns, n, row_panels):
 def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
                      col_order=None, tail_order="tile", compact_mapping=False, bucket_tiles=False,
                      panel_columns=False, compact_tail=False, tail_row_segment_size=0, tail_row_min_run=0,
-                     compact_destinations=False):
+                     compact_destinations=False, compact_segment_destinations=False):
     """Partition a CPU CSR pattern into dense 16×16 tiles and sampled edges.
 
     Tail execution follows first-seen tile order or original CSR order.
@@ -78,6 +79,11 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     With compact_destinations, try uint16 CSR scatter deltas after packing
     the tail queues. Use int32 destinations if a group span exceeds uint16
     or the encoding would not reduce the metadata size.
+    With compact_segment_destinations, try uint8 deltas relative to a base in
+    each segment descriptor and uint16 deltas for the flat queue. Fall back to
+    compact_destinations if any segment overflows or the layout is ineligible.
+    The segment format must save space against int32. Short segments can use
+    more space than fixed groups, so selection between formats may use timing.
     """
     if tail_order not in ("tile", "csr") or type(compact_mapping) is not bool or type(bucket_tiles) is not bool:
         raise ValueError("Expected a valid tail order and boolean planner options")
@@ -85,8 +91,8 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
         raise ValueError("Panel columns require a boolean option and no global column permutation")
     if type(compact_tail) is not bool:
         raise ValueError("Expected a boolean compact_tail option")
-    if type(compact_destinations) is not bool:
-        raise ValueError("Expected a boolean compact_destinations option")
+    if type(compact_destinations) is not bool or type(compact_segment_destinations) is not bool:
+        raise ValueError("Expected boolean compact destination options")
     if type(tail_row_segment_size) is not int or tail_row_segment_size not in (0, 8, 16, 32):
         raise ValueError("Expected a supported SIMT row segment size")
     if type(tail_row_min_run) is not int or tail_row_min_run not in (0, 4, 8, 16, 32) or (
@@ -185,7 +191,24 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     if compact_mapping and tile_columns is not None:
         plan = compact_tile_mapping(plan)
     plan = _prepare_tail(plan, compact_tail, tail_row_segment_size, tail_row_min_run, ordered=tail_order == "csr")
-    return _compact_tail_destinations(plan) if compact_destinations else plan
+    if compact_segment_destinations:
+        segmented = _compact_segment_destinations(plan)
+        if segmented is not None:
+            return segmented
+    return _compact_tail_destinations(plan) if compact_destinations or compact_segment_destinations else plan
+
+
+def _destination_deltas(destinations, starts, dtype):
+    if not len(starts):
+        return np.empty(0, dtype=dtype), np.empty(0, dtype=np.int32)
+    bases = np.minimum.reduceat(destinations, starts)
+    spans = np.maximum.reduceat(destinations, starts).astype(np.int64) - bases
+    if spans.max() > np.iinfo(dtype).max:
+        return None
+
+    counts = np.diff(np.r_[starts, len(destinations)])
+    offsets = (destinations - np.repeat(bases, counts)).astype(dtype)
+    return offsets, bases
 
 
 def _compact_tail_destinations(plan):
@@ -201,14 +224,42 @@ def _compact_tail_destinations(plan):
     encoded_bytes = len(destinations) * np.dtype(np.uint16).itemsize + len(starts) * destinations.itemsize
     if encoded_bytes >= destinations.nbytes:
         return plan
-    bases = np.minimum.reduceat(destinations, starts)
-    spans = np.maximum.reduceat(destinations, starts).astype(np.int64) - bases
-    if spans.max() > np.iinfo(np.uint16).max:
+    encoded = _destination_deltas(destinations, starts, np.uint16)
+    if encoded is None:
         return plan
-
-    counts = np.diff(np.r_[starts, len(destinations)])
-    offsets = (destinations - np.repeat(bases, counts)).astype(np.uint16)
+    offsets, bases = encoded
     return plan._replace(destinations=torch.from_numpy(offsets), tail_destination_bases=torch.from_numpy(bases))
+
+
+def _compact_segment_destinations(plan):
+    if not plan.destinations.numel() or plan.tail_segments is None or plan.tail_flat_edges is not None:
+        return None
+
+    destinations = plan.destinations.numpy()
+    segments = plan.tail_segments.numpy()
+    flat_count = plan.tail_rows.numel()
+    flat_starts = np.arange(0, flat_count, TAIL_DESTINATION_GROUP.value)
+    segment_starts = segments[:-1, 1] - flat_count
+    segment_nnz = len(destinations) - flat_count
+    encoded_bytes = 2 * flat_count + segment_nnz + 4 * (len(flat_starts) + len(segments))
+    if encoded_bytes >= destinations.nbytes:
+        return None
+    segment = _destination_deltas(destinations[flat_count:], segment_starts, np.uint8)
+    if segment is None:
+        return None
+    flat = _destination_deltas(destinations[:flat_count], flat_starts, np.uint16)
+    if flat is None:
+        return None
+
+    segment_offsets, segment_bases = segment
+    flat_offsets, flat_bases = flat
+    descriptors = np.empty((len(segments), 3), dtype=np.int32)
+    descriptors[:, :2] = segments
+    descriptors[:-1, 2] = segment_bases
+    descriptors[-1, 2] = 0
+    return plan._replace(destinations=torch.from_numpy(flat_offsets), tail_segments=torch.from_numpy(descriptors),
+                         tail_destination_bases=torch.from_numpy(flat_bases),
+                         tail_segment_destinations=torch.from_numpy(segment_offsets))
 
 
 def _prepare_tail(plan, compact, segment_size, min_run, *, ordered):
@@ -529,20 +580,23 @@ def _segment_dot(keys, col, valid_edge, query, features, K: tl.constexpr, B_PITC
 def _sampled_dot_row_segments(a, b, cols, segments, out, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr,
                               SUFFIX: tl.constexpr, A_PITCH: tl.constexpr, B_PITCH: tl.constexpr,
                               destinations=None, GAPPED: tl.constexpr = False, program_offset=0,
-                              destination_bases=None, destination_origin=0):
+                              destination_bases=None, destination_origin=0, segment_destinations=None):
+    tl.static_assert(not GAPPED or segment_destinations is None)
     pid = (tl.program_id(0) - program_offset).to(tl.int64)
-    stride: tl.constexpr = 3 if GAPPED else 2
+    stride: tl.constexpr = 3 if GAPPED or segment_destinations is not None else 2
     descriptor = segments + pid * stride
     row = tl.load(descriptor).to(tl.int64)
     start = tl.load(descriptor + 1).to(tl.int64)
-    stop = tl.load(descriptor + (2 if GAPPED else 3)).to(tl.int64)
+    stop = tl.load(descriptor + (2 if GAPPED else stride + 1)).to(tl.int64)
+    if segment_destinations is not None:
+        segment_base = tl.load(descriptor + 2).to(tl.int64)
+    elif destination_bases is not None:
+        destination_bases += (tl.cast(destination_origin, tl.int64) + TAIL_DESTINATION_GROUP - 1) >> TAIL_DESTINATION_LOG2
     features = tl.arange(0, F)
     query = tl.load(a + row * A_PITCH + features, features < K, 0).to(tl.float32)
     if SUFFIX:
         suffix_features = F + tl.arange(0, SUFFIX)
         suffix_query = tl.load(a + row * A_PITCH + suffix_features, suffix_features < K, 0).to(tl.float32)
-    if destination_bases is not None:
-        destination_bases += (tl.cast(destination_origin, tl.int64) + TAIL_DESTINATION_GROUP - 1) >> TAIL_DESTINATION_LOG2
     for step in range(start, stop, E):
         edge = step + tl.arange(0, E)
         valid_edge = edge < stop
@@ -550,7 +604,11 @@ def _sampled_dot_row_segments(a, b, cols, segments, out, K: tl.constexpr, E: tl.
         value = _segment_dot(b, col, valid_edge, query, features, K, B_PITCH)
         if SUFFIX:
             value += _segment_dot(b, col, valid_edge, suffix_query, suffix_features, K, B_PITCH)
-        dst = _tail_destination(destinations, edge, valid_edge, destination_bases, destination_origin)
+        if segment_destinations is not None:
+            delta = tl.load(segment_destinations + (edge - destination_origin), valid_edge, 0).to(tl.int64)
+            dst = segment_base + delta
+        else:
+            dst = _tail_destination(destinations, edge, valid_edge, destination_bases, destination_origin)
         tl.store(out + dst, value, valid_edge)
 
 
@@ -559,7 +617,8 @@ def _sampled_dot_selective(a, b, rows, cols, out, nnz_flat, flat_programs, segme
                            K: tl.constexpr, FLAT_E: tl.constexpr, SEGMENT_E: tl.constexpr,
                            F: tl.constexpr, SUFFIX: tl.constexpr,
                            A_PITCH: tl.constexpr, B_PITCH: tl.constexpr, GAPPED: tl.constexpr,
-                           ROW_GROUP: tl.constexpr, destinations, row_bases, edge_indices, destination_bases=None):
+                           ROW_GROUP: tl.constexpr, destinations, row_bases, edge_indices, destination_bases=None,
+                           segment_destinations=None):
     if tl.program_id(0) < flat_programs:
         _sampled_dot(a, b, rows, cols, out, nnz_flat, K, FLAT_E, F, destinations,
                      row_bases=row_bases, ROW_GROUP=ROW_GROUP, SUFFIX=SUFFIX,
@@ -567,7 +626,8 @@ def _sampled_dot_selective(a, b, rows, cols, out, nnz_flat, flat_programs, segme
     else:
         _sampled_dot_row_segments(a, b, cols, segments, out, K, SEGMENT_E, F, SUFFIX, A_PITCH, B_PITCH,
                                   destinations, GAPPED, program_offset=flat_programs,
-                                  destination_bases=destination_bases, destination_origin=nnz_flat)
+                                  destination_bases=destination_bases, destination_origin=nnz_flat,
+                                  segment_destinations=segment_destinations)
 
 
 @triton.jit
@@ -579,7 +639,7 @@ def _tile_and_tail_sddmm(a, b, blocks, mapping, map_offsets, out, tile_programs,
                          KEY_GROUP: tl.constexpr, KEY_ROW_MAJOR: tl.constexpr, MAP_KIND: tl.constexpr,
                          FLAT_E: tl.constexpr, SEGMENT_E: tl.constexpr, F: tl.constexpr, SUFFIX: tl.constexpr,
                          GAPPED: tl.constexpr, ROW_GROUP: tl.constexpr, destinations, row_bases, edge_indices,
-                         destination_bases=None):
+                         destination_bases=None, segment_destinations=None):
     pid = tl.program_id(0)
     if pid < tile_programs:
         if KEY_GROUP:
@@ -596,7 +656,8 @@ def _tile_and_tail_sddmm(a, b, blocks, mapping, map_offsets, out, tile_programs,
     elif segments is not None:
         _sampled_dot_row_segments(a, b, cols, segments, out, K, SEGMENT_E, F, SUFFIX, A_PITCH, B_PITCH,
                                   destinations, GAPPED, program_offset=tile_programs + flat_programs,
-                                  destination_bases=destination_bases, destination_origin=nnz_flat)
+                                  destination_bases=destination_bases, destination_origin=nnz_flat,
+                                  segment_destinations=segment_destinations)
 
 
 def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False,
@@ -657,10 +718,21 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     nnz_flat = tail_rows.numel()
     destinations = plan.destinations
     destination_bases = plan.tail_destination_bases
+    segment_destinations = plan.tail_segment_destinations
     group = TAIL_DESTINATION_GROUP.value
-    if (destinations.ndim != 1 or destinations.numel() not in (0, nnz_tail)
-            or (tile_count and destinations.numel() != nnz_tail)
-            or destinations.device != a.device or not destinations.is_contiguous()
+    if destinations.ndim != 1 or destinations.device != a.device or not destinations.is_contiguous():
+        raise ValueError("Expected contiguous CUDA CSR tail destinations")
+    if segment_destinations is not None:
+        if (segments is None or flat_edges is not None or not 0 <= nnz_flat < nnz_tail
+                or destinations.shape != (nnz_flat,) or destinations.dtype != torch.uint16
+                or destination_bases is None or destination_bases.shape != (triton.cdiv(nnz_flat, group),)
+                or destination_bases.dtype != torch.int32 or destination_bases.device != a.device
+                or not destination_bases.is_contiguous()
+                or segment_destinations.shape != (nnz_tail - nnz_flat,)
+                or segment_destinations.dtype != torch.uint8 or segment_destinations.device != a.device
+                or not segment_destinations.is_contiguous()):
+            raise ValueError("Expected valid compact segment destinations and flat group bases")
+    elif (destinations.numel() not in (0, nnz_tail) or (tile_count and destinations.numel() != nnz_tail)
             or (destination_bases is None and destinations.dtype != torch.int32)
             or (destination_bases is not None and (
                 not 0 <= nnz_flat <= nnz_tail or not destinations.numel() or flat_edges is not None
@@ -673,6 +745,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
         raise ValueError("A fused SIMT grid requires the same warp count for both queues")
     gapped = flat_edges is not None
     sentinel = 0 if gapped else 1
+    descriptor_cols = 3 if gapped or segment_destinations is not None else 2
     if (
         tail_rows.ndim != 1 or tail_cols.ndim != 1
         or any(t.device != a.device or not t.is_contiguous() for t in (tail_rows, tail_cols))
@@ -684,8 +757,8 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
             or flat_edges.device != a.device or not flat_edges.is_contiguous()
         ))
         or (segments is not None and (
-            (not gapped and nnz_flat and plan.destinations.shape != tail_cols.shape)
-            or segments.ndim != 2 or segments.shape[1] != 3 - sentinel
+            (not gapped and nnz_flat and segment_destinations is None and destinations.shape != tail_cols.shape)
+            or segments.ndim != 2 or segments.shape[1] != descriptor_cols
             or not sentinel < segments.shape[0] <= nnz_tail - nnz_flat + sentinel or segments.dtype != torch.int32
             or segments.device != a.device or not segments.is_contiguous()
         ))
@@ -755,6 +828,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                 pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
                 tail_edges_per_program, segment_edges, features, suffix, gapped, TAIL_EDGES,
                 destinations if destinations.numel() else None, tail_bases, flat_edges, destination_bases,
+                segment_destinations,
             )
             if _bind_launch:
                 return _bind_sampled_dot_launches((partial(launch, *arguments, num_warps=4),), out)
@@ -802,13 +876,13 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                         _sampled_dot_selective[(flat_programs + segment_programs,)],
                         a, b, tail_rows, tail_cols, out, nnz_flat, flat_programs, segments, k, tail_edges_per_program,
                         segment_edges, features, suffix, a_pitch, b_pitch, gapped, TAIL_EDGES, destinations,
-                        tail_bases, flat_edges, destination_bases, num_warps=tail_num_warps,
+                        tail_bases, flat_edges, destination_bases, segment_destinations, num_warps=tail_num_warps,
                     ))
                 else:
                     _sampled_dot_selective[(flat_programs + segment_programs,)](
                         a, b, tail_rows, tail_cols, out, nnz_flat, flat_programs, segments, k, tail_edges_per_program,
                         segment_edges, features, suffix, a_pitch, b_pitch, gapped, TAIL_EDGES, destinations,
-                        tail_bases, flat_edges, destination_bases,
+                        tail_bases, flat_edges, destination_bases, segment_destinations,
                         num_warps=tail_num_warps,
                     )
             else:
@@ -832,13 +906,15 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                             _sampled_dot_row_segments[(segment_programs,)],
                             a, b, tail_cols, segments, out, k, segment_edges, features, suffix, a_pitch, b_pitch,
                             destinations, GAPPED=gapped, destination_bases=destination_bases,
-                            destination_origin=nnz_flat, num_warps=segment_warps,
+                            destination_origin=nnz_flat, segment_destinations=segment_destinations,
+                            num_warps=segment_warps,
                         ))
                     else:
                         _sampled_dot_row_segments[(segment_programs,)](
                             a, b, tail_cols, segments, out, k, segment_edges, features, suffix, a_pitch, b_pitch,
                             destinations, GAPPED=gapped, destination_bases=destination_bases,
-                            destination_origin=nnz_flat, num_warps=segment_warps,
+                            destination_origin=nnz_flat, segment_destinations=segment_destinations,
+                            num_warps=segment_warps,
                         )
     if _bind_launch:
         return _bind_sampled_dot_launches(tuple(launches), out)
