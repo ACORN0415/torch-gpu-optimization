@@ -30,14 +30,16 @@ class TilePlan(NamedTuple):
         return sum(t.numel() * t.element_size() for t in self[2:] if t is not None)
 
 
-def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_order=None, tail_order="tile"):
+def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
+                     col_order=None, tail_order="tile", compact_mapping=False):
     """Partition a CPU CSR pattern into dense 16×16 tiles and sampled edges.
 
     Tail execution follows first-seen tile order or original CSR order.
     Both schedules store every sample at its original CSR destination.
+    With compact_mapping, build affine row bases directly where possible.
     """
-    if tail_order not in ("tile", "csr"):
-        raise ValueError("Expected tail_order='tile' or tail_order='csr'")
+    if tail_order not in ("tile", "csr") or type(compact_mapping) is not bool:
+        raise ValueError("Expected tail_order='tile' or 'csr' and a boolean compact_mapping")
     m, n = shape
     if (min(m, n) < 0 or max(m, n) > np.iinfo(np.int32).max or not 1 <= minimum <= 256 or offsets.shape != (m + 1,)
             or cols.ndim != 1 or offsets.device.type != "cpu" or cols.device.type != "cpu"
@@ -85,15 +87,77 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None, col_o
     edge_slots = slots[groups]
     destinations = np.flatnonzero(edge_slots >= 0).astype(np.int32)
     lanes = (logical_rows[destinations] % 16) * 16 + logical_cols[destinations] % 16
-    mapping = np.full((len(dense), 256), -1, dtype=np.int32)
-    mapping[edge_slots[destinations], lanes] = destinations
+    tile_ids = edge_slots[destinations]
+    tile_counts = counts[dense]
     tail = np.flatnonzero(edge_slots < 0).astype(np.int32)
     if tail_order == "tile":
         tail = tail[np.argsort(first[groups[tail]], kind="stable")]
-    return TilePlan((m, n), len(indices), torch.from_numpy(blocks), torch.from_numpy(mapping),
+
+    # The grouping workspace can be large compared with the compact map.
+    column_order = col_order.resolve_neg().numpy() if col_order is not None else None
+    del keys, tiles, first, groups, counts, dense, slots, edge_slots
+    del logical_rows, logical_cols, row_inverse, col_inverse
+    mapping, map_offsets = _mapping_from_edges(
+        tile_ids, lanes, destinations, tile_counts,
+        compact=compact_mapping, column_order=column_order, column_blocks=blocks[:, 1],
+    )
+    return TilePlan((m, n), len(indices), torch.from_numpy(blocks), mapping,
                     torch.from_numpy(rows[tail]), torch.from_numpy(indices[tail]), torch.from_numpy(tail),
                     row_order.contiguous().clone() if row_order is not None else empty,
-                    col_order.contiguous().clone() if col_order is not None else empty)
+                    col_order.contiguous().clone() if col_order is not None else empty, map_offsets)
+
+
+def _mapping_from_edges(tile_ids, lanes, destinations, counts, *, compact, column_order, column_blocks):
+    if compact:
+        affine = counts == 256
+        first_col = lanes % 16 == 0
+        if column_order is not None and affine.any():
+            full = np.flatnonzero(affine)
+            ordered_blocks = column_order[:len(column_order) // 16 * 16].reshape(-1, 16)
+            gaps = np.diff(ordered_blocks, axis=1)
+            affine[full] = (gaps[column_blocks[full]] > 0).all(axis=1)
+            verify = np.zeros_like(affine)
+            verify[full] = affine[full] & (gaps[column_blocks[full]] != 1).any(axis=1)
+            if verify.any():
+                # Ascending but non-consecutive input columns can still have
+                # consecutive destinations if the CSR row has no intervening edges.
+                check = verify[tile_ids]
+                first = first_col & check
+                row_bases = np.empty((len(counts), 16), dtype=np.int32)
+                row_bases[tile_ids[first], lanes[first] // 16] = destinations[first]
+                checked_tiles = tile_ids[check]
+                checked_lanes = lanes[check]
+                expected = row_bases[checked_tiles, checked_lanes // 16].astype(np.int64) + checked_lanes % 16
+                affine[checked_tiles[expected != destinations[check]]] = False
+        if affine.all():
+            mapping = np.empty((len(counts), 16), dtype=np.int32)
+            mapping[tile_ids[first_col], lanes[first_col] // 16] = destinations[first_col]
+            return torch.from_numpy(mapping), None
+        if _mixed_mapping_saves_bytes(affine):
+            starts, length, offsets = _mixed_mapping_offsets(affine)
+            mapping = np.full(length, -1, dtype=np.int32)
+            simple = affine[tile_ids]
+            write = ~simple | first_col
+            positions = starts[tile_ids[write]] + np.where(simple[write], lanes[write] // 16, lanes[write])
+            mapping[positions] = destinations[write]
+            return torch.from_numpy(mapping), torch.from_numpy(offsets)
+
+    mapping = np.full((len(counts), 256), -1, dtype=np.int32)
+    mapping[tile_ids, lanes] = destinations
+    return torch.from_numpy(mapping), None
+
+
+def _mixed_mapping_saves_bytes(affine):
+    saved_bytes = (256 - 16) * np.dtype(np.int32).itemsize * np.count_nonzero(affine)
+    offset_bytes = len(affine) * np.dtype(np.int64).itemsize
+    return saved_bytes > offset_bytes
+
+
+def _mixed_mapping_offsets(affine):
+    lengths = np.where(affine, 16, 256)
+    ends = np.cumsum(lengths, dtype=np.int64)
+    starts = ends - lengths
+    return starts, int(ends[-1]), np.where(affine, -starts - 1, starts)
 
 
 def compact_tile_mapping(plan):
@@ -109,17 +173,13 @@ def compact_tile_mapping(plan):
     affine = (bases >= 0).all(axis=1) & (np.diff(mapping.astype(np.int64), axis=2) == 1).all(axis=(1, 2))
     if affine.all():
         return plan._replace(mapping=torch.from_numpy(np.ascontiguousarray(bases)))
-    saved_bytes = (256 - 16) * mapping.itemsize * np.count_nonzero(affine)
-    offset_bytes = len(mapping) * np.dtype(np.int64).itemsize
-    if saved_bytes <= offset_bytes:
+    if not _mixed_mapping_saves_bytes(affine):
         return plan
-    lengths = np.where(affine, 16, 256)
-    starts = np.cumsum(lengths, dtype=np.int64) - lengths
-    entries = np.empty(int(starts[-1] + lengths[-1]), dtype=np.int32)
+    starts, length, offsets = _mixed_mapping_offsets(affine)
+    entries = np.empty(length, dtype=np.int32)
     entries[(starts[affine, None] + np.arange(16)).ravel()] = bases[affine].ravel()
     entries[(starts[~affine, None] + np.arange(256)).ravel()] = mapping[~affine].ravel()
-    encoded = np.where(affine, -starts - 1, starts)
-    return plan._replace(mapping=torch.from_numpy(entries), map_offsets=torch.from_numpy(encoded))
+    return plan._replace(mapping=torch.from_numpy(entries), map_offsets=torch.from_numpy(offsets))
 
 
 def make_row_pairs(plan, *, max_tiles=2):
