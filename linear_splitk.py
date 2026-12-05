@@ -124,6 +124,58 @@ def _tail_reduce(workspace, out, m, n, prefix, span,
     tl.store(out + row.to(tl.int64) * n + col, tl.sum(partial, axis=0), valid)
 
 
+@triton.jit
+def _streamk_partial(a, w, out, workspace, m, n, k, TOTAL: tl.constexpr,
+                     WORKERS: tl.constexpr, BLOCKS: tl.constexpr, NT: tl.constexpr,
+                     BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr):
+    worker = tl.program_id(0).to(tl.int64)
+    begin = worker * TOTAL // WORKERS
+    end = (worker + 1) * TOTAL // WORKERS
+    cursor = begin
+    row_lane = tl.arange(0, BM)
+    col_lane = tl.arange(0, BN)
+    while cursor < end:
+        tile = cursor // BLOCKS
+        first = cursor % BLOCKS
+        stop = tl.minimum(end, (tile + 1) * BLOCKS)
+        result_rows = tile // NT * BM + row_lane
+        result_cols = tile % NT * BN + col_lane
+        result = _dot(a, w, result_rows, result_cols, m, n, k, first, stop - tile * BLOCKS, BM, BN, BK)
+        valid = (result_rows[:, None] < m) & (result_cols[None, :] < n)
+        if (first == 0) & (stop == (tile + 1) * BLOCKS):
+            tl.store(out + result_rows[:, None] * n + result_cols[None, :], result, valid)
+        else:
+            slot = 2 * worker + (cursor != begin).to(tl.int64)
+            lane = row_lane[:, None] * BN + col_lane[None, :]
+            tl.store(workspace + slot * (BM * BN) + lane, result, valid)
+        cursor = stop
+
+
+@triton.jit
+def _streamk_reduce(workspace, out, m, n, TOTAL: tl.constexpr, WORKERS: tl.constexpr,
+                    BLOCKS: tl.constexpr, NT: tl.constexpr, BM: tl.constexpr, BN: tl.constexpr,
+                    OWNERS: tl.constexpr):
+    boundary = tl.program_id(0).to(tl.int64) + 1
+    begin = boundary * TOTAL // WORKERS
+    preceding = (boundary - 1) * TOTAL // WORKERS
+    tile = begin // BLOCKS
+    if (begin % BLOCKS != 0) & ((preceding // BLOCKS != tile) | (preceding % BLOCKS == 0)):
+        lo = tile * BLOCKS
+        hi = lo + BLOCKS
+        first = ((lo + 1) * WORKERS - 1) // TOTAL
+        last = (hi * WORKERS - 1) // TOTAL
+        owner = first + tl.arange(0, OWNERS)
+        owner_begin = owner * TOTAL // WORKERS
+        slots = owner * 2 + (owner_begin < lo).to(tl.int64)
+        lane = tl.arange(0, BM * BN)
+        row = tile // NT * BM + lane // BN
+        col = tile % NT * BN + lane % BN
+        valid = (row < m) & (col < n)
+        values = tl.load(workspace + slots[:, None] * (BM * BN) + lane[None, :],
+                         (owner[:, None] <= last) & valid[None, :], 0)
+        tl.store(out + row * n + col, tl.sum(values, axis=0), valid)
+
+
 def _storage_alias(a, b):
     a_storage, b_storage = a.untyped_storage(), b.untyped_storage()
     a_start, b_start = a_storage.data_ptr(), b_storage.data_ptr()
@@ -215,6 +267,41 @@ def linear_tail_splitk(a, weight, *, splits=4, tile_n=64, tile_k=32, wave_size=N
         )
         _tail_reduce[(tail,)](
             workspace, output, m, n, prefix, span, 16, tile_n, splits, compact_workspace, num_warps=4,
+        )
+    return output
+
+
+def linear_streamk(a, weight, *, programs=None, tile_n=64, tile_k=32, out=None):
+    """Balance the aggregate K-block work across a fixed CTA grid.
+
+    Whole tiles write directly. Tiles split across CTA boundaries reduce
+    partials in a second deterministic launch.
+    """
+    m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
+    if programs is None:
+        programs = torch.cuda.get_device_properties(a.device).multi_processor_count
+    if type(programs) is not int or programs <= 0:
+        raise ValueError("Expected a positive stream-K program count")
+    if not m or not n:
+        return output
+    if not k:
+        return output.zero_()
+    nt = triton.cdiv(n, tile_n)
+    tiles = triton.cdiv(m, 16) * nt
+    blocks = triton.cdiv(k, tile_k)
+    total = tiles * blocks
+    programs = min(programs, total)
+    with torch.cuda.device(a.device):
+        if programs == 1 or tiles % programs == 0 or blocks == 1:
+            _partial[(tiles, 1)](a, weight, output, m, n, k, 16, tile_n, tile_k, 1, num_warps=4)
+            return output
+        workspace = a.new_empty((programs, 2, 16, tile_n), dtype=torch.float32)
+        _streamk_partial[(programs,)](
+            a, weight, output, workspace, m, n, k, total, programs, blocks, nt, 16, tile_n, tile_k, num_warps=4,
+        )
+        owners = triton.next_power_of_2(min(programs, triton.cdiv(programs, tiles) + 2))
+        _streamk_reduce[(programs - 1,)](
+            workspace, output, m, n, total, programs, blocks, nt, 16, tile_n, owners, num_warps=4,
         )
     return output
 
