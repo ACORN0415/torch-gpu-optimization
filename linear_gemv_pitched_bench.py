@@ -16,11 +16,12 @@ from linear_splitk_bench import inputs
 
 CASES = ((513, 8209), (4033, 4097), (193, 65543), (4096, 4096))
 METHODS = ("torch-original", "torch-pitched", "simt-original", "simt-pitched")
+BULK_METHODS = ("simt-bulk-original", "simt-bulk-pitched")
 
 
 def check_pitch():
     for dtype in (torch.float16, torch.bfloat16):
-        for logical_k in (63, 257):
+        for logical_k in (63, 256, 257, 1537):
             backing = torch.randn((7, logical_k + 1), device="cuda", dtype=dtype)
             source = backing[:, 1:]
             a = torch.randn((1, logical_k), device="cuda", dtype=dtype) / logical_k**0.5
@@ -38,14 +39,15 @@ def check_pitch():
                 assert "non-aliasing" in str(error)
             else:
                 raise AssertionError("Expected overlapping output to be rejected")
-            run = prepare_gemv_split(a, pitched, splits=8)
-            out = run()
-            graph = capture(run)
-            a.mul_(0.5)
-            pitched.add_(0.125)
-            out.fill_(float("nan"))
-            graph.replay()
-            torch.testing.assert_close(out, (a.double() @ pitched.double().T).to(dtype), atol=0.008, rtol=0.008)
+            for fast_bulk in (False, True):
+                run = prepare_gemv_split(a, pitched, splits=8, fast_bulk=fast_bulk)
+                out = run()
+                graph = capture(run)
+                a.mul_(0.5)
+                pitched.add_(0.125)
+                out.fill_(float("nan"))
+                graph.replay()
+                torch.testing.assert_close(out, (a.double() @ pitched.double().T).to(dtype), atol=0.008, rtol=0.008)
         packed = torch.empty((7, 0), device="cuda", dtype=dtype)
         assert pack_gemv_weight(packed) is packed
     print("Pitched GEMV misaligned source, padding, no-op, odd K and Graph replay passed", flush=True)
@@ -56,7 +58,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, required=True)
-    parser.add_argument("--profile", choices=METHODS)
+    parser.add_argument("--fast-bulk", action="store_true")
+    parser.add_argument("--profile", choices=(*METHODS, *BULK_METHODS))
     parser.add_argument("--profile-case", type=int, choices=range(len(CASES)), default=0)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -64,6 +67,8 @@ def main():
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     check_pitch()
+    use_bulk = args.fast_bulk or args.profile in BULK_METHODS
+    names = (*METHODS, *BULK_METHODS) if use_bulk else METHODS
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 phase=args.phase, profile=args.profile, profile_case=args.profile_case if args.profile else None,
                 commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
@@ -82,7 +87,7 @@ def main():
                 a, weight = inputs((1, n, k), dtype)
                 pitched = pack_gemv_weight(weight)
                 torch.testing.assert_close(pitched, weight, atol=0, rtol=0)
-                outs = [a.new_empty((1, n)) for _ in METHODS]
+                outs = [a.new_empty((1, n)) for _ in names]
                 config = dict(splits=16 if k >= 65536 else 1, rows_per_cta=2 if k >= 65536 else 4,
                               block_k=512, num_warps=4)
                 orig_t, pitch_t = weight.T, pitched.T
@@ -92,6 +97,9 @@ def main():
                     "simt-original": prepare_gemv_split(a, weight, out=outs[2], **config),
                     "simt-pitched": prepare_gemv_split(a, pitched, out=outs[3], **config),
                 }
+                if use_bulk:
+                    methods["simt-bulk-original"] = prepare_gemv_split(a, weight, out=outs[4], fast_bulk=True, **config)
+                    methods["simt-bulk-pitched"] = prepare_gemv_split(a, pitched, out=outs[5], fast_bulk=True, **config)
                 expected = (a.double() @ weight.double().T).to(dtype)
                 max_error = 0.0
                 for name, run in methods.items():
@@ -125,8 +133,8 @@ def main():
                 graphs = {name: capture(method) for name, method in methods.items()}
                 for clock in ("graph-gpu", "eager-wall"):
                     for repeat in range(12):
-                        pivot = (args.phase + repeat) % len(METHODS)
-                        for name in METHODS[pivot:] + METHODS[:pivot]:
+                        pivot = (args.phase + repeat) % len(names)
+                        for name in names[pivot:] + names[:pivot]:
                             run = graphs[name].replay if clock == "graph-gpu" else methods[name]
                             writer.writerow((n, k, str(dtype), clock, name, repeat,
                                              round(sample(run, clock, 12, start, end), 4)))
