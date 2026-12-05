@@ -6,7 +6,7 @@ import torch
 import triton
 import triton.language as tl
 
-from sparse_spmm import _compute_spmm_tile, _store_spmm_zeros
+from sparse_spmm import _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
 
 
 class PackedSpMMRows(NamedTuple):
@@ -41,7 +41,16 @@ def make_packed_spmm_rows(offsets, *, max_short=8):
 def _packed_short_rows(tile, row_ptr, cols, values, dense, out, rows, short_count, width,
                        N: tl.constexpr, BM: tl.constexpr, BK: tl.constexpr, BN: tl.constexpr):
     col_tiles = tl.cdiv(N, BN)
-    ids = (tile // col_tiles).to(tl.int64) * BM + tl.arange(0, BM)
+    _packed_short_channel(tile // col_tiles, tile % col_tiles, row_ptr, cols, values,
+                          dense, out, rows, short_count, width, N, BM, BK, BN, N)
+
+
+@triton.jit
+def _packed_short_channel(tile, channel_tile, row_ptr, cols, values, dense, out,
+                          rows, short_count, width, N: tl.constexpr, BM: tl.constexpr,
+                          BK: tl.constexpr, BN: tl.constexpr, OUT_STRIDE: tl.constexpr,
+                          bias=None, RELU: tl.constexpr = False):
+    ids = tile.to(tl.int64) * BM + tl.arange(0, BM)
     live = ids < short_count
     row = tl.load(rows + ids, live, 0).to(tl.int64)
     start = tl.load(row_ptr + row, live, 0).to(tl.int64)
@@ -50,11 +59,14 @@ def _packed_short_rows(tile, row_ptr, cols, values, dense, out, rows, short_coun
     valid = live[:, None] & (entry < stop[:, None])
     col = tl.load(cols + entry, valid, 0).to(tl.int64)
     value = tl.load(values + entry, valid, 0).to(tl.float32)
-    channel = (tile % col_tiles) * BN + tl.arange(0, BN)
+    channel = channel_tile * BN + tl.arange(0, BN)
     feature = tl.load(dense + col[:, :, None] * width + channel[None, None, :],
                       valid[:, :, None] & (channel[None, None, :] < N), 0).to(tl.float32)
     result = tl.sum(value[:, :, None] * feature, axis=1)
-    tl.store(out + row[:, None] * N + channel[None, :], result,
+    if bias is not None or RELU:
+        shift = tl.load(bias + channel, channel < N, 0)[None, :] if bias is not None else None
+        result = _spmm_epilogue(result, shift, RELU)
+    tl.store(out + row[:, None] * OUT_STRIDE + channel[None, :], result,
              live[:, None] & (channel[None, :] < N))
 
 

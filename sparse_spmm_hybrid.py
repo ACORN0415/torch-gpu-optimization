@@ -8,6 +8,7 @@ import triton
 import triton.language as tl
 
 from sparse_spmm import _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
+from sparse_spmm_packed import _packed_short_channel
 
 
 class SpMMTiles(NamedTuple):
@@ -20,6 +21,17 @@ class SpMMTiles(NamedTuple):
 
     def to(self, device):
         return SpMMTiles(*(tensor.to(device) for tensor in self))
+
+
+class PackedResidualSpMM(NamedTuple):
+    tiles: SpMMTiles
+    short_count: int
+    max_short: int
+    rows_per_cta: int
+    nnz: int
+
+    def to(self, device):
+        return self._replace(tiles=self.tiles.to(device))
 
 
 def _cluster_row_windows(bounds, columns):
@@ -117,6 +129,21 @@ def group_empty_spmm_rows(offsets, plan):
                          empty_rows=torch.cat((plan.empty_rows, plan.residual[empty])))
 
 
+def pack_spmm_residual_rows(offsets, plan, *, max_short=8, rows_per_cta=4):
+    """Reorder a CPU hybrid plan's residual IDs by degree and remove empty rows."""
+    if (type(max_short) is not int or max_short not in (2, 4, 8, 16)
+            or type(rows_per_cta) is not int or rows_per_cta not in (2, 4, 8)):
+        raise ValueError("Unsupported residual row packing")
+    if not offsets.numel():
+        raise ValueError("Expected CSR offsets with a terminal entry")
+    plan = group_empty_spmm_rows(offsets, plan)
+    degrees = offsets[plan.residual + 1] - offsets[plan.residual]
+    short = degrees <= max_short
+    short_rows = plan.residual[short]
+    reordered = plan._replace(residual=torch.cat((short_rows, plan.residual[~short])))
+    return PackedResidualSpMM(reordered, short_rows.numel(), max_short, rows_per_cta, offsets[-1].item())
+
+
 @triton.jit
 def _pack_spmm_weights(offsets, values, bases, mapping, weights, tile_rows,
                        M: tl.constexpr, COMPACT: tl.constexpr):
@@ -142,6 +169,11 @@ def prepare_spmm_weights(offsets, values, plan):
     packed weights. Rebuild it whenever CSR values change, including values
     belonging to residual rows, to keep both branches on one snapshot.
     """
+    packed_residual = plan if isinstance(plan, PackedResidualSpMM) else None
+    if packed_residual is not None:
+        if values.numel() != packed_residual.nnz:
+            raise ValueError("Values must match the packed residual plan's CSR entry count")
+        plan = packed_residual.tiles
     if (not values.is_cuda or values.ndim != 1 or values.dtype not in (torch.float16, torch.bfloat16)
             or offsets.ndim != 1 or not offsets.numel() or offsets.dtype != torch.int32
             or plan.mapping.dtype not in (torch.int32, torch.int8)
@@ -158,14 +190,16 @@ def prepare_spmm_weights(offsets, values, plan):
                 plan.tile_rows if plan.tile_rows.numel() else None,
                 offsets.numel() - 1, plan.mapping.dtype == torch.int8, num_warps=4,
             )
-    return plan._replace(mapping=weights)
+    prepared = plan._replace(mapping=weights)
+    return packed_residual._replace(tiles=prepared) if packed_residual is not None else prepared
 
 
 @triton.jit
 def _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
                   residual, tile_count, M: tl.constexpr, N: tl.constexpr, tile_rows=None, COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False,
                   ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False,
-                  empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64, DENSE_STRIDE: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0, bias=None, RELU: tl.constexpr = False):
+                  empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64, DENSE_STRIDE: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0, bias=None, RELU: tl.constexpr = False,
+                  short_count=0, packed_ctas=0, PACK_ROWS: tl.constexpr = 0, MAX_SHORT: tl.constexpr = 0):
     pid = tl.program_id(0)
     if ONLY_TILES or (not ONLY_RESIDUAL and pid < tile_count):
         dense_tile = pid.to(tl.int64)
@@ -196,10 +230,17 @@ def _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neig
                  (out_row[:, None] >= 0) & (out_row[:, None] < M) & (n[None, :] < N))
     else:
         index = pid - tile_count
-        if empty_rows is not None and index >= residual_count:
+        if PACK_ROWS and index < packed_ctas:
+            _packed_short_channel(index, channel, offsets, cols, values, dense, out, residual,
+                                  short_count, DENSE_STRIDE, N, PACK_ROWS, MAX_SHORT, BLOCK_N,
+                                  OUT_STRIDE, bias, RELU)
+        elif empty_rows is not None and index >= residual_count:
             fill = (index - residual_count) * tl.cdiv(N, BLOCK_N) + channel
             _store_spmm_zeros(fill, out, empty_rows, empty_count, N, 16, BLOCK_N, OUT_STRIDE, bias, RELU)
         else:
+            if PACK_ROWS:
+                index -= packed_ctas
+                residual += short_count
             tile = index * tl.cdiv(N, BLOCK_N) + channel
             _compute_spmm_tile(tile, offsets, cols, values, dense, out, None, residual, DENSE_STRIDE,
                                N, BLOCK_N, 8, 0, True, OUT_STRIDE, bias, RELU)
@@ -211,23 +252,27 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
                   COMPACT: tl.constexpr = False, PREPARED: tl.constexpr = False,
                   ONLY_TILES: tl.constexpr = False, ONLY_RESIDUAL: tl.constexpr = False,
                   empty_rows=None, empty_count=0, residual_count=0, BLOCK_N: tl.constexpr = 64,
-                  DENSE_STRIDE: tl.constexpr = 0, TAIL_N: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0, bias=None, RELU: tl.constexpr = False):
+                  DENSE_STRIDE: tl.constexpr = 0, TAIL_N: tl.constexpr = 0, OUT_STRIDE: tl.constexpr = 0, bias=None, RELU: tl.constexpr = False,
+                  short_count=0, packed_ctas=0, PACK_ROWS: tl.constexpr = 0, MAX_SHORT: tl.constexpr = 0):
     channel = tl.program_id(1)
     if TAIL_N:
         if channel == N // BLOCK_N:
             _hybrid_channel_tile(N // BLOCK_N * BLOCK_N // TAIL_N, offsets, cols, values, dense, out,
                                  bases, neighbors, mapping, residual, tile_count, M, N, tile_rows,
                                  COMPACT, PREPARED, ONLY_TILES, ONLY_RESIDUAL,
-                                 empty_rows, empty_count, residual_count, TAIL_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU)
+                                 empty_rows, empty_count, residual_count, TAIL_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
+                                 short_count, packed_ctas, PACK_ROWS, MAX_SHORT)
         else:
             _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
                                  residual, tile_count, M, N, tile_rows, COMPACT, PREPARED,
                                  ONLY_TILES, ONLY_RESIDUAL, empty_rows, empty_count, residual_count,
-                                 BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU)
+                                 BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
+                                 short_count, packed_ctas, PACK_ROWS, MAX_SHORT)
     else:
         _hybrid_channel_tile(channel, offsets, cols, values, dense, out, bases, neighbors, mapping,
                              residual, tile_count, M, N, tile_rows, COMPACT, PREPARED, ONLY_TILES,
-                             ONLY_RESIDUAL, empty_rows, empty_count, residual_count, BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU)
+                             ONLY_RESIDUAL, empty_rows, empty_count, residual_count, BLOCK_N, DENSE_STRIDE, OUT_STRIDE, bias, RELU,
+                             short_count, packed_ctas, PACK_ROWS, MAX_SHORT)
 
 
 def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64, small_tail=False, output_alignment=1, bias=None, relu=False,
@@ -246,7 +291,11 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     default result is contiguous. An optional FP32 channel bias is added
     before the optional ReLU, including on empty rows. FP16 and BF16
     output options round only on store after FP32 accumulation.
+    A plan from pack_spmm_residual_rows groups short residual rows into CTAs.
     """
+    packed_residual = plan if isinstance(plan, PackedResidualSpMM) else None
+    if packed_residual is not None:
+        plan = packed_residual.tiles
     if (dense.ndim != 2 or values.shape != columns.shape or columns.ndim != 1
             or offsets.ndim != 1 or not offsets.numel() or not dense.is_cuda
             or offsets.dtype != torch.int32 or columns.dtype != torch.int32
@@ -278,6 +327,18 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
         raise ValueError("Expected output alignment of 1, 16 or 32 elements")
     if output_dtype not in (torch.float32, torch.float16, torch.bfloat16):
         raise ValueError("Expected FP32, FP16 or BF16 output dtype")
+    residual = plan.residual.numel()
+    packing = {}
+    if packed_residual is not None:
+        _, short_count, max_short, rows_per_cta, nnz = packed_residual
+        if (not 0 <= short_count <= residual or nnz != columns.numel()
+                or max_short not in (2, 4, 8, 16) or rows_per_cta not in (2, 4, 8)):
+            raise ValueError("Expected a packed residual plan for the input CSR")
+        if short_count:
+            packed_ctas = triton.cdiv(short_count, rows_per_cta)
+            residual += packed_ctas - short_count
+            packing = dict(short_count=short_count, packed_ctas=packed_ctas,
+                           PACK_ROWS=rows_per_cta, MAX_SHORT=max_short)
     out_stride = triton.cdiv(width, output_alignment) * output_alignment
     result = torch.empty((rows, out_stride), dtype=output_dtype, device=dense.device)
     if out_stride != width:
@@ -288,7 +349,6 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
         tail_n = max(16, triton.next_power_of_2(tail)) if small_tail and tail else 0
         if tail_n >= block_n:
             tail_n = 0
-        residual = plan.residual.numel()
         empty = plan.empty_rows.numel()
         fill = triton.cdiv(empty, 16)
         empty_rows = plan.empty_rows if empty else None
@@ -300,7 +360,7 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
             if residual_warps is None:
                 _hybrid_spmm[(windows + residual + fill, channels)](
                     *operands, windows, *layout, empty_rows=empty_rows,
-                    empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, num_warps=num_warps,
+                    empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, num_warps=num_warps, **packing,
                 )
             else:
                 if windows:
@@ -310,6 +370,6 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
                 if residual or fill:
                     _hybrid_spmm[(residual + fill, channels)](
                         *operands, 0, *layout, ONLY_RESIDUAL=True, empty_rows=empty_rows,
-                        empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, num_warps=residual_warps,
+                        empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, num_warps=residual_warps, **packing,
                     )
     return result

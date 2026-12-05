@@ -17,7 +17,8 @@ from scipy.io import mmwrite
 import torch
 
 from grouped_gemm_schedule_bench import sample
-from sparse_spmm_hybrid import group_empty_spmm_rows, hybrid_spmm, make_spmm_tiles, prepare_spmm_weights
+from sparse_spmm_hybrid import (group_empty_spmm_rows, hybrid_spmm, make_spmm_tiles,
+                                pack_spmm_residual_rows, prepare_spmm_weights)
 from sparse_spmm_locality_bench import load_matrix
 from sparse_spmm_packed import PackedSpMMRows, make_packed_spmm_rows, packed_csr_spmm
 from tools.configure_tilespmm_benchmark import PIN
@@ -38,6 +39,13 @@ PACKED_OPTIONS = {
     "triton-pack16-r4": (16, 4, 1),
 }
 PACKED_CONTROL = "triton-pack-control-w1"
+HYBRID_PACKED_OPTIONS = {
+    "triton-hybrid-pack4-r8": (4, 8, None),
+    "triton-hybrid-pack8-r4": (8, 4, None),
+    "triton-hybrid-pack16-r4": (16, 4, None),
+    "triton-hybrid-pack16-r4-split": (16, 4, 1),
+}
+HYBRID_SPLIT_CONTROL = "triton-hybrid-control-split"
 
 
 def inputs_like_tilespmm(nnz, columns, width):
@@ -114,6 +122,47 @@ def check_packed_spmm():
 
 
 @torch.inference_mode()
+def check_packed_residual():
+    degrees = torch.tensor([32] * 16 + [70, 1, 4, 9, 0, 2, 0], dtype=torch.int32)
+    offsets = torch.cat((torch.zeros(1, dtype=torch.int32), degrees.cumsum(0, dtype=torch.int32)))
+    cols = torch.cat([torch.arange(length, dtype=torch.int32) for length in degrees.tolist()])
+    cpu = sparse.csr_matrix((((np.arange(cols.numel()) + 2) % 7 - 3).astype(np.float64),
+                             cols.numpy(), offsets.numpy()), shape=(degrees.numel(), 70))
+    device_offsets, device_cols = offsets.cuda(), cols.cuda()
+    original = make_spmm_tiles(offsets, cols, compact=True)
+    assert original.bases.numel() == 1
+    plan = pack_spmm_residual_rows(offsets, original, max_short=4, rows_per_cta=2).to("cuda")
+    assert plan.short_count == 3 and plan.tiles.empty_rows.numel() == 2
+    bias = torch.arange(37, device="cuda", dtype=torch.float32).remainder(5) - 2
+    for dtype in (torch.float16, torch.bfloat16):
+        values = torch.from_numpy(cpu.data).to(device="cuda", dtype=dtype)
+        dense = ((torch.arange(70 * 44, device="cuda").reshape(70, 44) % 5) - 2).to(dtype)[:, :37]
+        expected = torch.from_numpy(cpu @ dense.cpu().double().numpy()).cuda().float()
+        prepared = prepare_spmm_weights(device_offsets, values, plan)
+        try:
+            prepare_spmm_weights(device_offsets, values[:-1], plan)
+        except ValueError as error:
+            assert "entry count" in str(error)
+        else:
+            raise AssertionError("Expected packed-weight preparation to reject truncated values")
+        for selected in (plan, prepared):
+            for residual_warps in (None, 1):
+                run = partial(hybrid_spmm, device_offsets, device_cols, values, dense, selected,
+                              residual_warps=residual_warps, block_n=32, small_tail=True,
+                              output_alignment=16, bias=bias, relu=True, output_dtype=dtype)
+                torch.testing.assert_close(run(), (expected + bias).relu().to(dtype), atol=0, rtol=0)
+                graph = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(graph):
+                    output = run()
+                dense.neg_()
+                output.fill_(float("nan"))
+                graph.replay()
+                torch.testing.assert_close(output, (-expected + bias).relu().to(dtype), atol=0, rtol=0)
+                dense.neg_()
+    print("Hybrid packed residual: Tensor Core/short/long/empty rows, bias, ReLU, tails, packed weights and replay passed")
+
+
+@torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", type=Path, required=True)
@@ -121,11 +170,16 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--width", type=int, choices=(32, 64, 128), default=64)
     parser.add_argument("--phase", type=int, default=1)
-    parser.add_argument("--profile", choices=("native", *TRITON_METHODS, *PACKED_OPTIONS, PACKED_CONTROL))
-    parser.add_argument("--packed-sweep", action="store_true")
+    parser.add_argument("--profile", choices=("native", *TRITON_METHODS, *PACKED_OPTIONS,
+                                              PACKED_CONTROL, *HYBRID_PACKED_OPTIONS, HYBRID_SPLIT_CONTROL))
+    sweep = parser.add_mutually_exclusive_group()
+    sweep.add_argument("--packed-sweep", action="store_true")
+    sweep.add_argument("--hybrid-packed-sweep", action="store_true")
     args = parser.parse_args()
     if args.profile in (*PACKED_OPTIONS, PACKED_CONTROL) and not args.packed_sweep:
         parser.error("the selected profile requires --packed-sweep")
+    if args.profile in (*HYBRID_PACKED_OPTIONS, HYBRID_SPLIT_CONTROL) and not args.hybrid_packed_sweep:
+        parser.error("the selected profile requires --hybrid-packed-sweep")
     torch.set_num_threads(2)
     args.out.mkdir(parents=True, exist_ok=True)
     offsets, columns, _, shape = load_matrix(args.matrix)
@@ -181,6 +235,14 @@ def main():
         control = PackedSpMMRows(torch.cat((pure_csr.residual, pure_csr.empty_rows)),
                                  0, pure_csr.residual.numel(), 16, columns.numel())
         methods[PACKED_CONTROL] = partial(stream, control, rows_per_cta=2, num_warps=1)
+    hybrid_residual = {}
+    if args.hybrid_packed_sweep:
+        methods[HYBRID_SPLIT_CONTROL] = partial(run, plan, residual_warps=1)
+        for name, (limit, rows_per_cta, residual_warps) in HYBRID_PACKED_OPTIONS.items():
+            recipe = pack_spmm_residual_rows(offsets, cpu_plan, max_short=limit,
+                                             rows_per_cta=rows_per_cta).to("cuda")
+            hybrid_residual[name] = recipe.short_count
+            methods[name] = partial(run, recipe, residual_warps=residual_warps)
     # Integer products sum exactly for these fixtures even in FP32; use CPU
     # FP64 sparse multiplication as an independently accumulated reference.
     csr = csr.astype(np.float64)
@@ -215,6 +277,7 @@ def main():
                 plan_bytes=sum(x.numel() * x.element_size() for x in plan),
                 plan_ms=plan_ms, cold_pack_ms=pack_ms,
                 packed_plan_ms=packed_plan_ms,
+                hybrid_packed_short_rows=hybrid_residual,
                 packed_short_rows={limit: row_plan.short_count for limit, row_plan in packed_rows.items()},
                 packed_plan_bytes=4 * shape[0] if packed_rows else 0)
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
