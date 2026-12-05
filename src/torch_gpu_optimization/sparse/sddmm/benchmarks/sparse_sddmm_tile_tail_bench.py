@@ -30,6 +30,32 @@ def fixture(spec, seed, matrix_dir):
     return offsets, cols, shape
 
 
+def wide_reference(a, b, rows, cols):
+    dots, magnitudes = [], []
+    batch = max(1, (1 << 20) // a.shape[1])
+    for r, c in zip(rows.split(batch), cols.split(batch)):
+        products = a[r].double() * b[c].double()
+        dots.append(products.sum(1))
+        magnitudes.append(products.abs().sum(1))
+    return torch.cat(dots), torch.cat(magnitudes)
+
+
+def check_output(actual, expected, magnitudes):
+    if magnitudes is None:
+        torch.testing.assert_close(actual, expected, rtol=2e-5, atol=3e-5)
+        return None, None
+    # Scale the absolute error by the sum of product magnitudes so that
+    # cancellation does not imply a near-zero tolerance for a wide dot.
+    eps = torch.finfo(torch.float32).eps
+    error = (actual.double() - expected).abs()
+    normalized = error / torch.where(magnitudes > 0, magnitudes * eps, 1.0)
+    limit = (magnitudes > 0).to(normalized.dtype) * 8.0
+    torch.testing.assert_close(torch.maximum(normalized, limit), limit, rtol=0, atol=0)
+    if not error.numel():
+        return 0.0, 0.0
+    return error.max().item(), normalized.max().item()
+
+
 @torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -62,7 +88,6 @@ def main():
                                     panel_columns=True, compact_tail=True, compact_mapping=True,
                                     tail_row_segment_size=16, tail_row_min_run=8).to("cuda")
             for width in args.widths:
-                tolerances = dict(rtol=2e-5, atol=6e-5 if width > 512 else 3e-5)
                 torch.manual_seed(seed)
                 a, b = [torch.randn((dim, width), device="cuda", dtype=dtype) for dim in shape]
                 methods = {
@@ -75,11 +100,12 @@ def main():
                     torch.cuda.synchronize()
                     profile(fn, True)
                     return
-                expected = reference(a, b, rows_gpu, cols_gpu)
+                expected, magnitudes = (wide_reference(a, b, rows_gpu, cols_gpu) if width > 512
+                                        else (reference(a, b, rows_gpu, cols_gpu), None))
                 outputs = {name: fn() for name, fn in methods.items()}
-                for actual in outputs.values():
-                    torch.testing.assert_close(actual, expected, **tolerances)
-                torch.testing.assert_close(outputs["separate"], outputs["one-grid"], rtol=0, atol=0)
+                errors = {name: check_output(actual, expected, magnitudes) for name, actual in outputs.items()}
+                torch.testing.assert_close(outputs["separate"].view(torch.int32),
+                                           outputs["one-grid"].view(torch.int32), rtol=0, atol=0)
 
                 def batch(fn):
                     latest = None
@@ -92,7 +118,9 @@ def main():
                 for graph, end in graphs.values():
                     end.fill_(float("nan"))
                     graph.replay()
-                    torch.testing.assert_close(end, -expected, **tolerances)
+                    check_output(end, -expected, magnitudes)
+                torch.testing.assert_close(graphs["separate"][1].view(torch.int32),
+                                           graphs["one-grid"][1].view(torch.int32), rtol=0, atol=0)
                 rng = random.Random(seed)
                 for clock in ("graph-gpu", "eager-wall"):
                     samples = {name: [] for name in methods}
@@ -108,6 +136,7 @@ def main():
                             fixture=case, rows=shape[0], cols=shape[1], width=width, dtype=args.dtype,
                             seed=seed, nnz=plan.nnz, tiles=plan.blocks.shape[0], tail=plan.tail_cols.numel(),
                             clock=clock, method=name, median_us=median(values),
+                            fp64_max_abs_error=errors[name][0], fp64_max_error_in_eps=errors[name][1],
                             rounds_us=" ".join(f"{v:.5f}" for v in values),
                         ))
             print(case, args.dtype, seed, "passed", flush=True)

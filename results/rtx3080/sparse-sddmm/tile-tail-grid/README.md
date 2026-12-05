@@ -33,3 +33,18 @@ Among 72 eligible mixed trials, the median paired reduction was **14.37% in CUDA
 | email-Eu-core | 64 | 6.24 | 4.67 | 25.1% |
 
 The first two timing columns are medians of seed medians. Improvements use the median of the same-seed ratios. Nsight Systems captured 32 calls per path. On bcsstk17 the two kernel medians were 25.15 and 17.26 µs, while the one-grid median was 39.30 µs. On email-Eu-core the two medians were 2.40 and 4.77 µs, and the one-grid median was 5.41 µs. [Nsight summaries](profile/) · [Source and input hashes](environment.json)
+
+## Wider feature dimensions
+
+On the synthetic mixed 1,024 × 1,024 mask, the separate and one-grid paths produced bit-identical FP32 outputs in 24 trials, including CUDA Graph replay after negating the input. We tested feature widths 257, 513, 769 and 1,024 with FP16 and BF16 inputs and three seeds. For widths above 512, the independent FP64 check scales absolute error by FP32 epsilon times the sum of absolute products so that highly cancelling dots use the scale of their operands. The largest observed absolute error was 0.000335 and the largest scaled error was 4.475, below the benchmark threshold of 8.
+
+| Feature width | FP16 Graph reduction | BF16 Graph reduction |
+| ---: | ---: | ---: |
+| 257 | 21.54% | 21.78% |
+| 513 | 37.75% | 37.73% |
+| 769 | 34.03% | 33.92% |
+| 1,024 | 15.85% | 16.24% |
+
+Each reduction is the median of the three paired seed ratios. One-grid won 24 of 24 Graph comparisons and 23 of 24 synchronized eager comparisons. At feature width 1,024, the FP16 Nsight Systems capture recorded two separate kernel medians of 6.21 and 14.48 µs and a fused kernel median of 17.86 µs. [Paired results](wide-paired.csv) · [FP16](wide-fp16.csv) · [BF16](wide-bf16.csv) · [Nsight summaries](profile/)
+
+Repeat the command above with `--fixtures mixed:1024 --widths 257 513 769 1024`. To reproduce the Nsight captures, use `--fixtures mixed:1024 --widths 1024 --dtype fp16 --seeds 1 --profile separate` or `--profile one-grid` in place of the CSV arguments.
