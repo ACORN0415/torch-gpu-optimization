@@ -109,7 +109,8 @@ def main():
                              tile_rows=plan.tile_rows[:0],
                              residual=torch.where(nonempty)[0].int().cuda(),
                              empty_rows=torch.where(~nonempty)[0].int().cuda())
-    run = partial(hybrid_spmm, offsets_dev, columns_dev, values, dense, num_warps=2, block_n=64)
+    run = partial(hybrid_spmm, offsets_dev, columns_dev, values, dense, num_warps=2,
+                  block_n=min(64, args.width))
     methods = dict(zip(TRITON_METHODS, (partial(run, plan), partial(run, packed), partial(run, pure_csr)),
                        strict=True))
     # Integer products sum exactly for these fixtures even in FP32; use CPU
