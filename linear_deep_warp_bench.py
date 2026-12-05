@@ -1,4 +1,4 @@
-"""Measure the Split-K producer warp count with one packed weight and workspace."""
+"""Measure Split-K producer launch settings with shared weight and workspace."""
 
 import argparse
 import csv
@@ -16,7 +16,11 @@ from sparse_weight_residual_tune import capture, measure
 
 SHAPES = (*ODD_SHAPES, (1, 192, 65536), (16, 1536, 16384), (4, 384, 32768))
 SPLITS = (*PREPARED_SPLITS, 32, 4, 16)
+HOLDOUT_SHAPES = ((2, 160, 49152), (2, 160, 49155), (7, 640, 28672), (7, 640, 28675),
+                  (15, 1792, 8192), (15, 1792, 8195))
+HOLDOUT_SPLITS = (32, 32, 8, 8, 4, 4)
 WARPS = (1, 2, 4, 8)
+STAGES = (1, 2, 3, 4, 5)
 DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16}
 
 
@@ -24,13 +28,23 @@ DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16}
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--case", type=int, choices=range(len(SHAPES)))
+    parser.add_argument("--case", type=int)
     parser.add_argument("--dtype", choices=DTYPES, default="fp16")
     parser.add_argument("--out")
-    parser.add_argument("--profile", type=int, choices=WARPS)
+    parser.add_argument("--stage-holdout", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--profile", type=int, choices=WARPS)
+    mode.add_argument("--profile-stage", type=int, choices=STAGES)
+    mode.add_argument("--stage-sweep", action="store_true")
     args = parser.parse_args()
-    if (args.out is None) == (args.profile is None) or (args.profile is not None and args.case is None):
-        parser.error("select --out or --case with --profile")
+    profiling = args.profile is not None or args.profile_stage is not None
+    if (args.out is not None) == profiling or (profiling and args.case is None):
+        parser.error("select --out or --case with one profile option")
+    if args.stage_holdout and not (args.stage_sweep or args.profile_stage is not None):
+        parser.error("--stage-holdout requires a stage sweep or profile")
+    shapes, partitions = (HOLDOUT_SHAPES, HOLDOUT_SPLITS) if args.stage_holdout else (SHAPES, SPLITS)
+    if args.case is not None and not 0 <= args.case < len(shapes):
+        parser.error("--case is out of range for this study")
     torch.manual_seed(args.seed)
     rng = random.Random(args.seed)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
@@ -38,24 +52,28 @@ def main():
     dtype = DTYPES[args.dtype]
     tolerance = dict(atol=0.125, rtol=0.004 if dtype == torch.float16 else 0.008)
     rows = []
-    cases = range(len(SHAPES)) if args.case is None else (args.case,)
+    cases = range(len(shapes)) if args.case is None else (args.case,)
     for case in cases:
-        m, n, k = SHAPES[case]
+        m, n, k = shapes[case]
         a, w = (torch.randn((size, k), device="cuda", dtype=dtype) for size in (m, n))
         out = a.new_empty((m, n))
         packed = pack_linear_rows(w)
-        splits = SPLITS[case]
+        splits = partitions[case]
         bytes_ = split_workspace_bytes(m, n, k, 64, splits)
         workspace = a.new_empty((bytes_ // (m * n * 4), m, n), dtype=torch.float32)
         run = partial(linear_splitk, a, packed, tile_m=16, tile_n=32, tile_k=64, splits=splits,
                       compact_splits=True, full_k=True, out=out, workspace=workspace)
-        if args.profile is not None:
-            selected = partial(run, producer_warps=args.profile)
+        if profiling:
+            selected = partial(run, producer_warps=args.profile or 4, stages=args.profile_stage)
             selected()
             torch.cuda.synchronize()
             profile(selected, True)
             return
-        calls = {str(warps): partial(run, producer_warps=warps) for warps in WARPS}
+        if args.stage_sweep:
+            calls = {"default": run}
+            calls.update({str(stage): partial(run, stages=stage) for stage in STAGES})
+        else:
+            calls = {str(warps): partial(run, producer_warps=warps) for warps in WARPS}
         calls["torch"] = lambda: torch.mm(a, w.T, out=out)
         ref = (a.double() @ w.double().T).to(dtype)
         graphs = {}
@@ -81,10 +99,12 @@ def main():
             for name in names:
                 samples[name].append(measure(graphs[name]))
         for name, times in samples.items():
-            rows.append(dict(m=m, n=n, k=k, seed=args.seed, dtype=args.dtype, splits=splits,
-                             producer_warps=name, workspace_bytes=bytes_ if name != "torch" else "",
-                             max_abs_from_fp64=errors[name], graph_us=median(times),
-                             rounds_us=" ".join(f"{v:.5f}" for v in times)))
+            row = dict(m=m, n=n, k=k, seed=args.seed, dtype=args.dtype, splits=splits)
+            row["stages" if args.stage_sweep else "producer_warps"] = name
+            row.update(workspace_bytes=bytes_ if name != "torch" else "",
+                       max_abs_from_fp64=errors[name], graph_us=median(times),
+                       rounds_us=" ".join(f"{v:.5f}" for v in times))
+            rows.append(row)
     with open(args.out, "w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()

@@ -431,18 +431,21 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
 
 
 @torch.no_grad()
-def prepare_deep_splitk(a, weight, *, splits=None, producer_warps=4, pack_input=False, out=None):
+def prepare_deep_splitk(a, weight, *, splits=None, stages=None, producer_warps=4, pack_input=False, out=None):
     """Bind small-M, long-K inference with aligned weights and reusable scratch.
 
     Update activation values in place. Treat weights as fixed for the life of
     the binding: unaligned weights are copied during preparation. If enabled,
     activation packing copies fresh values inside each call. Shapes and layouts
     stay fixed and every call overwrites the shared output and workspace.
+    stages optionally overrides the producer pipeline depth.
     Keep the binding alive until calls and graph replays complete. Order input
     producers and output consumers with stream dependencies across streams.
     """
     if type(pack_input) is not bool:
         raise ValueError("Expected a boolean pack_input setting")
+    if stages is not None and (type(stages) is not int or stages not in (1, 2, 3, 4, 5)):
+        raise ValueError("Expected a pipeline depth between 1 and 5")
     if type(producer_warps) is not int or producer_warps not in (1, 2, 4, 8):
         raise ValueError("Expected 1, 2, 4 or 8 producer warps")
     if out is not None and out.requires_grad:
@@ -468,7 +471,7 @@ def prepare_deep_splitk(a, weight, *, splits=None, producer_warps=4, pack_input=
     def run():
         if packed_a is not a:
             packed_a.copy_(a)
-        linear_splitk(packed_a, packed_weight, producer_warps=producer_warps,
+        linear_splitk(packed_a, packed_weight, producer_warps=producer_warps, stages=stages,
                       full_k=True, workspace=workspace, out=bound_output, **settings)
         return output
 
