@@ -64,7 +64,7 @@ def _spmm_candidates(offsets, columns, values, width):
     return methods
 
 
-def tune_csr_spmm(offsets, columns, values, sample, *, rounds=5, replays=50):
+def tune_csr_spmm(offsets, columns, values, sample, *, rounds=5, replays=50, products_per_graph=1):
     """Select a graph-oriented FP32-output SpMM implementation for fixed CPU CSR.
 
     Tuning runs outside graph capture and uses the sample's CUDA device and
@@ -73,6 +73,8 @@ def tune_csr_spmm(offsets, columns, values, sample, *, rounds=5, replays=50):
     changes. Repeated calls may reuse a supplied contiguous, non-aliasing out.
     Use finite values and dense features. Unsorted or repeated columns use
     the SIMT candidates, which preserve the original entries.
+    replays is the number of products per timing sample. products_per_graph
+    sets the maximum graph size, with equal batches dividing replays.
     """
     if (offsets.ndim != 1 or not offsets.numel() or columns.ndim != 1 or values.shape != columns.shape
             or any(t.device.type != "cpu" or t.dtype != torch.int32 for t in (offsets, columns))
@@ -87,6 +89,10 @@ def tune_csr_spmm(offsets, columns, values, sample, *, rounds=5, replays=50):
         raise ValueError("Invalid CSR offsets or columns for the supplied dense rows")
     if type(rounds) is not int or type(replays) is not int or rounds < 1 or replays < 1:
         raise ValueError("Tuning rounds and replays must be positive integers")
+    if type(products_per_graph) is not int or not 1 <= products_per_graph <= 32:
+        raise ValueError("Expected between 1 and 32 products per tuning graph")
+    graph_products = next(size for size in range(min(products_per_graph, replays), 0, -1)
+                          if replays % size == 0)
 
     with torch.cuda.device(sample.device):
         if torch.cuda.is_current_stream_capturing():
@@ -108,24 +114,30 @@ def tune_csr_spmm(offsets, columns, values, sample, *, rounds=5, replays=50):
                     graph = torch.cuda.CUDAGraph()
                     graph.capture_begin()
                     try:
-                        method(sample, out=scratch)
+                        for _ in range(graph_products):
+                            method(sample, out=scratch)
                     finally:
                         graph.capture_end()
                     graphs[name] = graph
 
             samples = {name: [] for name in names}
-            start = torch.cuda.Event(enable_timing=True)
-            stop = torch.cuda.Event(enable_timing=True)
+            events = {name: (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))
+                      for name in names}
             for round_id in range(rounds):
                 pivot = round_id % len(names)
-                for name in names[pivot:] + names[:pivot]:
+                order = names[pivot:] + names[:pivot]
+                for name in order:
                     graph = graphs[name]
-                    graph.replay()
+                    methods[name](sample, out=scratch)
+                    start, stop = events[name]
                     start.record()
-                    for _ in range(replays):
+                    for _ in range(replays // graph_products):
                         graph.replay()
                     stop.record()
-                    stop.synchronize()
+                # All work uses the caller's stream; the last stop covers the round.
+                events[order[-1]][1].synchronize()
+                for name in names:
+                    start, stop = events[name]
                     samples[name].append(start.elapsed_time(stop) * 1000 / replays)
             timings = tuple((name, median(samples[name])) for name in names)
             winner = min(timings, key=lambda item: item[1])[0]

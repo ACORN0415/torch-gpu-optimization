@@ -26,7 +26,7 @@ def check_tuned_spmm():
         values = torch.ones(columns.numel(), device="cuda", dtype=dtype)
         features = torch.arange(64 * 44, device="cuda").reshape(64, 44).remainder(7).to(dtype)
         sample_input = features[:, :37]
-        tuned = tune_csr_spmm(offsets, columns, values, sample_input, rounds=2, replays=4)
+        tuned = tune_csr_spmm(offsets, columns, values, sample_input, rounds=2, replays=6, products_per_graph=4)
         dense = torch.empty_like(features)
         dense.copy_(features)
         dense = dense[:, :37]
@@ -62,6 +62,12 @@ def check_tuned_spmm():
             pass
         else:
             raise AssertionError("Expected out-of-range columns to be rejected")
+        try:
+            tune_csr_spmm(offsets, columns, values, sample_input, products_per_graph=0)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Expected a zero-sized graph batch to be rejected")
         empty = tune_csr_spmm(torch.zeros(1, dtype=torch.int32), columns[:0], values[:0], sample_input)
         assert empty(dense).shape == (0, 37)
         unordered_offsets = torch.tensor([0, 3, 3, 5], dtype=torch.int32)
