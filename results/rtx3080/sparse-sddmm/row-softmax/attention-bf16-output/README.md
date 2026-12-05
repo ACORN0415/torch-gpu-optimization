@@ -24,7 +24,7 @@ for phase in 1 2 3; do
                  'p2p-Gnutella31.txt.gz attention-qk64-w2-v64-d32' \
                  'wiki-Vote.txt.gz attention-qk16-w4-v16-d64'; do
     read -r matrix method <<< "$fixture"
-    python sparse_row_softmax_bench.py --compare-output "$method" --value-dtype bf16 \
+    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --compare-output "$method" --value-dtype bf16 \
       --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
       --out "results/local/attention-bf16-output/$matrix-$phase"
   done

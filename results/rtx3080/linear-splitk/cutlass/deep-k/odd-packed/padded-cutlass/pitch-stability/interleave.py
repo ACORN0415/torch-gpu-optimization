@@ -8,10 +8,10 @@ from statistics import median
 
 import torch
 
-from cutlass_linear_compare_bench import CUTLASS_METHODS, Cutlass
-from linear_deep_odd_cutlass_bench import PaddedOperands, PREPARED_SPLITS, SHAPES
-from linear_splitk import linear_splitk, prepare_deep_splitk
-from sparse_weight_residual_tune import capture
+from torch_gpu_optimization.linear.cutlass_linear_compare_bench import CUTLASS_METHODS, Cutlass
+from torch_gpu_optimization.linear.linear_deep_odd_cutlass_bench import PaddedOperands, PREPARED_SPLITS, SHAPES
+from torch_gpu_optimization.linear.linear_splitk import linear_splitk, prepare_deep_splitk
+from torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune import capture
 
 
 @torch.inference_mode()

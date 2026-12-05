@@ -22,10 +22,10 @@ Nsight Systems traced 32 Graph replays per path at 6.25% and 75% coverage. Each 
 A CPU-only feasibility check found zero qualifying windows on cage12, Wiki-Vote and email-Eu-core, both in natural row order and with bipartite reverse Cuthill–McKee row order. This check uses the prototype's limits of 16 rows, 32 unique keys and at least 128 edges. It does not measure GPU runtime or preprocessing amortization on those graphs. [Public coverage log](public-coverage.log)
 
 ```bash
-PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/coverage/public-coverage.py
+PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/coverage/public-coverage.py
 for phase in 1 2 3; do
   for windows in 0 16 64 128 192 256; do
-    python sparse_row_softmax_bench.py --window-launch-sweep --clustered-windows "$windows" \
+    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-launch-sweep --clustered-windows "$windows" \
       --value-dtype bf16 --phase "$phase" \
       --out "results/local/attention-window-coverage/windows-$windows-$phase"
   done

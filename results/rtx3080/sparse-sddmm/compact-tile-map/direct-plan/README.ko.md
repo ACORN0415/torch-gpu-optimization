@@ -9,15 +9,15 @@ CPU 벤치마크는 워밍업 후 후처리 변환까지 포함한 전체 계획
 Nsight Systems에서는 크기 8192, 특성 폭 128인 동일한 BF16 `band` 입력과 동일한 4타일 스케줄로 32회 호출했다. 이 프로파일은 계획 생성 후 GPU 동작을 비교하며, 플래너 지연 시간은 CPU 측정에서 확인한다. RTX 3080, 드라이버 610.88, Nsight Systems 2025.5.2를 사용했다. 소스 커밋 `d2c4c65`.
 
 ```sh
-python sparse_sddmm_plan_bench.py --validate
+python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --validate
 for size in 4096 8192 16384; do
   for seed in 1 2 3; do
-    python sparse_sddmm_plan_bench.py --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for mode in post direct; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "$mode" python sparse_sddmm_plan_bench.py --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --profile "$mode"
 done
 ```
 

@@ -27,5 +27,5 @@ for run in 1 2 3; do
   mkdir -p "$out"
   (cd "$out" && "$repo/.venv/bin/python" "$repo/moe_chunked_combine_bench.py")
 done
-.venv/bin/python experiments/claude_grouped_gemm/test_grouped_gemm.py
+.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
 ```

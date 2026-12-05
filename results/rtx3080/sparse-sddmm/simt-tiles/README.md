@@ -14,10 +14,10 @@ The paired results isolate changes to SIMT launch geometry, including the work p
 
 ```sh
 for phase in 1 2 3; do
-  python sparse_sddmm_reorder_bench.py --simt-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --simt-sweep --phase "$phase" \
     --out "results/local/sddmm-simt-sweep/synthetic-$phase"
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
-    python sparse_sddmm_reorder_bench.py --simt-sweep --matrix "$matrix" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --simt-sweep --matrix "$matrix" --phase "$phase" \
       --out "results/local/sddmm-simt-sweep/$matrix-$phase"
   done
 done

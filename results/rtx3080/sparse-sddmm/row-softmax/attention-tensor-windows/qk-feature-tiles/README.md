@@ -29,14 +29,14 @@ In 32 bcsstk17 Graph replays per capture, Nsight measured one kernel per call an
 ## Reproduce
 
 ```sh
-python -c 'import torch; from sparse_row_softmax_bench import check_attention_windows, check_attention_window_output; torch.manual_seed(812); check_attention_windows(); check_attention_window_output()'
+python -c 'import torch; from torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench import check_attention_windows, check_attention_window_output; torch.manual_seed(812); check_attention_windows(); check_attention_window_output()'
 for phase in 1 2 3; do
-  python sparse_row_softmax_bench.py --window-qk-sweep --window-fixture mixed \
+  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-qk-sweep --window-fixture mixed \
     --value-dtype bf16 --value-width 67 --phase "$phase" --out "mixed-d64-v67-$phase"
-  python sparse_row_softmax_bench.py --window-qk-sweep --window-fixture variable-keys \
+  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-qk-sweep --window-fixture variable-keys \
     --window-key-tile 128 --window-adaptive-keys --window-feature-width 93 \
     --value-dtype bf16 --value-width 64 --phase "$phase" --out "variable-d93-v64-$phase"
-  python sparse_row_softmax_bench.py --window-qk-sweep --matrix /path/to/bcsstk17.tar.gz \
+  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-qk-sweep --matrix /path/to/bcsstk17.tar.gz \
     --window-key-tile 128 --window-adaptive-keys --value-dtype bf16 --value-width 64 \
     --phase "$phase" --out "bcsstk17-d64-v64-$phase"
 done

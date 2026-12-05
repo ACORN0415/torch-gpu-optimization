@@ -7,7 +7,7 @@ This study compares 2, 4, 8 and 16 K splits for single-row linear on an RTX 3080
 The selected eight-split configuration uses two weight rows per CTA, K tile 512 and four loop stages for N ≤ 48, and one row, K tile 1,024 and the omitted loop-stage option for larger N in the tested set. Both choices use four warps, full K blocks and a masked tail. The historical 16-split comparator uses two rows and K tile 512, with the loop-stage option omitted. A duplicate 16-split invocation and 16-split versions with each selected setting are included to estimate measurement variation and isolate the split-count effect.
 
 ```python
-from linear_gemv_split import pack_gemv_weight, prepare_gemv_split
+from torch_gpu_optimization.linear.linear_gemv_split import pack_gemv_weight, prepare_gemv_split
 
 packed_weight = pack_gemv_weight(weight)
 run = prepare_gemv_split(activation, packed_weight, splits=8, rows_per_cta=2,
@@ -55,21 +55,21 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 ```bash
 for dtype in fp16 bf16; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python linear_gemv_prepared_crossover_bench.py --split-sweep --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --split-sweep --dtype "$dtype" \
       --seed "$seed" --out "$dtype-seed-$seed.csv"
-    OMP_NUM_THREADS=2 python linear_gemv_prepared_crossover_bench.py --split-sweep --holdout --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --split-sweep --holdout --dtype "$dtype" \
       --seed "$seed" --out "$dtype-holdout-$seed.csv"
   done
 done
 for dtype in fp16 bf16; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python linear_gemv_prepared_crossover_bench.py --split-sweep --holdout \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --split-sweep --holdout \
       --split-control-check --case 3 --dtype "$dtype" --seed "$seed" --out "$dtype-control-$seed.csv"
   done
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o split-profile \
-  python linear_gemv_prepared_crossover_bench.py --split-sweep --case 0 --profile simt-r2-bk512-s8-stage4
+  python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --split-sweep --case 0 --profile simt-r2-bk512-s8-stage4
 ```
 
 FP16 [first sweep sample](fp16-seed-1.csv), [additional input sample](fp16-holdout-1.csv)

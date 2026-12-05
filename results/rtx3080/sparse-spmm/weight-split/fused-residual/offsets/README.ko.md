@@ -11,17 +11,17 @@ Eager 실행과 입력 변경 후 Graph 재생에서 각 배치와 주소 폭의
 실험 환경은 RTX 3080, 드라이버 610.88, Nsight Systems 2025.5.2입니다. PyTorch와 Triton 버전, 구조화 백엔드는 CSV에 기록했습니다. 소스 커밋은 `163a767`입니다.
 
 ```sh
-python sparse_weight_residual_test.py
+python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_test
 for size in 1024 4096; do
   for seed in 1 2 3; do
-    python sparse_weight_residual_tune.py --confirm --compare-offsets --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --confirm --compare-offsets --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for width in 32 128; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none -o "wide-$width" \
-    python sparse_weight_residual_tune.py --profile-width "$width" --profile-tile 8 64 2
+    python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --profile-width "$width" --profile-tile 8 64 2
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none -o "narrow-$width" \
-    python sparse_weight_residual_tune.py --profile-width "$width" --profile-tile 8 64 2 --profile-narrow
+    python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune --profile-width "$width" --profile-tile 8 64 2 --profile-narrow
 done
 ```
 

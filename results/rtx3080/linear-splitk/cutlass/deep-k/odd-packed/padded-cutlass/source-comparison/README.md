@@ -25,7 +25,7 @@ Nsight Systems recorded 32 isolated graph replays per schedule for the first sha
 
 ```bash
 for seed in 1 2 3; do
-  PYTHONPATH=. OMP_NUM_THREADS=2 python \
+  PYTHONPATH=src OMP_NUM_THREADS=2 python \
     results/rtx3080/linear-splitk/cutlass/deep-k/odd-packed/padded-cutlass/source-comparison/compare.py \
     --seed "$seed" > "seed-$seed.csv"
 done

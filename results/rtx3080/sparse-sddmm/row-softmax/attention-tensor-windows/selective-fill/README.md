@@ -18,11 +18,11 @@ Nsight Systems captured 32 mixed Graph replays. The old hybrid had a separate fi
 Both paths passed the shared FP64-based reference check. Focused checks covered an all-empty mask, an uncovered empty tail and a large SIMT remainder that uses the CSR fallback alongside a Tensor Core window. The fallback may still write every row before the Tensor Core overwrite. [Check log](check.log)
 
 ```bash
-PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/selective-fill/check.py
+PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/selective-fill/check.py
 for phase in 1 2 3; do
-  python sparse_row_softmax_bench.py --window-fixture mixed --value-dtype bf16 \
+  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-fixture mixed --value-dtype bf16 \
     --phase "$phase" --out "results/local/attention-window-selective-fill/mixed-$phase"
-  python sparse_row_softmax_bench.py --attention-windows --value-dtype bf16 \
+  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --attention-windows --value-dtype bf16 \
     --matrix results/local/spmm-matrices/email-Eu-core.txt.gz --phase "$phase" \
     --out "results/local/attention-window-selective-fill/email-$phase"
 done

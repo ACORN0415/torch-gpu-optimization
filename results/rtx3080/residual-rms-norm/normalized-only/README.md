@@ -29,7 +29,7 @@ The normalized results passed the eager-reference checks. The API rejects a resi
 
 ```sh
 for phase in 1 2 3; do
-  python residual_rms_norm_bench.py --normalized-only --phase "$phase" \
+  python -m torch_gpu_optimization.normalization.residual_rms_norm_bench --normalized-only --phase "$phase" \
     --out "results/local/rms-norm-only/run-$phase"
 done
 ```

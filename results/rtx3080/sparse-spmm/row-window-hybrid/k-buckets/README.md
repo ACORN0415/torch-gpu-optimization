@@ -34,14 +34,14 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0. K bucket source `a5
 ```bash
 for width in 64 67 128; do
   for seed in 1 2 3; do
-    python sparse_spmm_k_bucket_bench.py --matrix-dir results/local/spmm-matrices \
+    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_k_bucket_bench --matrix-dir results/local/spmm-matrices \
       --width "$width" --seed "$seed" --out "n$width-seed-$seed.csv"
   done
 done
-PYTHONPATH=. python results/rtx3080/sparse-spmm/row-window-hybrid/k-buckets/check.py
+PYTHONPATH=src python results/rtx3080/sparse-spmm/row-window-hybrid/k-buckets/check.py
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o n67-case0-bucket-prepared-w2-n64 \
-  python sparse_spmm_k_bucket_bench.py --matrix-dir results/local/spmm-matrices \
+  python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_k_bucket_bench --matrix-dir results/local/spmm-matrices \
     --case 0 --width 67 --profile bucket-prepared-w2-n64
 nsys stats --report cuda_gpu_kern_sum --format csv n67-case0-bucket-prepared-w2-n64.nsys-rep
 ```

@@ -23,7 +23,7 @@ Nsight Systems captured 32 Graph replays per configuration. On Wiki-Vote with th
 ```sh
 for phase in 1 2 3; do
   for matrix in wiki-Vote.txt.gz email-Eu-core.txt.gz; do
-    python sparse_row_softmax_bench.py --attention-parallel-sweep \
+    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --attention-parallel-sweep \
       --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
       --out "results/local/sddmm-attention-selective/$matrix-$phase"
   done

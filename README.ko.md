@@ -4,6 +4,27 @@
 
 PyTorch와 Triton으로 GPU 커널을 구현하고 재현 가능한 벤치마크로 비교합니다. 현재 고정 크기 히스토그램, 그룹 행렬곱, 토큰 읽기 융합을 다룹니다.
 
+
+## 저장소 구조
+
+[src/torch_gpu_optimization](src/torch_gpu_optimization)에 Python과 CUDA 소스를 모았습니다. 커널, 벤치마크, 검증 코드는 주제별 패키지를 사용합니다.
+
+| 폴더 | 내용 |
+| --- | --- |
+| [`linear/`](src/torch_gpu_optimization/linear) | Linear, GEMV, Split-K, GELU, INT8, CUTLASS 비교 |
+| [`grouped/`](src/torch_gpu_optimization/grouped) | 그룹 GEMM과 스케줄링, 초기 참조 구현 |
+| [`moe/`](src/torch_gpu_optimization/moe) · [`granite/`](src/torch_gpu_optimization/granite) | MoE 라우팅·결합·양자화와 Granite 실모델 |
+| [`sparse/`](src/torch_gpu_optimization/sparse) | SpMM, SDDMM, 희소 어텐션과 희소 가중치 |
+| [`normalization/`](src/torch_gpu_optimization/normalization) · [`probes/`](src/torch_gpu_optimization/probes) | RMSNorm, 히스토그램, CUDA Graph 및 GPU 검사 |
+| [`results/`](results) | GPU별 원본 결과, 프로파일, 결과에 딸린 검증 스크립트 |
+
+저장소 루트에서 아래 환경을 설정한 뒤 README의 `python -m` 명령을 실행합니다. 활성화한 환경에 `python -m pip install -e . --no-deps`로 소스를 설치해도 됩니다. GPU별 PyTorch·Triton 의존성은 각 실험의 안내에 맞춥니다.
+
+```bash
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_suite --help
+```
+
 ## 고정 크기 히스토그램
 
 `fixed_histogram`은 NVIDIA GPU의 1차원 CUDA int64 라벨 텐서를 받아 버킷별 개수를 셉니다. 버킷 수는 2부터 1,024까지 2의 거듭제곱을 지원합니다. 범위 밖 라벨은 제외하고, 지정한 길이의 int64 텐서를 반환합니다.
@@ -18,7 +39,7 @@ Linux, Python 3.10, PyTorch 2.14.1+cu126, Triton 3.8.0에서 검증했습니다.
 python3 -m venv .venv
 .venv/bin/python -m pip install 'torch==2.14.1' --index-url https://download.pytorch.org/whl/cu126
 bash run.sh results/local
-.venv/bin/python compile_targets.py
+.venv/bin/python -m torch_gpu_optimization.probes.compile_targets
 ```
 
 ### RTX 3080 결과
@@ -54,12 +75,12 @@ GPU 경계 직접 탐색, GPU 타일 맵 생성, 고정 CTA 스케줄링을 비�
 저장소 루트에서 위 가상 환경으로 실행합니다.
 
 ```bash
-.venv/bin/python grouped_mm_probe.py
-.venv/bin/python grouped_gemm_test.py
-.venv/bin/python experiments/claude_grouped_gemm/test_grouped_gemm.py
+.venv/bin/python -m torch_gpu_optimization.grouped.grouped_mm_probe
+.venv/bin/python -m torch_gpu_optimization.grouped.grouped_gemm_test
+.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
 mkdir -p results/local
-(cd results/local && ../../.venv/bin/python ../../grouped_gemm_bench.py)
-(cd results/local && ../../.venv/bin/python ../../grouped_gemm_graph_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.grouped.grouped_gemm_bench)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.grouped.grouped_gemm_graph_bench)
 ```
 
 [설계 및 참고 논문](GROUPED_GEMM_PLAN.md) · [일반 호출 시간과 피크 메모리](results/rtx3080/grouped-gemm.csv) · [동일 타일 CUDA Graph 결과](results/rtx3080/grouped-gemm-graph.csv)
@@ -71,19 +92,19 @@ mkdir -p results/local
 RTX 3080에서 32개 전문가에 편향된 16,384개 배정의 토큰 순서를 섞은 경우, **971.25 µs에서 875.18 µs**로 줄었습니다. 기존 입력을 제외한 PyTorch 피크 할당량은 **76 MiB에서 44 MiB**로 줄었습니다. 생략한 입력 버퍼는 16,384 × 1,024개의 FP16 원소였습니다. CUDA Graph에서 토큰 번호와 그룹 경계를 함께 바꾼 뒤에도 기준 결과와 일치했습니다.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../grouped_gemm_gather_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.grouped.grouped_gemm_gather_bench)
 ```
 
 [토큰 읽기 융합 비교 CSV](results/rtx3080/grouped-gemm-gather.csv)
 
 ### 라우팅된 SwiGLU 전문가 순방향 계산
 
-[MoE 구현](moe_forward.py)은 GPU의 top-k 전문가 번호와 가중치를 받습니다. 배정을 정렬하고 라우팅 메타데이터를 GPU 커널 하나에서 만듭니다. 첫 번째 행렬곱에서 토큰을 읽고, SwiGLU와 두 번째 행렬곱을 실행한 뒤, 전문가 출력을 가중 합산합니다. 합산에는 FP32를 사용합니다. 두 번째 행렬곱의 직접 탐색과 타일 맵 방식은 선택할 수 있습니다.
+[MoE 구현](src/torch_gpu_optimization/moe/moe_forward.py)은 GPU의 top-k 전문가 번호와 가중치를 받습니다. 배정을 정렬하고 라우팅 메타데이터를 GPU 커널 하나에서 만듭니다. 첫 번째 행렬곱에서 토큰을 읽고, SwiGLU와 두 번째 행렬곱을 실행한 뒤, 전문가 출력을 가중 합산합니다. 합산에는 FP32를 사용합니다. 두 번째 행렬곱의 직접 탐색과 타일 맵 방식은 선택할 수 있습니다.
 
 1,024토큰, 전문가 8개, 편향된 top-4 조건에서 라우팅 준비를 포함한 시간이 분리 연산 **584.95 µs**에서 64×128 타일 융합 경로 **429.40 µs**로 줄었습니다. 기존 입력을 제외한 PyTorch 피크 할당량은 약 **32 MiB에서 24 MiB**로 줄었습니다. 비교 기준은 같은 그룹 행렬곱 커널에 PyTorch의 라우팅 준비, 토큰 읽기, 활성화, 출력 병합을 붙인 구현입니다. RTX 3080 한 대에서 이미 계산된 top-k 번호와 가중치부터 측정했습니다. 라우터 점수 계산과 vLLM 실행은 측정 범위 밖입니다.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_forward_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_forward_bench)
 ```
 
 [MoE 순방향 비교 CSV](results/rtx3080/moe-forward.csv)
@@ -95,14 +116,14 @@ RTX 3080에서 32개 전문가에 편향된 16,384개 배정의 토큰 순서를
 RTX 3080에서 동일한 64×128 타일로 비교한 16개 조건 모두에서 별도 SwiGLU 커널보다 **1.02~1.54배** 빨랐습니다. 라우팅 준비를 포함한 1,024토큰·top-4 편향 사례는 **409.43 µs에서 381.26 µs**로 줄었고, 기존 입력을 제외한 피크 할당량은 약 **24 MiB에서 12 MiB**로 줄었습니다. 기존 경로가 기본값이고 융합 경로는 옵션으로 선택할 수 있습니다.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_forward_bench.py --epilogue)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_forward_bench --epilogue)
 ```
 
 [동일 타일 융합 비교 결과](results/rtx3080/moe-forward-epilogue.csv)
 
 ### RTX 3080에서 vLLM과 비교
 
-[비교 스크립트](moe_vllm_bench.py)는 동일한 FP16 입력, 가중치, GPU top-k 배정으로 vLLM 0.34.0의 비양자화 Triton `fused_experts`와 이 프로젝트의 SwiGLU 융합 경로를 실행합니다. 두 구현의 출력을 분리 연산 기준값과 비교했습니다. 환경은 Python 3.12, PyTorch 2.14.0+cu132, Triton 3.8.0으로 통일했습니다. vLLM은 테스트한 행렬 크기에 해당하는 RTX 3080 전용 튜닝 파일이 없어 기본 설정을 사용했습니다.
+[비교 스크립트](src/torch_gpu_optimization/moe/moe_vllm_bench.py)는 동일한 FP16 입력, 가중치, GPU top-k 배정으로 vLLM 0.34.0의 비양자화 Triton `fused_experts`와 이 프로젝트의 SwiGLU 융합 경로를 실행합니다. 두 구현의 출력을 분리 연산 기준값과 비교했습니다. 환경은 Python 3.12, PyTorch 2.14.0+cu132, Triton 3.8.0으로 통일했습니다. vLLM은 테스트한 행렬 크기에 해당하는 RTX 3080 전용 튜닝 파일이 없어 기본 설정을 사용했습니다.
 
 | 토큰 및 라우팅 | vLLM 전체 시간 | 프로젝트 전체 시간 | vLLM Graph | 프로젝트 Graph | 입력 외 피크 할당량, vLLM / 프로젝트 |
 |---|---:|---:|---:|---:|---:|
@@ -122,7 +143,7 @@ vLLM 0.34.0을 설치한 별도 Python 3.12 환경에서 결과를 저장할 디
 
 ```bash
 # vLLM 0.34.0을 설치한 별도 환경에서 실행합니다.
-python /path/to/torch-gpu-optimization/moe_tile_tune.py
+python -m torch_gpu_optimization.moe.moe_tile_tune
 ```
 
 [타일 탐색 결과](results/rtx3080/moe-tile-sweep.csv) · [별도 입력 검증 결과](results/rtx3080/moe-tile-validation.csv)
@@ -134,7 +155,7 @@ python /path/to/torch-gpu-optimization/moe_tile_tune.py
 1,024토큰, 은닉 크기 1,024, 중간 크기 256, top-8 균등 입력에서 기존 입력을 제외한 피크 할당량은 **20.06 MiB에서 8.13 MiB**로 줄었습니다. 전체 시간 중앙값은 **459 µs에서 471 µs**로 늘었습니다. 속도는 입력에 따라 달랐고 가장 작은 사례에서는 기존 경로의 메모리 사용량이 더 적었습니다. 독립 FP16·BF16 기준 비교, 라우팅 변경 후 CUDA Graph 재실행, 결정적 실행 경로 검사를 통과했습니다.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_combine_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_combine_bench)
 ```
 
 [출력 병합 3회 실측 결과](results/rtx3080/moe-combine.csv)
@@ -146,7 +167,7 @@ python /path/to/torch-gpu-optimization/moe_tile_tune.py
 RTX 3080의 128토큰·top-4 균등 입력에서 라우팅 준비 시간은 **147 → 67 µs**, 전문가 순방향 전체 시간은 **375 → 277 µs**였습니다. 순방향 CUDA Graph 재실행도 **84.66 → 60.95 µs**로 줄었습니다. 같은 SwiGLU 전문가 구현으로 세 번 비교한 중앙값이며, 새 경로는 옵션으로 제공합니다.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_route_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_route_bench)
 ```
 
 [소규모 배치 라우팅 결과](results/rtx3080/moe-route.csv)
@@ -158,7 +179,7 @@ RTX 3080의 128토큰·top-4 균등 입력에서 라우팅 준비 시간은 **14
 RTX 3080의 32토큰·전문가 32개·top-2 조건에서 라우터 CUDA Graph 재실행의 호출당 GPU 시간은 PyTorch `topk`와 소프트맥스 **11.28 µs**, 융합 구현 **1.45 µs**였습니다. 일반 호출 시간은 각각 **63.49 µs**, **65.49 µs**였습니다. 같은 전문가 순방향 경로의 Graph GPU 시간은 **63.55 µs에서 51.34 µs**로 줄었습니다. 그래프 하나에 16회 호출을 묶어 측정한 세 번의 중앙값입니다. 로짓이 주어진 시점부터 재며, 로짓을 만드는 행렬곱은 포함하지 않습니다.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_router_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_router_bench)
 ```
 
 [라우터 벤치마크](results/rtx3080/moe-router.csv)
@@ -170,7 +191,7 @@ RTX 3080의 32토큰·전문가 32개·top-2 조건에서 라우터 CUDA Graph �
 RTX 3080의 32토큰·32전문가 조건에서, PyTorch 행렬곱 뒤 Triton top-k를 호출하는 기존 경로 대비 라우터 전체 시간이 **111.46 → 68.92 µs**, 전문가 순방향까지 포함한 시간은 **405.88 → 350.46 µs**로 줄었습니다. 256토큰·128전문가에서는 라우터 CUDA Graph 시간이 **5.43 → 7.90 µs**로 늘었고, 전체 순방향 시간은 거의 같았습니다. 소규모 배치에서 선택할 수 있는 경로로 제공합니다.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_linear_router_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_linear_router_bench)
 ```
 
 [라우터 행렬곱 및 top-k 비교](results/rtx3080/moe-linear-router.csv)
@@ -182,14 +203,14 @@ RTX 3080의 32토큰·32전문가 조건에서, PyTorch 행렬곱 뒤 Triton top
 RTX 3080의 32전문가·1,024토큰 사례에서 스케일을 포함한 전문가 상주 가중치는 **216 → 108.47 MiB**로 줄었고, 순방향 시간 중앙값은 **895.94 → 919.70 µs**였습니다. 64토큰 CUDA Graph에서는 **220.03 → 164.27 µs**였고, 일반 호출 시간은 비슷했습니다. 합성 입력 4개에서 FP16 기준 출력 대비 상대 L2 오차는 **1.23~1.37%**였습니다. 이 수치는 전문가 출력 오차이며, 모델 전체 평가나 torchao·vLLM INT8 커널과의 비교는 포함하지 않습니다.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_quantization_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_quantization_bench)
 ```
 
 [가중치 메모리·실행 시간·출력 오차](results/rtx3080/moe-int8.csv)
 
 #### vLLM INT8 동일 조건 비교
 
-[비교 스크립트](moe_int8_vllm_bench.py)는 vLLM 0.34.0의 Triton W8A16 경로와 이 프로젝트에 같은 INT8 가중치, 출력 열별 FP32 스케일, FP16 활성값과 top-k 배정을 넣습니다. 두 구현 모두 같은 Python 3.12·PyTorch 2.14.0+cu132 환경에서 실행했습니다. 해당 RTX 3080 전용 튜닝 파일이 없어 vLLM은 기본 설정을 사용했습니다.
+[비교 스크립트](src/torch_gpu_optimization/moe/moe_int8_vllm_bench.py)는 vLLM 0.34.0의 Triton W8A16 경로와 이 프로젝트에 같은 INT8 가중치, 출력 열별 FP32 스케일, FP16 활성값과 top-k 배정을 넣습니다. 두 구현 모두 같은 Python 3.12·PyTorch 2.14.0+cu132 환경에서 실행했습니다. 해당 RTX 3080 전용 튜닝 파일이 없어 vLLM은 기본 설정을 사용했습니다.
 
 | 입력 | 일반 실행 vLLM / 프로젝트 | CUDA Graph GPU 시간 vLLM / 프로젝트 | 피크 임시 할당량 vLLM / 프로젝트 |
 |---|---:|---:|---:|
@@ -203,7 +224,7 @@ RTX 3080의 32전문가·1,024토큰 사례에서 스케일을 포함한 전문�
 
 #### RTX 3080 소규모 배치 INT8 타일 튜닝
 
-[INT8 튜닝 스크립트](moe_int8_tile_tune.py)는 64토큰·32전문가의 균등 및 편향 라우팅에서 두 행렬곱 모두 16×128×64 타일을 선택했습니다. 설정을 고정한 뒤, 튜닝에 사용하지 않은 32·96·256토큰을 포함해 조건마다 새 샘플 3개로 검증했습니다. 전문가 차원은 H=512, F=1,024이고, vLLM은 같은 환경과 가중치에서 기본 W8A16 설정을 사용했습니다.
+[INT8 튜닝 스크립트](src/torch_gpu_optimization/moe/moe_int8_tile_tune.py)는 64토큰·32전문가의 균등 및 편향 라우팅에서 두 행렬곱 모두 16×128×64 타일을 선택했습니다. 설정을 고정한 뒤, 튜닝에 사용하지 않은 32·96·256토큰을 포함해 조건마다 새 샘플 3개로 검증했습니다. 전문가 차원은 H=512, F=1,024이고, vLLM은 같은 환경과 가중치에서 기본 W8A16 설정을 사용했습니다.
 
 ```python
 tile = dict(BLOCK_M=16, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2, GROUP_M=1)
@@ -227,7 +248,7 @@ tile = dict(BLOCK_M=16, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2, GROU
 RTX 3080에서 세 번 실행한 중앙값입니다. INT4는 가중치 저장량을 줄였지만, 테스트한 큰 입력에서 값 복원과 스케일 적용 비용으로 지연 시간이 늘었습니다. 출력 오차는 합성 전문가 입력으로 측정했습니다. 실험용 옵션이며 기존 FP16 및 INT8 경로를 계속 사용할 수 있습니다.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_int4_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_int4_bench)
 ```
 
 [FP16·INT8·INT4 측정 결과](results/rtx3080/moe-int4.csv)
@@ -237,7 +258,7 @@ RTX 3080에서 세 번 실행한 중앙값입니다. INT4는 가중치 저장량
 두 장비에서 동일한 커밋과 Python 환경을 사용합니다. 입력과 가중치를 CPU에서 같은 시드로 만들고, 타일을 고정한 채 조건마다 세 번 측정합니다. 실행 커밋·GPU·드라이버·라이브러리 버전과 데이터 해시가 결과에 함께 기록됩니다. 소프트웨어 버전과 데이터 해시가 맞는 실행끼리 비교하고 GPU별 결과 디렉터리는 분리합니다.
 
 ```bash
-.venv/bin/python -u moe_cross_gpu_bench.py --out results/local/cross-gpu
+.venv/bin/python -u -m torch_gpu_optimization.moe.moe_cross_gpu_bench --out results/local/cross-gpu
 ```
 
 기본 실행은 vLLM 설치 없이 프로젝트 커널끼리 비교합니다. 두 장비에서 동일한 vLLM 환경을 쓸 수 있으면 `--with-vllm`으로 기본 W8A16 경로를 추가합니다. 일반 실행 시간과 CUDA Graph 시간은 각각 비교합니다.
@@ -258,7 +279,7 @@ RTX 3080에서 세 번 실행한 중앙값입니다. INT4는 가중치 저장량
 RTX 3080에서 세 번 실행한 중앙값입니다. 조각을 작게 하면 임시 메모리는 줄고 커널 호출 횟수는 늘어납니다. 기본값은 기존 고정 순서 합산이며, 필요할 때 열 분할을 선택할 수 있습니다.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_chunked_combine_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_chunked_combine_bench)
 ```
 
 [RTX 3080 3회 측정 결과](results/rtx3080/moe-chunked-combine.csv) · [RTX 4090 시간·임시 메모리 비교](results/rtx4090/chunked-combine/README.md)
@@ -270,8 +291,8 @@ RTX 3080에서 세 번 실행한 중앙값입니다. 조각을 작게 하면 임
 RTX 3080에서 자동 선택이 적용된 별도 검증 10개 조건 모두 CUDA Graph 시간이 기본 타일보다 짧았습니다. 128토큰 균등 사례에서 CUDA Graph는 **186.83 → 104.01 µs**였지만, 일반 실행은 **303.28 → 311.33 µs**로 늘었습니다. 1,536토큰에서는 기존 기본값을 사용했습니다. 일반 실행 결과가 입력에 따라 달라 자동 선택은 옵션으로 제공합니다. RTX 4090에서도 자동 선택이 적용된 검증 조건 10개 모두 CUDA Graph 시간이 줄었습니다. 128토큰 균등 사례의 CUDA Graph는 **73.28 → 37.85 µs**, 일반 실행은 **96.86 → 100.58 µs**였습니다. 타일을 직접 비교했을 때는 257·384·512토큰에서 16행 타일이 더 빨랐습니다. [RTX 4090 검증 및 경계 측정](results/rtx4090/tile-policy/README.md)
 
 ```bash
-.venv/bin/python -u moe_cross_gpu_bench.py --suite transition --out results/local/tile-transition
-.venv/bin/python -u moe_cross_gpu_bench.py --suite held-out --out results/local/tile-held-out
+.venv/bin/python -u -m torch_gpu_optimization.moe.moe_cross_gpu_bench --suite transition --out results/local/tile-transition
+.venv/bin/python -u -m torch_gpu_optimization.moe.moe_cross_gpu_bench --suite held-out --out results/local/tile-held-out
 ```
 
 [RTX 3080 전환 구간 측정](results/rtx3080/tile-policy/transition/) · [별도 입력 검증](results/rtx3080/tile-policy/held-out/)
@@ -289,8 +310,8 @@ mkdir -p results/local
 .venv/bin/python -m pip install --target results/local/granite-deps \
   'transformers==5.20.0' 'tokenizers==0.23.3' 'huggingface-hub==2.5.0' \
   'pyarrow==25.0.0' 'safetensors==0.8.0'
-export PYTHONPATH="$PWD/results/local/granite-deps"
-HF_HUB_DISABLE_XET=1 .venv/bin/python granite_prepare.py results/local/granite-input
+export PYTHONPATH="$PWD/results/local/granite-deps:$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+HF_HUB_DISABLE_XET=1 .venv/bin/python -m torch_gpu_optimization.granite.granite_prepare results/local/granite-input
 bash granite_validate.sh results/local/granite-input results/local/granite-validation
 ```
 

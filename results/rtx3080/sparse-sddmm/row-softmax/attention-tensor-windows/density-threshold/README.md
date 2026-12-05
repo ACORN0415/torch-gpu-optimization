@@ -23,7 +23,7 @@ Nsight Systems traced 32 Graph replays per setting. Each used one GPU kernel. bc
 for phase in 1 2 3; do
   for case in 'bcsstk17 128' 'bcsstk17 256' 'bcsstk17 512' 'cage12 128' 'cage12 192' 'cage12 256'; do
     read -r matrix minimum <<< "$case"
-    python sparse_row_softmax_bench.py --window-launch-sweep --window-key-tile 128 \
+    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-launch-sweep --window-key-tile 128 \
       --window-min-edges "$minimum" --value-dtype bf16 \
       --matrix "results/local/spmm-matrices/$matrix.tar.gz" --phase "$phase" \
       --out "results/local/attention-window-density/$matrix-min$minimum-$phase"

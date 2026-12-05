@@ -5,7 +5,7 @@
 On the RTX 3080, reducing the number of output elements per CTA improved Split-K for small outputs with many K partitions. For BF16 1 × 191 × 65,539 with 64 requested splits, switching from 256 to 16 reduced graph replay from 42.12 to 40.41 µs. Larger outputs can favor the current 256-element default. `linear_splitk` and `prepare_deep_splitk` accept an explicit `reduction_block` of 16, 32, 64, 128 or 256.
 
 ```python
-from linear_splitk import prepare_deep_splitk
+from torch_gpu_optimization.linear.linear_splitk import prepare_deep_splitk
 
 run = prepare_deep_splitk(activation, weight, splits=64, reduction_block=16)
 output = run()
@@ -46,16 +46,16 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 ```bash
 for dtype in fp16 bf16; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python linear_deep_warp_bench.py --reduction-sweep --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_deep_warp_bench --reduction-sweep --dtype "$dtype" \
       --seed "$seed" --out "$dtype-seed-$seed.csv"
-    OMP_NUM_THREADS=2 python linear_deep_warp_bench.py --reduction-sweep --reduction-holdout \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_deep_warp_bench --reduction-sweep --reduction-holdout \
       --dtype "$dtype" --seed "$seed" --out "$dtype-holdout-$seed.csv"
   done
 done
-PYTHONPATH=. python results/rtx3080/linear-splitk/cutlass/deep-k/reduction-block/check_prepared.py
+PYTHONPATH=src python results/rtx3080/linear-splitk/cutlass/deep-k/reduction-block/check_prepared.py
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o reducer-profile \
-  python linear_deep_warp_bench.py --dtype bf16 --case 1 --profile-reduction 16
+  python -m torch_gpu_optimization.linear.linear_deep_warp_bench --dtype bf16 --case 1 --profile-reduction 16
 ```
 
 FP16 [first sweep](fp16-seed-1.csv) · [additional shapes](fp16-holdout-1.csv)

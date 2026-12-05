@@ -5,7 +5,7 @@
 `tune_csr_spmm` selects an implementation for a fixed CPU CSR structure and CUDA FP16 or BF16 input layout. Candidates include one-row CSR, fixed short-row groups, and Tensor Core windows with optional packed residuals. The tuner excludes Tensor Core candidates when CSR columns are unordered or repeated. The output is FP32. The selected implementation reads the original CUDA values tensor on every call, so in-place value updates work without rebuilding the plan.
 
 ```python
-from sparse_spmm_tune import tune_csr_spmm
+from torch_gpu_optimization.sparse.spmm.sparse_spmm_tune import tune_csr_spmm
 
 spmm = tune_csr_spmm(cpu_offsets, cpu_columns, gpu_values, gpu_features)
 output = spmm(gpu_features)
@@ -38,11 +38,11 @@ Nsight captured 32 calls each. The selected bcsstk17 hybrid and p2p-Gnutella31 s
 ## Reproduce
 
 ```bash
-python -c 'from sparse_spmm_tune_bench import check_tuned_spmm; check_tuned_spmm()'
+python -c 'from torch_gpu_optimization.sparse.spmm.sparse_spmm_tune_bench import check_tuned_spmm; check_tuned_spmm()'
 for phase in 1 2 3; do
   for spec in 'bcsstk17.tar.gz 64' 'ca-GrQc.txt.gz 64' 'p2p-Gnutella31.txt.gz 32' 'ca-HepTh.txt.gz 64'; do
     read -r matrix width <<< "$spec"
-    OMP_NUM_THREADS=2 python sparse_spmm_tune_bench.py --matrix "/path/to/matrices/$matrix" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_tune_bench --matrix "/path/to/matrices/$matrix" \
       --width "$width" --phase "$phase" --out "${matrix%%.*}-w$width-$phase"
   done
 done

@@ -21,11 +21,11 @@ Nsight Systems captured 32 bcsstk17 128-key Graph replays per path. Each used on
 The maximum absolute error across measured paths was 1.53e-5 against the FP64-based reference. Graph replay checks exercised 32, 64 and 128 keys, high bits in each mask word, multiple empty rows and odd QK/V widths. [Check log](check.log)
 
 ```bash
-PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/wide-key-tiles/check.py
+PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/wide-key-tiles/check.py
 for phase in 1 2 3; do
   for case in 'bcsstk17 64' 'bcsstk17 128' 'cage12 128'; do
     read -r matrix keys <<< "$case"
-    python sparse_row_softmax_bench.py --window-launch-sweep --window-key-tile "$keys" --value-dtype bf16 \
+    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-launch-sweep --window-key-tile "$keys" --value-dtype bf16 \
       --matrix "results/local/spmm-matrices/$matrix.tar.gz" --phase "$phase" \
       --out "results/local/attention-window-wide/$matrix-k$keys-$phase"
   done

@@ -19,7 +19,7 @@ The maximum absolute error of the Stream methods versus the FP64-based reference
 
 ```bash
 for phase in 1 2 3; do
-  python linear_splitk_bench.py --stream-work --phase "$phase" \
+  python -m torch_gpu_optimization.linear.linear_splitk_bench --stream-work --phase "$phase" \
     --out "results/local/linear-stream-work/run-$phase"
 done
 ```

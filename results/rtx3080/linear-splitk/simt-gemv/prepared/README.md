@@ -21,6 +21,6 @@ The GPU output passed the rounded FP64 reference check. Prepared replay checks c
 
 ```bash
 for phase in 1 2 3; do
-  python linear_gemv_prepared_bench.py --phase "$phase" --out "results/local/prepared-simt-gemv/run-$phase"
+  python -m torch_gpu_optimization.linear.linear_gemv_prepared_bench --phase "$phase" --out "results/local/prepared-simt-gemv/run-$phase"
 done
 ```

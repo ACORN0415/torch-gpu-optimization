@@ -23,7 +23,7 @@ Nsight Systems captured 32 calls per path and confirmed one kernel per call. Gnu
 for phase in 1 2 3; do
   for matrix in p2p-Gnutella31.txt.gz cage12.tar.gz; do
     for width in 64 128; do
-      python sparse_row_softmax_bench.py --attention-tile-sweep --value-width "$width" \
+      python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --attention-tile-sweep --value-width "$width" \
         --matrix "results/local/spmm-matrices/$matrix" --phase "$phase" \
         --out "results/local/sddmm-attention-tiles/$matrix-v$width-$phase"
     done

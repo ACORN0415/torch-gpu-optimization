@@ -22,7 +22,7 @@ Nsight Systems captured 32 bcsstk17 width-137 Graph calls per path. The direct o
 for phase in 1 2 3; do
   for case in 'bcsstk17.tar.gz 67' 'bcsstk17.tar.gz 137' 'ca-HepTh.txt.gz 67'; do
     read -r matrix width <<< "$case"
-    python sparse_spmm_hybrid_bench.py --cast-sweep --matrix "results/local/spmm-matrices/$matrix" \
+    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_hybrid_bench --cast-sweep --matrix "results/local/spmm-matrices/$matrix" \
       --width "$width" --phase "$phase" --out "results/local/spmm-bf16-store/$matrix-v$width-$phase"
   done
 done

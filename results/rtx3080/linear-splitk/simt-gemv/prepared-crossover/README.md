@@ -5,7 +5,7 @@
 For single-row linear, `prepare_gemv_split(..., splits=1)` launches one SIMT kernel and writes the output directly. It uses no dedicated global FP32 partial buffer. The explicit `loop_stages` option applies Triton's loop pipelining to K loads. The omitted default keeps the prior schedule. Fixed weights can be aligned once and supplied to every prepared path.
 
 ```python
-from linear_gemv_split import pack_gemv_weight, prepare_gemv_split
+from torch_gpu_optimization.linear.linear_gemv_split import pack_gemv_weight, prepare_gemv_split
 
 packed_weight = pack_gemv_weight(weight)
 run = prepare_gemv_split(activation, packed_weight, splits=1, rows_per_cta=4,
@@ -57,15 +57,15 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 ```bash
 for dtype in fp16 bf16; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python linear_gemv_prepared_crossover_bench.py --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --dtype "$dtype" \
       --seed "$seed" --out "$dtype-seed-$seed.csv"
-    OMP_NUM_THREADS=2 python linear_gemv_prepared_crossover_bench.py --pipeline-sweep --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --pipeline-sweep --dtype "$dtype" \
       --seed "$seed" --out "$dtype-pipeline-$seed.csv"
-    OMP_NUM_THREADS=2 python linear_gemv_prepared_crossover_bench.py --pipeline-sweep --holdout --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_gemv_prepared_crossover_bench --pipeline-sweep --holdout --dtype "$dtype" \
       --seed "$seed" --out "$dtype-holdout-$seed.csv"
   done
 done
-PYTHONPATH=. python results/rtx3080/linear-splitk/simt-gemv/prepared-crossover/check_prepared.py
+PYTHONPATH=src python results/rtx3080/linear-splitk/simt-gemv/prepared-crossover/check_prepared.py
 ```
 
 FP16 [pipeline sweep sample](fp16-pipeline-1.csv), [additional input sample](fp16-holdout-1.csv)

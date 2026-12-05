@@ -1,7 +1,7 @@
 import torch
 
-from linear_splitk import linear_splitk, prepare_deep_splitk
-from sparse_weight_residual_tune import capture
+from torch_gpu_optimization.linear.linear_splitk import linear_splitk, prepare_deep_splitk
+from torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune import capture
 
 
 @torch.inference_mode()

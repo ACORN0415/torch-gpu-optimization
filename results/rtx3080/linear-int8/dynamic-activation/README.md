@@ -15,4 +15,4 @@ For M=512 the incremental peaks tracked by the PyTorch allocator were 13.50 MiB 
 
 Activation codes, scales and the final BF16 output matched the PyTorch INT8 reference exactly over all tested shapes and distributions. Relative output L2 error versus BF16 was 0.89–0.94% with Gaussian inputs and 1.35–5.36% when the first activation column was multiplied by 32. The outlier inputs were used for accuracy testing. Latency uses Gaussian inputs. These are synthetic single-layer comparisons.
 
-`verification.log` records a rounding case that distinguishes reciprocal multiplication from division, plus checks at K=65535, 65536 and 65537. Run a new phase with `.venv/bin/python linear_int8_dynamic_bench.py --phase 1 --out results/local/linear-int8-dynamic/run-1`.
+`verification.log` records a rounding case that distinguishes reciprocal multiplication from division, plus checks at K=65535, 65536 and 65537. Run a new phase with `.venv/bin/python -m torch_gpu_optimization.linear.linear_int8_dynamic_bench --phase 1 --out results/local/linear-int8-dynamic/run-1`.

@@ -17,7 +17,7 @@ Nsight Systems traced 32 Graph replays per path on Wiki-Vote. At width 64, merge
 for phase in 1 2 3; do
   for matrix in wiki-Vote.txt.gz email-Eu-core.txt.gz; do
     for width in 64 67; do
-      python sparse_row_softmax_bench.py --compare-merge attention-compact32-above128 \
+      python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --compare-merge attention-compact32-above128 \
         --value-dtype bf16 --value-width "$width" --phase "$phase" \
         --matrix "results/local/spmm-matrices/$matrix" \
         --out "results/local/attention-merge-warps/$matrix-v$width-$phase"

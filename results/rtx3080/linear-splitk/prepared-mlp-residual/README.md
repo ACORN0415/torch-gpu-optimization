@@ -23,7 +23,7 @@ All timed paths passed the FP64 reference checks with rounding at the linear, ac
 
 ```sh
 for phase in 1 2 3; do
-  python prepared_mlp_bench.py --residual --phase "$phase" \
+  python -m torch_gpu_optimization.linear.prepared_mlp_bench --residual --phase "$phase" \
     --out "results/local/prepared-mlp-residual/run-$phase"
 done
 ```

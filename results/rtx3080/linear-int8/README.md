@@ -19,7 +19,7 @@ For the largest shape with the same tile, 10 interleaved Graph samples per varia
 
 All tested tiles matched the PyTorch INT32 accumulation and BF16 epilogue bitwise. Checks include odd M/N/K, replay after activation and scale changes, the widest allowed worst-case signed reduction, rejection one step above that limit and a launch beyond the CUDA grid.y limit. SM86 PTX contains signed INT8 Tensor Core MMA.
 
-Run a fresh phase with `.venv/bin/python linear_int8_bench.py --phase 1 --out results/local/linear-int8/run-1`. Use phases 2 and 3 for independent samples. The GPU driver was 610.88.
+Run a fresh phase with `.venv/bin/python -m torch_gpu_optimization.linear.linear_int8_bench --phase 1 --out results/local/linear-int8/run-1`. Use phases 2 and 3 for independent samples. The GPU driver was 610.88.
 
 [Follow-up measurement with runtime activation quantization and output error](dynamic-activation/)
 

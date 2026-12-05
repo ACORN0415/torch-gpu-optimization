@@ -19,7 +19,7 @@ Nsight Systems captured 32 Wiki-Vote Graph replays at width 64. Both layouts use
 for phase in 1 2 3; do
   for matrix in wiki-Vote.txt.gz email-Eu-core.txt.gz; do
     for width in 64 67; do
-      python sparse_row_softmax_bench.py --compare-workspace attention-compact32-above128 \
+      python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --compare-workspace attention-compact32-above128 \
         --value-dtype bf16 --value-width "$width" --phase "$phase" \
         --matrix "results/local/spmm-matrices/$matrix" \
         --out "results/local/attention-aligned-workspace/$matrix-v$width-$phase"

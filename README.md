@@ -4,6 +4,27 @@
 
 GPU kernel experiments and reproducible benchmarks for PyTorch and Triton. Current experiments cover fixed-size histograms, grouped matrix multiplication, and fused token gathering.
 
+
+## Repository layout
+
+The [source package](src/torch_gpu_optimization) groups kernels, benchmarks and checks by topic.
+
+| Directory | Contents |
+| --- | --- |
+| [`linear/`](src/torch_gpu_optimization/linear) | Linear, GEMV, Split-K, GELU, INT8 and CUTLASS comparisons |
+| [`grouped/`](src/torch_gpu_optimization/grouped) | Grouped GEMM kernels, schedules and the reference implementation |
+| [`moe/`](src/torch_gpu_optimization/moe) · [`granite/`](src/torch_gpu_optimization/granite) | MoE routing, combination, quantization and Granite model experiments |
+| [`sparse/`](src/torch_gpu_optimization/sparse) | SpMM, SDDMM, sparse attention and sparse weights |
+| [`normalization/`](src/torch_gpu_optimization/normalization) · [`probes/`](src/torch_gpu_optimization/probes) | RMSNorm, histogram, CUDA Graph and GPU probes |
+| [`results/`](results) | GPU measurements, profiles and experiment-specific reproduction scripts |
+
+Set the source path from the repository root before running the `python -m` commands. For an editable install, run `python -m pip install -e . --no-deps` in the environment you use for the benchmarks. Use the PyTorch and Triton versions specified by the experiment.
+
+```bash
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_suite --help
+```
+
 ## Fixed-size histogram
 
 A PyTorch and Triton experiment for counting integer labels on an NVIDIA GPU. `fixed_histogram` accepts a one-dimensional CUDA int64 tensor and 2 to 1,024 bins in powers of two. It ignores labels outside the range and returns an int64 tensor with the requested number of bins.
@@ -18,7 +39,7 @@ Tested on Linux with Python 3.10, PyTorch 2.14.1+cu126, and Triton 3.8.0.
 python3 -m venv .venv
 .venv/bin/python -m pip install 'torch==2.14.1' --index-url https://download.pytorch.org/whl/cu126
 bash run.sh results/local
-.venv/bin/python compile_targets.py
+.venv/bin/python -m torch_gpu_optimization.probes.compile_targets
 ```
 
 ## RTX 3080 results
@@ -55,12 +76,12 @@ These timings are medians of CUDA-event measurements across batches of graph rep
 Run the tests and benchmarks from the repository root with the environment above.
 
 ```bash
-.venv/bin/python grouped_mm_probe.py
-.venv/bin/python grouped_gemm_test.py
-.venv/bin/python experiments/claude_grouped_gemm/test_grouped_gemm.py
+.venv/bin/python -m torch_gpu_optimization.grouped.grouped_mm_probe
+.venv/bin/python -m torch_gpu_optimization.grouped.grouped_gemm_test
+.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
 mkdir -p results/local
-(cd results/local && ../../.venv/bin/python ../../grouped_gemm_bench.py)
-(cd results/local && ../../.venv/bin/python ../../grouped_gemm_graph_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.grouped.grouped_gemm_bench)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.grouped.grouped_gemm_graph_bench)
 ```
 
 [Design and research notes](GROUPED_GEMM_PLAN.md) · [Eager timings and peak memory](results/rtx3080/grouped-gemm.csv) · [Matched-tile graph timings](results/rtx3080/grouped-gemm-graph.csv)
@@ -72,19 +93,19 @@ Pass CUDA token IDs to the direct scheduler to read input activations inside the
 On the RTX 3080, for 16,384 shuffled assignments across 32 experts with skewed routing, time fell from **971.25 to 875.18 µs** and peak PyTorch allocation above the resident inputs fell from **76 to 44 MiB**. The eliminated input buffer was 16,384 × 1,024 FP16 elements. CUDA Graph replay produced the reference output after both token IDs and group offsets changed.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../grouped_gemm_gather_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.grouped.grouped_gemm_gather_bench)
 ```
 
 [Gather comparison CSV](results/rtx3080/grouped-gemm-gather.csv)
 
 ### Routed SwiGLU expert forward pass
 
-The [MoE prototype](moe_forward.py) accepts GPU top-k expert IDs and probabilities. It sorts assignments, builds the route metadata in one GPU kernel, gathers tokens inside the gate/up projection, applies SwiGLU, performs the down projection, and combines the weighted expert outputs with FP32 accumulation. Direct and mapped down-projection schedulers are selectable.
+The [MoE prototype](src/torch_gpu_optimization/moe/moe_forward.py) accepts GPU top-k expert IDs and probabilities. It sorts assignments, builds the route metadata in one GPU kernel, gathers tokens inside the gate/up projection, applies SwiGLU, performs the down projection, and combines the weighted expert outputs with FP32 accumulation. Direct and mapped down-projection schedulers are selectable.
 
 With routing preparation included, the 1,024-token, 8-expert, skewed top-4 case took **584.95 µs** using separate operations and **429.40 µs** with the fused 64×128 path. Peak PyTorch allocation above resident inputs fell from approximately **32 MiB to 24 MiB**. The baseline uses the same grouped GEMM kernel and PyTorch operations for preparation, token gathering, activation, and combination. The benchmark starts with top-k IDs and probabilities and runs on one RTX 3080. It does not include router logits or a vLLM run.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_forward_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_forward_bench)
 ```
 
 [MoE forward benchmark CSV](results/rtx3080/moe-forward.csv)
@@ -96,14 +117,14 @@ Set `fused_swiglu=True` to compute the pair of gate/up tiles and apply SwiGLU be
 At identical 64×128 tiles on the RTX 3080, this improved all 16 measured conditions by **1.02–1.54×** over the path with a separate SwiGLU kernel. In the 1,024-token skewed top-4 case with routing preparation, time fell from **409.43 to 381.26 µs** and peak allocation above resident inputs fell from about **24 to 12 MiB**. The Python API keeps the existing default and exposes the fused path explicitly.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_forward_bench.py --epilogue)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_forward_bench --epilogue)
 ```
 
 [Matched-tile epilogue results](results/rtx3080/moe-forward-epilogue.csv)
 
 ### vLLM comparison on RTX 3080
 
-The [comparison harness](moe_vllm_bench.py) calls vLLM 0.34.0's unquantized Triton `fused_experts` and this project's fused SwiGLU path with the same FP16 weights, inputs, and GPU top-k assignments. It checks both outputs against the separate-operations reference. Both implementations ran in the same Python 3.12, PyTorch 2.14.0+cu132, and Triton 3.8.0 environment. vLLM selected its default configurations because no RTX 3080-specific tuned profiles matched these shapes.
+The [comparison harness](src/torch_gpu_optimization/moe/moe_vllm_bench.py) calls vLLM 0.34.0's unquantized Triton `fused_experts` and this project's fused SwiGLU path with the same FP16 weights, inputs, and GPU top-k assignments. It checks both outputs against the separate-operations reference. Both implementations ran in the same Python 3.12, PyTorch 2.14.0+cu132, and Triton 3.8.0 environment. vLLM selected its default configurations because no RTX 3080-specific tuned profiles matched these shapes.
 
 | Tokens and routing | vLLM wall | Project wall | vLLM graph | Project graph | Peak bytes above resident inputs, vLLM / project |
 |---|---:|---:|---:|---:|---:|
@@ -123,7 +144,7 @@ Three fresh samples per size and distribution were evaluated with those settings
 
 ```bash
 # Use the isolated environment with vLLM 0.34.0.
-python /path/to/torch-gpu-optimization/moe_tile_tune.py
+python -m torch_gpu_optimization.moe.moe_tile_tune
 ```
 
 [Tile sweep](results/rtx3080/moe-tile-sweep.csv) · [Held-out validation](results/rtx3080/moe-tile-validation.csv)
@@ -135,7 +156,7 @@ Set `fused_combine=True` to multiply by each routing probability and accumulate 
 With 1,024 tokens, hidden size 1,024, intermediate size 256, and balanced top-8 routing, peak allocation above resident inputs fell from **20.06 to 8.13 MiB**. Median wall time changed from **459 to 471 µs**. Timing was workload-dependent, and the smallest cases stored less data with the ordered path. The FP16/BF16 reference, changed-routing CUDA Graph replay, and deterministic fallback checks passed.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_combine_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_combine_bench)
 ```
 
 [Three-run output-combination results](results/rtx3080/moe-combine.csv)
@@ -147,7 +168,7 @@ Set `route_kernel_sort=True` to fuse the stable expert sort, expert offsets, and
 On the RTX 3080, for 128 tokens and top-4 balanced routing, metadata preparation went from **147 to 67 µs** and expert forward from **375 to 277 µs**. CUDA Graph execution of the expert forward went from **84.66 to 60.95 µs**. These are medians across three runs with the same SwiGLU expert implementation. The option stays explicit.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_route_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_route_bench)
 ```
 
 [Small-batch routing results](results/rtx3080/moe-route.csv)
@@ -159,7 +180,7 @@ On the RTX 3080, for 128 tokens and top-4 balanced routing, metadata preparation
 In the 32-token, 32-expert, top-2 case, batched CUDA Graph measurements on RTX 3080 put router GPU time at **11.28 µs** for PyTorch `topk` plus softmax and **1.45 µs** for the fused router. Plain router calls took **63.49 and 65.49 µs**, respectively. In the matched expert forward, graph GPU time fell from **63.55 to 51.34 µs**. These are medians over three runs, with 16 calls packed into each measured graph replay. The test starts at router logits and does not include the projection that produces logits.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_router_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_router_bench)
 ```
 
 [Router benchmark](results/rtx3080/moe-router.csv)
@@ -171,7 +192,7 @@ In the 32-token, 32-expert, top-2 case, batched CUDA Graph measurements on RTX 3
 For 32 tokens and 32 experts on RTX 3080, wall time for projection and routing fell from **111.46 to 68.92 µs** versus a separate PyTorch matrix multiply plus the Triton top-k router. Whole-forward time fell from **405.88 to 350.46 µs**. At 256 tokens and 128 experts, router CUDA Graph time rose from **5.43 to 7.90 µs**, and whole-forward wall time was nearly unchanged. This is an optional small-batch path.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_linear_router_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_linear_router_bench)
 ```
 
 [Projection and top-k comparison](results/rtx3080/moe-linear-router.csv)
@@ -183,14 +204,14 @@ For 32 tokens and 32 experts on RTX 3080, wall time for projection and routing f
 On the RTX 3080, the 32-expert, 1,024-token case used **216 → 108.47 MiB** of resident expert weights, including scales. Its median forward time was **895.94 → 919.70 µs** over three runs. For 64 tokens, CUDA Graph time was **220.03 → 164.27 µs**, while ordinary wall time was similar. Across four synthetic inputs, relative output L2 error against FP16 was **1.23–1.37%**. These figures measure numerical error at the expert output. End-to-end model quality and comparisons against torchao or vLLM's INT8 kernels are outside this experiment.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_quantization_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_quantization_bench)
 ```
 
 [Weight residency, latency, and output error](results/rtx3080/moe-int8.csv)
 
 #### Matched vLLM INT8 comparison
 
-The [INT8 comparison harness](moe_int8_vllm_bench.py) supplies the same INT8 codes, FP32 per-channel scales, FP16 activations and top-k assignments to vLLM 0.34.0 Triton W8A16 and the project. Both run on the same Python 3.12 and PyTorch 2.14.0+cu132 environment. The vLLM runs used default configs because matching RTX 3080 tuning files were unavailable.
+The [INT8 comparison harness](src/torch_gpu_optimization/moe/moe_int8_vllm_bench.py) supplies the same INT8 codes, FP32 per-channel scales, FP16 activations and top-k assignments to vLLM 0.34.0 Triton W8A16 and the project. Both run on the same Python 3.12 and PyTorch 2.14.0+cu132 environment. The vLLM runs used default configs because matching RTX 3080 tuning files were unavailable.
 
 | Shape | Wall time vLLM / project | CUDA Graph GPU time vLLM / project | Peak temporary allocation vLLM / project |
 |---|---:|---:|---:|
@@ -204,7 +225,7 @@ Values are medians of three runs. The INT8 outputs had at most **0.042% relative
 
 #### RTX 3080 short-batch INT8 tile configuration
 
-The [INT8 tuning harness](moe_int8_tile_tune.py) selected a 16×128×64 tile for both projections using 64 tokens, 32 experts and both routing distributions. It then fixed the configuration for three samples per validation case, including held-out token counts of 32, 96, and 256. The expert dimensions were H=512 and F=1,024, and vLLM used default W8A16 settings on the same environment and weights.
+The [INT8 tuning harness](src/torch_gpu_optimization/moe/moe_int8_tile_tune.py) selected a 16×128×64 tile for both projections using 64 tokens, 32 experts and both routing distributions. It then fixed the configuration for three samples per validation case, including held-out token counts of 32, 96, and 256. The expert dimensions were H=512 and F=1,024, and vLLM used default W8A16 settings on the same environment and weights.
 
 ```python
 tile = dict(BLOCK_M=16, BLOCK_N=128, BLOCK_K=64, num_warps=4, num_stages=2, GROUP_M=1)
@@ -228,7 +249,7 @@ At 64 balanced tokens, CUDA Graph time was **166.66 µs** with the project defau
 These RTX 3080 timings are medians of three runs. Packed INT4 reduces storage, and the unpack/scale path increases latency in the tested large workload. Output error was measured on synthetic expert inputs. This is an experimental format, with the existing FP16 and INT8 paths retained.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_int4_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_int4_bench)
 ```
 
 [FP16, INT8 and INT4 measurements](results/rtx3080/moe-int4.csv)
@@ -238,7 +259,7 @@ These RTX 3080 timings are medians of three runs. Packed INT4 reduces storage, a
 Run the same commit and Python environment on both machines. This harness uses CPU-generated fixtures, fixed tile configurations, and three measurements per condition. It records the commit, GPU, driver, versions, and fixture hashes. Compare runs with matching hashes and software versions, and keep the output directories separate.
 
 ```bash
-.venv/bin/python -u moe_cross_gpu_bench.py --out results/local/cross-gpu
+.venv/bin/python -u -m torch_gpu_optimization.moe.moe_cross_gpu_bench --out results/local/cross-gpu
 ```
 
 The standard run compares the project kernels without vLLM. Use `--with-vllm` in a compatible vLLM environment on both devices to include its default W8A16 path. Compare wall and CUDA Graph timings independently.
@@ -259,7 +280,7 @@ The [RTX 3080 baseline](results/rtx3080/cross-gpu/) and [matched RTX 4090 run](r
 These are medians of three RTX 3080 runs. Smaller stripes trade GPU memory for extra launches. They are an explicit option. The default remains the full ordered reduction.
 
 ```bash
-(cd results/local && ../../.venv/bin/python ../../moe_chunked_combine_bench.py)
+(cd results/local && ../../.venv/bin/python -m torch_gpu_optimization.moe.moe_chunked_combine_bench)
 ```
 
 [Three-run RTX 3080 results](results/rtx3080/moe-chunked-combine.csv) · [RTX 4090 timings and workspace comparison](results/rtx4090/chunked-combine/README.md)
@@ -271,8 +292,8 @@ These are medians of three RTX 3080 runs. Smaller stripes trade GPU memory for e
 On RTX 3080, the selected path reduced median CUDA Graph time in all ten eligible held-out cases, compared with the default tile. The 128-token balanced case went from **186.83 to 104.01 µs** in CUDA Graph replay while wall time increased from **303.28 to 311.33 µs**. At 1,536 tokens it fell back to the default. The selection is opt-in because wall-time improvements were mixed. On RTX 4090, all ten eligible held-out cases also improved in CUDA Graph replay. At 128 balanced tokens, graph time fell from **73.28 to 37.85 µs** and wall time rose from **96.86 to 100.58 µs**. The 16-row tile still led at 257, 384, and 512 tokens in the explicit tile comparison. [RTX 4090 verification and cutoff measurements](results/rtx4090/tile-policy/README.md)
 
 ```bash
-.venv/bin/python -u moe_cross_gpu_bench.py --suite transition --out results/local/tile-transition
-.venv/bin/python -u moe_cross_gpu_bench.py --suite held-out --out results/local/tile-held-out
+.venv/bin/python -u -m torch_gpu_optimization.moe.moe_cross_gpu_bench --suite transition --out results/local/tile-transition
+.venv/bin/python -u -m torch_gpu_optimization.moe.moe_cross_gpu_bench --suite held-out --out results/local/tile-held-out
 ```
 
 [RTX 3080 transition data](results/rtx3080/tile-policy/transition/) · [Held-out validation](results/rtx3080/tile-policy/held-out/)
@@ -290,8 +311,8 @@ mkdir -p results/local
 .venv/bin/python -m pip install --target results/local/granite-deps \
   'transformers==5.20.0' 'tokenizers==0.23.3' 'huggingface-hub==2.5.0' \
   'pyarrow==25.0.0' 'safetensors==0.8.0'
-export PYTHONPATH="$PWD/results/local/granite-deps"
-HF_HUB_DISABLE_XET=1 .venv/bin/python granite_prepare.py results/local/granite-input
+export PYTHONPATH="$PWD/results/local/granite-deps:$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+HF_HUB_DISABLE_XET=1 .venv/bin/python -m torch_gpu_optimization.granite.granite_prepare results/local/granite-input
 bash granite_validate.sh results/local/granite-input results/local/granite-validation
 ```
 

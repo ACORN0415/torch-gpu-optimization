@@ -15,11 +15,11 @@ The CSVs record per-layout storage and the median of nine interleaved batches of
 
 ```sh
 for seed in 1 2 3; do
-  python linear_gemm_pack_bench.py --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.linear_gemm_pack_bench --seed "$seed" --out "seed-$seed.csv"
 done
 for mode in cached-both copy-input pack-weight; do
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$mode" python linear_gemm_pack_bench.py --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.linear.linear_gemm_pack_bench --profile "$mode"
 done
 ```
 

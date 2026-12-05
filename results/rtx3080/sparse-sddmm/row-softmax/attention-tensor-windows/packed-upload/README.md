@@ -22,7 +22,7 @@ Both options are explicit. Blocking separate copies remain the default.
 ```bash
 for phase in 1 2 3; do
   for matrix in bcsstk17 cage12; do
-    PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/packed-upload/bench.py \
+    PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/packed-upload/bench.py \
       --matrix "results/local/spmm-matrices/$matrix.tar.gz" --phase "$phase" \
       --out "results/local/attention-packed-upload-queued/$matrix-$phase"
   done

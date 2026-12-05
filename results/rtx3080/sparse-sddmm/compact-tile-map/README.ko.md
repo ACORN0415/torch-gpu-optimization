@@ -13,14 +13,14 @@
 ```sh
 for size in 1024 4096 8192; do
   for seed in 1 2 3; do
-    python sparse_sddmm_reuse_bench.py --compact-maps --size "$size" --seed "$seed" \
+    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reuse_bench --compact-maps --size "$size" --seed "$seed" \
       --patterns band partial-tiles mixed key-rectangle --out "$size-$seed.csv"
   done
 done
 for pattern in band partial-tiles; do
   for mode in quad compact-quad; do
     nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-      -o "$pattern-$mode" python sparse_sddmm_reuse_bench.py --profile "$mode" --profile-pattern "$pattern"
+      -o "$pattern-$mode" python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reuse_bench --profile "$mode" --profile-pattern "$pattern"
   done
 done
 ```

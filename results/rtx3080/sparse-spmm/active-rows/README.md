@@ -22,7 +22,7 @@ Use the input archives and sources listed in the [public matrix study](../row-lo
 ```sh
 for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
   for phase in 1 2 3; do
-    python sparse_spmm_locality_bench.py --matrix "$matrix" --compact --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_locality_bench --matrix "$matrix" --compact --phase "$phase" \
       --out "results/local/spmm-compact/$matrix-$phase"
   done
 done

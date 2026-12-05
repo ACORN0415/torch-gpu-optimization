@@ -37,7 +37,7 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, CUDA compiler 12.6.
 
 ```bash
 for seed in 1 2 3; do
-  OMP_NUM_THREADS=2 python cutlass_linear_compare_bench.py --deep-k-narrow \
+  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.cutlass_linear_compare_bench --deep-k-narrow \
     --library /tmp/cutlass-linear.so --seed "$seed" --out "/tmp/narrow-seed-$seed.csv"
 done
 ```

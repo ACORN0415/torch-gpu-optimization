@@ -1,9 +1,9 @@
 import torch
 
-from sparse_sddmm_hybrid import make_hybrid_plan, sampled_dot_hybrid
-from sparse_sddmm_panel_bench import TAIL_GEOMETRIES
-from sparse_sddmm_reorder_bench import reference
-from sparse_weight_residual_tune import capture
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_hybrid import make_hybrid_plan, sampled_dot_hybrid
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_panel_bench import TAIL_GEOMETRIES
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench import reference
+from torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune import capture
 
 
 @torch.inference_mode()

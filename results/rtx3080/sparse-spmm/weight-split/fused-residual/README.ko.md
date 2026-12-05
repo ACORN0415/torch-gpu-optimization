@@ -9,16 +9,16 @@ Triton 잔차 커널은 행 하나와 최대 32개의 RHS 열에 대해 FP32로 
 세 시드, 작업 부하, CUDA Graph 측정 방법, 가중치 및 할당자 메모리 정의는 [상위 실험](../README.ko.md)과 같습니다. 두 융합 열 표현의 결과가 정확히 일치하는지 확인하고, 각 결과를 FP64에서 FP16으로 반올림한 같은 기준값과 비교합니다. 별도 테스트는 부호 없는 16비트 인덱스의 최댓값, 빈 타일과 꼬리 타일, stride가 있는 피연산자, 입력 갱신 후 Graph 재생을 검사합니다. 소스 커밋은 `2130395`입니다.
 
 ```sh
-python sparse_weight_residual_test.py
+python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_test
 for size in 1024 4096; do
   for seed in 1 2 3; do
-    python sparse_weight_split_bench.py --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.sparse_weight_split_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for method in split split-i32 split-u16; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop \
     --trace=cuda --sample=none -o "$method" \
-    python sparse_weight_split_bench.py --size 4096 --profile "$method"
+    python -m torch_gpu_optimization.sparse.weights.sparse_weight_split_bench --size 4096 --profile "$method"
   nsys stats --report cuda_gpu_kern_sum --format csv "$method.nsys-rep"
 done
 ```

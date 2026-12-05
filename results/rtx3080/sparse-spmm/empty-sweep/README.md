@@ -21,7 +21,7 @@ The largest Graph savings occur at 90% empty rows. At 25%, the small changes var
 
 ```sh
 for phase in 1 2 3; do
-  python sparse_spmm_locality_bench.py --empty-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_locality_bench --empty-sweep --phase "$phase" \
     --out "results/local/spmm-empty-sweep/run-$phase"
 done
 ```

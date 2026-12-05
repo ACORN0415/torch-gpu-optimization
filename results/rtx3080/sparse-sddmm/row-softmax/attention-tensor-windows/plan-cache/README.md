@@ -20,10 +20,10 @@ Nsight Systems captured 12 preparations per hybrid path. Both performed 72 host-
 The cache checks exercised concurrent threaded calls, input and option invalidation, and recovery from a modified array, bad metadata and a truncated file. The benchmark compares restored tensors exactly and checks both GPU outputs against packed SIMT. [Check log](check.log)
 
 ```bash
-PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/plan-cache/check.py
+PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/plan-cache/check.py
 out=results/local/attention-window-plan-cache-verified
 for phase in 1 2 3 4 5 6; do
-  PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/plan-cache/bench.py \
+  PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/plan-cache/bench.py \
     --matrix results/local/spmm-matrices/bcsstk17.tar.gz --cache-dir "$out/cache" \
     --phase "$phase" --out "$out/run-$phase"
 done

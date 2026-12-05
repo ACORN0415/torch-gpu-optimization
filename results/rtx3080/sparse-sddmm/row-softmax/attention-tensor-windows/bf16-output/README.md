@@ -29,18 +29,18 @@ In 32 mixed-mask Graph replays Nsight measured a single 15.67 µs median hybrid 
 ## Reproduce
 
 ```sh
-python -c 'import torch; from sparse_row_softmax_bench import check_attention_windows, check_attention_window_output; torch.manual_seed(812); check_attention_windows(); check_attention_window_output()'
+python -c 'import torch; from torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench import check_attention_windows, check_attention_window_output; torch.manual_seed(812); check_attention_windows(); check_attention_window_output()'
 for phase in 1 2 3; do
-  python sparse_row_softmax_bench.py --compare-output hybrid-window-one-w2 \
+  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --compare-output hybrid-window-one-w2 \
     --window-fixture mixed --value-dtype bf16 --value-width 67 --phase "$phase" --out "mixed-v67-$phase"
-  python sparse_row_softmax_bench.py --compare-output hybrid-window-attention \
+  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --compare-output hybrid-window-attention \
     --window-fixture clustered --value-dtype bf16 --value-width 64 --phase "$phase" --out "clustered-v64-$phase"
-  python sparse_row_softmax_bench.py --compare-output hybrid-window-one-w2 \
+  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --compare-output hybrid-window-one-w2 \
     --matrix /path/to/bcsstk17.tar.gz --window-key-tile 128 --window-adaptive-keys \
     --value-dtype bf16 --value-width 64 --phase "$phase" --out "bcsstk17-v64-$phase"
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --cuda-graph-trace=node \
-  --sample=none -o hybrid-direct python sparse_row_softmax_bench.py \
+  --sample=none -o hybrid-direct python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench \
   --compare-output hybrid-window-one-w2 --window-fixture mixed --value-dtype bf16 --value-width 67 \
   --phase 1 --profile-clock graph-gpu --profile direct-bf16-output --out profile-direct
 nsys stats --report cuda_gpu_kern_sum --format csv hybrid-direct.nsys-rep

@@ -17,7 +17,7 @@ Inputs and outputs passed the rounded FP64 reference checks. Separate CUDA check
 
 ```sh
 for phase in 1 2 3; do
-  python linear_splitk_bench.py --reuse-output --phase "$phase" \
+  python -m torch_gpu_optimization.linear.linear_splitk_bench --reuse-output --phase "$phase" \
     --out "results/local/linear-reuse-final/run-$phase"
 done
 ```

@@ -25,7 +25,7 @@ From the repository root, with the [benchmark environment](README.md#reproduce-t
 ```bash
 mkdir -p results/local
 cd results/local
-../../.venv/bin/python -u ../../moe_forward_bench.py --epilogue | tee moe-forward-epilogue.log
+../../.venv/bin/python -u -m torch_gpu_optimization.moe.moe_forward_bench --epilogue | tee moe-forward-epilogue.log
 ```
 
 Each completed case prints the configuration, median time in microseconds, and peak allocated bytes. The benchmark also writes `moe-forward-epilogue.csv`.

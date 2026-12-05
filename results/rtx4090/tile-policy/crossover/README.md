@@ -9,7 +9,7 @@ Run benchmark source commit `99f8de8b9cb5b1341733a535aa25a2fd73b1de32` with Pyth
 ```bash
 out=$(mktemp -d "${TMPDIR:-/tmp}/moe-tile-crossover.XXXXXXXX")
 for run in 1 2 3; do
-  .venv/bin/python -u moe_cross_gpu_bench.py --suite crossover --repeats 3 --out "$out/run-$run"
+  .venv/bin/python -u -m torch_gpu_optimization.moe.moe_cross_gpu_bench --suite crossover --repeats 3 --out "$out/run-$run"
 done
 printf '%s\n' "$out"
 ```

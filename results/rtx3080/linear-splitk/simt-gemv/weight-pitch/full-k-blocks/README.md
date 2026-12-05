@@ -21,8 +21,8 @@ Both methods matched the FP64-based reference within tolerance. Maximum absolute
 
 ```bash
 for phase in 1 2 3; do
-  python linear_gemv_pitched_bench.py --fast-bulk --phase "$phase" \
+  python -m torch_gpu_optimization.linear.linear_gemv_pitched_bench --fast-bulk --phase "$phase" \
     --out "results/local/gemv-fast-bulk/run-$phase"
 done
-PYTHONPATH=. python results/rtx3080/linear-splitk/simt-gemv/weight-pitch/full-k-blocks/check.py
+PYTHONPATH=src python results/rtx3080/linear-splitk/simt-gemv/weight-pitch/full-k-blocks/check.py
 ```

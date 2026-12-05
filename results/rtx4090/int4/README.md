@@ -48,5 +48,5 @@ for group in 64 32 128; do
     (cd "$target" && "$repo/.venv/bin/python" "$repo/moe_int4_bench.py" --group-size "$group")
   done
 done
-.venv/bin/python experiments/claude_grouped_gemm/test_grouped_gemm.py
+.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
 ```

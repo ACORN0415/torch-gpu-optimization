@@ -23,10 +23,10 @@
 
 ```sh
 for seed in 1 2 3; do
-  python linear_compact_splits_bench.py --balanced-sweep --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.linear_compact_splits_bench --balanced-sweep --seed "$seed" --out "seed-$seed.csv"
 done
 for mode in compact balanced; do
   nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-    -o "$mode" python linear_compact_splits_bench.py --profile "$mode" --profile-uneven
+    -o "$mode" python -m torch_gpu_optimization.linear.linear_compact_splits_bench --profile "$mode" --profile-uneven
 done
 ```

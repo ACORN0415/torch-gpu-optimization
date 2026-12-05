@@ -38,16 +38,16 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 export OMP_NUM_THREADS=2
 for seed in 1 2 3; do
   for width in 257 513; do
-    python sparse_sddmm_pitch_bench.py --matrix-dir /path/to/matrices \
+    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_pitch_bench --matrix-dir /path/to/matrices \
       --width "$width" --seed "$seed" --out "k$width-seed-$seed.csv"
   done
-  python sparse_sddmm_pitch_bench.py --matrix-dir /path/to/matrices \
+  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_pitch_bench --matrix-dir /path/to/matrices \
     --width 383 --holdout --seed "$seed" --out "k383-holdout-seed-$seed.csv"
 done
-PYTHONPATH=. python results/rtx3080/sparse-sddmm/panel-local-keys/feature-pitch/check.py
+PYTHONPATH=src python results/rtx3080/sparse-sddmm/panel-local-keys/feature-pitch/check.py
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o k513-case3-pitched-padded-e4-w1 \
-  python sparse_sddmm_pitch_bench.py --matrix-dir /path/to/matrices \
+  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_pitch_bench --matrix-dir /path/to/matrices \
     --width 513 --case 3 --profile pitched-padded-e4-w1
 nsys stats --report cuda_gpu_kern_sum --format csv k513-case3-pitched-padded-e4-w1.nsys-rep
 ```

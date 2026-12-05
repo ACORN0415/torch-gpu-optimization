@@ -19,7 +19,7 @@ All outputs passed comparison to an FP64 dot-plus-bias reference rounded to the 
 
 ```sh
 for phase in 1 2 3; do
-  python linear_prepared_bias_bench.py --phase "$phase" \
+  python -m torch_gpu_optimization.linear.linear_prepared_bias_bench --phase "$phase" \
     --out "results/local/linear-prepared-bias/run-$phase"
 done
 ```

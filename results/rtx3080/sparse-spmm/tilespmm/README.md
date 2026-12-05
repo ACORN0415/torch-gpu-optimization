@@ -33,10 +33,10 @@ The complete-product graph helper is applied to a separate working copy of the p
 ```sh
 git clone https://github.com/SuperScientificSoftwareLaboratory/TileSpMM.git /tmp/tilespmm
 git -C /tmp/tilespmm checkout 1985f7a89ba2b08b6ab5c10754be1ea7576743d7
-python tools/configure_tilespmm_benchmark.py /tmp/tilespmm
+python src/torch_gpu_optimization/sparse/spmm/configure_tilespmm_benchmark.py /tmp/tilespmm
 make -C /tmp/tilespmm -f pre/prepare.mk PREPARE_FROM_SCRIPT=1 DEVICE=0 CUDA_ARCH=86
 make -C /tmp/tilespmm fp16 CUDA_ARCH=86
-OMP_NUM_THREADS=2 python sparse_tilespmm_compare_bench.py \
+OMP_NUM_THREADS=2 python -m torch_gpu_optimization.sparse.spmm.sparse_tilespmm_compare_bench \
   --native /tmp/tilespmm/bin/tilespmm_fp16 --matrix /path/to/bcsstk17.tar.gz \
   --width 64 --phase 1 --out /tmp/bcsstk17-w64-1
 ```

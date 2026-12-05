@@ -5,8 +5,8 @@ import sys
 
 import torch
 
-from linear_deep_odd_bench import SHAPES
-from linear_splitk import prepare_deep_splitk
+from torch_gpu_optimization.linear.linear_deep_odd_bench import SHAPES
+from torch_gpu_optimization.linear.linear_splitk import prepare_deep_splitk
 
 
 @torch.inference_mode()

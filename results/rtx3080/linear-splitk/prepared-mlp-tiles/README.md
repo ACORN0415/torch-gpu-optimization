@@ -27,7 +27,7 @@ The best improvements for the three larger shapes were below 1%. The odd M=3, D=
 
 ```sh
 for phase in 1 2 3; do
-  python prepared_mlp_bench.py --residual --tile-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.linear.prepared_mlp_bench --residual --tile-sweep --phase "$phase" \
     --out "results/local/prepared-mlp-tiles/run-$phase"
 done
 ```

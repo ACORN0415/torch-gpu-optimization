@@ -32,13 +32,13 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, CUDA compiler 12.6.
 
 ```bash
 nvcc -std=c++17 -O3 -arch=sm_86 --expt-relaxed-constexpr -Xcompiler=-fPIC \
-  -shared -I/path/to/cutlass/include tools/cutlass_linear_compare.cu -o /tmp/cutlass-linear.so
+  -shared -I/path/to/cutlass/include src/torch_gpu_optimization/linear/native/cutlass_linear_compare.cu -o /tmp/cutlass-linear.so
 for seed in 1 2 3; do
-  OMP_NUM_THREADS=2 python cutlass_linear_compare_bench.py --deep-k \
+  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.cutlass_linear_compare_bench --deep-k \
     --library /tmp/cutlass-linear.so --seed "$seed" --out "/tmp/deep-k-seed-$seed.csv"
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
-  --sample=none -o /tmp/deep-k-profile python cutlass_linear_compare_bench.py --deep-k \
+  --sample=none -o /tmp/deep-k-profile python -m torch_gpu_optimization.linear.cutlass_linear_compare_bench --deep-k \
   --library /tmp/cutlass-linear.so --case 0 --profile triton-deep-split-128
 nsys stats --report cuda_gpu_kern_sum --format csv /tmp/deep-k-profile.nsys-rep
 ```

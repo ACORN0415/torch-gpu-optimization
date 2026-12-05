@@ -11,14 +11,14 @@ Focused tests compare rectangular, odd-sized operands and independently permuted
 ```sh
 for size in 1024 4096 8192; do
   for seed in 1 2 3; do
-    python sparse_sddmm_reuse_bench.py --columns --size "$size" --seed "$seed" \
+    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reuse_bench --columns --size "$size" --seed "$seed" \
       --patterns query-stripe key-stripe band uneven query-rectangle key-rectangle --out "$size-$seed.csv"
   done
 done
 for pattern in key-rectangle query-rectangle; do
   for mode in quad key-quad; do
     nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-      -o "$pattern-$mode" python sparse_sddmm_reuse_bench.py --profile "$mode" --profile-pattern "$pattern"
+      -o "$pattern-$mode" python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reuse_bench --profile "$mode" --profile-pattern "$pattern"
   done
 done
 ```

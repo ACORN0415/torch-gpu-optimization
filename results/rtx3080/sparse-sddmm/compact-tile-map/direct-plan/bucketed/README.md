@@ -9,15 +9,15 @@ The benchmark compares CPU construction with direct compact maps in both cases. 
 AMD Ryzen 5 5600, Python 3.10.12, NumPy 2.2.6, PyTorch 2.14.1+cu126. GPU verification uses RTX 3080, driver 610.88, and Nsight Systems 2025.5.2. Source commit `be3112c`.
 
 ```sh
-python sparse_sddmm_plan_bench.py --validate
+python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --validate
 for size in 4096 8192 16384; do
   for seed in 1 2 3; do
-    python sparse_sddmm_plan_bench.py --grouping --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --grouping --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for mode in sort bucket; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda --sample=none \
-    -o "$mode" python sparse_sddmm_plan_bench.py --profile "$mode"
+    -o "$mode" python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_plan_bench --profile "$mode"
 done
 ```
 

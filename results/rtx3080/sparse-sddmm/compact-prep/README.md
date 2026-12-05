@@ -22,6 +22,6 @@ The [CPU-only check](cpu-prep.csv) loaded the same cage12 offsets before timing 
 Reproduce the GPU-backed planner timing by running this command from both checkouts with the same matrix, Python environment and phases. The previous commit is `488e2bd` and the planner change is `52c9df6`.
 
 ```sh
-python sparse_sddmm_reorder_bench.py --compact-sweep --matrix cage12.tar.gz --phase 1 \
+python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --compact-sweep --matrix cage12.tar.gz --phase 1 \
   --out results/local/sddmm-compact-prep/cage12-1
 ```

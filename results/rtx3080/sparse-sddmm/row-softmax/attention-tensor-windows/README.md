@@ -21,13 +21,13 @@ The maximum hybrid absolute error against the FP64-based reference was 1.46e-5. 
 Nsight Systems captured 32 clustered phase-7 Graph replays. Each path used one kernel, with medians of 4.29 µs for the Tensor Core kernel and 12.47 µs for packed SIMT. Triton PTX for the Tensor Core kernel included `mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32`. [Kernel summaries](profile/)
 
 ```bash
-python -c 'import torch; from sparse_row_softmax_bench import check_attention_windows; torch.manual_seed(334); check_attention_windows()'
+python -c 'import torch; from torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench import check_attention_windows; torch.manual_seed(334); check_attention_windows()'
 for phase in 1 2 3; do
   for fixture in clustered mixed; do
-    python sparse_row_softmax_bench.py --window-fixture "$fixture" --value-dtype bf16 \
+    python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --window-fixture "$fixture" --value-dtype bf16 \
       --phase "$phase" --out "results/local/attention-tensor-windows-packed/$fixture-$phase"
   done
-  python sparse_row_softmax_bench.py --attention-windows --value-dtype bf16 \
+  python -m torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench --attention-windows --value-dtype bf16 \
     --matrix results/local/spmm-matrices/email-Eu-core.txt.gz --phase "$phase" \
     --out "results/local/attention-tensor-windows-packed/email-$phase"
 done

@@ -10,7 +10,7 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 
 ```sh
 for seed in 1 2 3; do
-  python linear_gemm_pitch_bench.py --full-k-sweep --seed "$seed" --out "seed-$seed.csv"
+  python -m torch_gpu_optimization.linear.linear_gemm_pitch_bench --full-k-sweep --seed "$seed" --out "seed-$seed.csv"
 done
 ```
 
@@ -18,7 +18,7 @@ For the profiles, run the following command with and without `--profile-full-k`.
 
 ```sh
 nsys profile --trace=cuda --sample=none --capture-range=cudaProfilerApi --capture-range-end=stop \
-  -o full python linear_gemm_pitch_bench.py --profile both --profile-tile-k 32 --profile-full-k
+  -o full python -m torch_gpu_optimization.linear.linear_gemm_pitch_bench --profile both --profile-tile-k 32 --profile-full-k
 ```
 
 ## Results

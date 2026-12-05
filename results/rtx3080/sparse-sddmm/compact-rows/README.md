@@ -19,10 +19,10 @@ BF16 outputs passed against an FP64 reference for each timed case. GPU edge chec
 
 ```sh
 for phase in 1 2 3; do
-  python sparse_sddmm_reorder_bench.py --compact-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --compact-sweep --phase "$phase" \
     --out "results/local/sddmm-compact-rows/synthetic-$phase"
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
-    python sparse_sddmm_reorder_bench.py --compact-sweep --matrix "$matrix" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --compact-sweep --matrix "$matrix" --phase "$phase" \
       --out "results/local/sddmm-compact-rows/$matrix-$phase"
   done
 done

@@ -32,13 +32,13 @@ Over 32 eager calls at M=129, Nsight Systems measured producer and reducer kerne
 Build the native library using the [CUTLASS comparison commands](../README.md#reproduce).
 
 ```sh
-python -c 'from linear_splitk_bench import check_stream_edges; check_stream_edges()'
+python -c 'from torch_gpu_optimization.linear.linear_splitk_bench import check_stream_edges; check_stream_edges()'
 for seed in 1 2 3; do
-  python cutlass_linear_compare_bench.py --stream-tiles --library /tmp/cutlass-linear.so \
+  python -m torch_gpu_optimization.linear.cutlass_linear_compare_bench --stream-tiles --library /tmp/cutlass-linear.so \
     --seed "$seed" --out "/tmp/stream-tiles-$seed.csv"
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
-  --sample=none -o /tmp/stream-tiles-profile python cutlass_linear_compare_bench.py \
+  --sample=none -o /tmp/stream-tiles-profile python -m torch_gpu_optimization.linear.cutlass_linear_compare_bench \
   --stream-tiles --library /tmp/cutlass-linear.so --case 1 --profile triton-streamk-64x3
 nsys stats --report cuda_gpu_kern_sum --format csv /tmp/stream-tiles-profile.nsys-rep
 ```

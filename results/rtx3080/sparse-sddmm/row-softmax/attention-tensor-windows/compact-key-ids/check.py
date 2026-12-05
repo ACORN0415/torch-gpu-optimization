@@ -1,6 +1,6 @@
 import torch
-from sparse_attention_hybrid import make_attention_window_plan, sampled_csr_attention_hybrid
-from sparse_row_softmax_bench import expected_probabilities
+from torch_gpu_optimization.sparse.attention.sparse_attention_hybrid import make_attention_window_plan, sampled_csr_attention_hybrid
+from torch_gpu_optimization.sparse.attention.sparse_row_softmax_bench import expected_probabilities
 
 torch.manual_seed(1318)
 with torch.inference_mode():

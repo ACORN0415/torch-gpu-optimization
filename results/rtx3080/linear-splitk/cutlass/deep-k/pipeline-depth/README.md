@@ -5,7 +5,7 @@
 On RTX 3080, two producer pipeline stages were fastest in all 14 pooled FP16/BF16 comparisons with odd K. The gains over the backend default ranged from 0.6–2.8%. All 12 aligned-K comparisons favored the default over two stages, with regressions of 3.5–10.4%. The depth is now an explicit `stages` parameter of `prepare_deep_splitk`. Omission keeps the existing backend default of three stages.
 
 ```python
-from linear_splitk import prepare_deep_splitk
+from torch_gpu_optimization.linear.linear_splitk import prepare_deep_splitk
 
 run = prepare_deep_splitk(activation, weight, stages=2)
 output = run()
@@ -41,15 +41,15 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 ```bash
 for dtype in fp16 bf16; do
   for seed in 1 2 3; do
-    OMP_NUM_THREADS=2 python linear_deep_warp_bench.py --stage-sweep --dtype "$dtype" \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_deep_warp_bench --stage-sweep --dtype "$dtype" \
       --seed "$seed" --out "$dtype-seed-$seed.csv"
-    OMP_NUM_THREADS=2 python linear_deep_warp_bench.py --stage-sweep --stage-holdout \
+    OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_deep_warp_bench --stage-sweep --stage-holdout \
       --dtype "$dtype" --seed "$seed" --out "$dtype-holdout-$seed.csv"
   done
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
   --cuda-graph-trace=node --sample=none -o stage-profile \
-  python linear_deep_warp_bench.py --stage-holdout --case 1 --profile-stage 2
+  python -m torch_gpu_optimization.linear.linear_deep_warp_bench --stage-holdout --case 1 --profile-stage 2
 ```
 
 FP16 [first sweep](fp16-seed-1.csv) · [paired input sample](fp16-holdout-1.csv)

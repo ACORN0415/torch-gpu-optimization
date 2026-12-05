@@ -20,7 +20,7 @@ All timed methods passed against PyTorch CSR at absolute and relative tolerances
 ```sh
 for dimension in 1024 4096 8192; do
   for phase in 1 2 3; do
-    python sparse_spmm_bench.py --sweep-row-tiles --dimension "$dimension" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_bench --sweep-row-tiles --dimension "$dimension" --phase "$phase" \
       --out "results/local/spmm-row-tiles/$dimension-$phase"
   done
 done

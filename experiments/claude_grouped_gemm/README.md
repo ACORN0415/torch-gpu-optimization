@@ -10,19 +10,20 @@ Files:
 ## Run (coordinator, sequentially)
 
 ```bash
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 cd experiments/claude_grouped_gemm
-../../.venv/bin/python test_grouped_gemm.py
-../../.venv/bin/python bench_grouped_gemm.py --quick --csv quick.csv
-../../.venv/bin/python bench_grouped_gemm.py --csv full.csv          # larger sweep
-../../.venv/bin/python bench_grouped_gemm.py --cold --csv cold.csv   # working set > L2
+../../.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
+../../.venv/bin/python -m torch_gpu_optimization.grouped.reference.bench_grouped_gemm --quick --csv quick.csv
+../../.venv/bin/python -m torch_gpu_optimization.grouped.reference.bench_grouped_gemm --csv full.csv          # larger sweep
+../../.venv/bin/python -m torch_gpu_optimization.grouped.reference.bench_grouped_gemm --cold --csv cold.csv   # working set > L2
 ```
 
 CPU-only logic check, already passed with no GPU. The first command installs numpy, which the Triton interpreter needs, in a local folder. The shared venv is not modified.
 
 ```bash
 ../../.venv/bin/python -m pip install --target .interp-deps numpy
-CUDA_VISIBLE_DEVICES= TRITON_INTERPRET=1 PYTHONPATH=.interp-deps \
-  ../../.venv/bin/python test_grouped_gemm.py
+CUDA_VISIBLE_DEVICES= TRITON_INTERPRET=1 PYTHONPATH=".interp-deps:$PYTHONPATH" \
+  ../../.venv/bin/python -m torch_gpu_optimization.grouped.reference.test_grouped_gemm
 ```
 
 Interpreter result: all 34 FP16 cases passed for `direct`, `mapped-gpu` and `mapped-cpu`. The cases cover E of 8, 16 and 64, balanced, skewed and half-empty routing, and empty experts in the first, middle and last positions. They also cover all-empty routing, odd M, N and K, tile boundaries, `offs[-1] < M` with uncovered rows checked as untouched, and both B layouts. The GPU-built and CPU-built tile maps matched exactly. BF16 and graph replay were skipped because the interpreter computes BF16 `tl.dot` incorrectly: a 16×16 probe with FP16 is correct, and BF16 copies are correct. Both of those checks need the GPU.

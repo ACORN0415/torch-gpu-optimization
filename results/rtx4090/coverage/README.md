@@ -39,7 +39,7 @@ Use the existing repository harnesses and [pinned Granite setup](../../../README
 
 ```bash
 git clone --depth 1 --branch v0.34.0 https://github.com/vllm-project/vllm.git /tmp/vllm-v0340
-CUDA_HOME=/usr/local/cuda TORCH_CUDA_ARCH_LIST=8.9 .venv/bin/python moe_vllm_combine_bench.py \
+CUDA_HOME=/usr/local/cuda TORCH_CUDA_ARCH_LIST=8.9 .venv/bin/python -m torch_gpu_optimization.moe.moe_vllm_combine_bench \
     --vllm-source /tmp/vllm-v0340 --out results/local/vllm-combine
 ```
 

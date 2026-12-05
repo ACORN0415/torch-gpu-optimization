@@ -22,7 +22,7 @@ The [public matrix study](../row-locality/public-matrices/) identifies both inpu
 ```sh
 for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
   for phase in 1 2 3; do
-    python sparse_spmm_locality_bench.py --matrix "$matrix" --compact --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_locality_bench --matrix "$matrix" --compact --phase "$phase" \
       --out "results/local/spmm-selective/$matrix-$phase"
   done
 done

@@ -50,10 +50,10 @@ No hybrid configuration with a nonempty Tensor Core assignment beat direct SIMT 
 
 ```sh
 for phase in 1 2 3; do
-  python sparse_sddmm_reorder_bench.py --density-sweep --phase "$phase" \
+  python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --density-sweep --phase "$phase" \
     --out "results/local/sddmm-density/synthetic-$phase"
   for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
-    python sparse_sddmm_reorder_bench.py --density-sweep --matrix "$matrix" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.sddmm.sparse_sddmm_reorder_bench --density-sweep --matrix "$matrix" --phase "$phase" \
       --out "results/local/sddmm-density/$matrix-$phase"
   done
 done

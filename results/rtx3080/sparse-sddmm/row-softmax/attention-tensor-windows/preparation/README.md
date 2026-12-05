@@ -13,6 +13,6 @@ These are CPU plan creation medians in ms from five paired repetitions in one pr
 Additional results for a minimum of 256 edges are in the [CPU log](cpu.log). Exact comparisons covered all six cases at both thresholds and empty and partial synthetic rows. The CUDA Graph replay check passed with all three adaptive key groups in the same plan. The optimization changes CPU preparation, and the resulting GPU kernel and logical payload are identical. [Replay log](replay.log)
 
 ```bash
-PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/preparation/benchmark.py
-PYTHONPATH=. python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/variable-key-tiles/check.py
+PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/preparation/benchmark.py
+PYTHONPATH=src python results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/variable-key-tiles/check.py
 ```

@@ -37,10 +37,10 @@ The original prototype was subsequently checked on [RTX 3080](../../rtx3080/gran
 Use the [pinned Granite model and dependency setup](../../../README.md#real-granite-moe-checkpoint-validation). With that setup's `PYTHONPATH` active, run:
 
 ```bash
-.venv/bin/python granite_decode_gemv_test.py
-.venv/bin/python granite_gemv_probe.py --out results/local/granite-gemv/projection.csv
+.venv/bin/python -m torch_gpu_optimization.granite.granite_decode_gemv_test
+.venv/bin/python -m torch_gpu_optimization.granite.granite_gemv_probe --out results/local/granite-gemv/projection.csv
 for run in 1 2 3; do
-  .venv/bin/python -u granite_decode_bench.py \
+  .venv/bin/python -u -m torch_gpu_optimization.granite.granite_decode_bench \
     --model results/local/granite-input/model \
     --corpus results/local/granite-input/wikitext-2-raw-v1/test-00000-of-00001.parquet \
     --out "results/local/granite-gemv/run-$run" --gemv --profile

@@ -17,4 +17,4 @@ At M=512, bias-free BF16 relative L2 error on dispersed outliers was 8.31% for r
 
 Fully grouped weight scales occupy 1.90 MiB. Rowwise weight scales occupy 0.053 MiB. Both INT8 weight tensors occupy 60.75 MiB before scales. The grouped-activation variants have the same 15.82 MiB per-call eager incremental peak tracked by the PyTorch allocator, separate from resident weights.
 
-Run a phase with `.venv/bin/python linear_int8_block_bench.py --phase 1 --out results/local/activation-group/run-1`.
+Run a phase with `.venv/bin/python -m torch_gpu_optimization.linear.linear_int8_block_bench --phase 1 --out results/local/activation-group/run-1`.

@@ -20,7 +20,7 @@ curl -fLO https://sparse.tamu.edu/MM/vanHeukelum/cage12.tar.gz
 curl -fLO https://snap.stanford.edu/data/p2p-Gnutella31.txt.gz
 for matrix in cage12.tar.gz p2p-Gnutella31.txt.gz; do
   for phase in 1 2 3; do
-    python sparse_spmm_locality_bench.py --matrix "$matrix" --phase "$phase" \
+    python -m torch_gpu_optimization.sparse.spmm.sparse_spmm_locality_bench --matrix "$matrix" --phase "$phase" \
       --out "results/local/spmm-matrices/$matrix-$phase"
   done
 done

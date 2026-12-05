@@ -9,16 +9,16 @@ The benchmark compares the PyTorch split, fused int32, and fused uint16 using th
 The three seeds, workload, CUDA Graph methodology, and weight and allocator memory definitions match the [parent experiment](../). The benchmark asserts exact agreement between the fused column representations and checks each result against the same FP64 reference rounded to FP16. The focused test covers the highest unsigned 16-bit index, empty and tail tiles, strided operands, and graph replay with updated input. Source commit `2130395`.
 
 ```sh
-python sparse_weight_residual_test.py
+python -m torch_gpu_optimization.sparse.weights.sparse_weight_residual_test
 for size in 1024 4096; do
   for seed in 1 2 3; do
-    python sparse_weight_split_bench.py --size "$size" --seed "$seed" --out "$size-$seed.csv"
+    python -m torch_gpu_optimization.sparse.weights.sparse_weight_split_bench --size "$size" --seed "$seed" --out "$size-$seed.csv"
   done
 done
 for method in split split-i32 split-u16; do
   nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop \
     --trace=cuda --sample=none -o "$method" \
-    python sparse_weight_split_bench.py --size 4096 --profile "$method"
+    python -m torch_gpu_optimization.sparse.weights.sparse_weight_split_bench --size 4096 --profile "$method"
   nsys stats --report cuda_gpu_kern_sum --format csv "$method.nsys-rep"
 done
 ```

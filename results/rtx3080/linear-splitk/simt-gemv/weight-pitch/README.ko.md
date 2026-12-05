@@ -23,7 +23,7 @@ FP16 패킹은 할당과 GPU 동기화를 포함해 513×8209에서 약 85 µs, 
 
 ```bash
 for phase in 1 2 3; do
-  python linear_gemv_pitched_bench.py --phase "$phase" \
+  python -m torch_gpu_optimization.linear.linear_gemv_pitched_bench --phase "$phase" \
     --out "results/local/simt-gemv-pitch/run-$phase"
 done
 ```

@@ -25,7 +25,7 @@
 ```bash
 mkdir -p results/local
 cd results/local
-../../.venv/bin/python -u ../../moe_forward_bench.py --epilogue | tee moe-forward-epilogue.log
+../../.venv/bin/python -u -m torch_gpu_optimization.moe.moe_forward_bench --epilogue | tee moe-forward-epilogue.log
 ```
 
 각 조건이 끝날 때 입력 설정, 시간 중앙값(µs), 피크 할당량(바이트)이 터미널에 표시됩니다. 전체 결과는 `moe-forward-epilogue.csv`에도 저장됩니다.

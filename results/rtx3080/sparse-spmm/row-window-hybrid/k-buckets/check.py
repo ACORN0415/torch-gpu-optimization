@@ -1,9 +1,9 @@
 import torch
 
-from sparse_spmm_balance import make_spmm_work_order
-from sparse_spmm_hybrid import (bucket_spmm_tile_k, group_empty_spmm_rows, hybrid_spmm, make_spmm_tiles,
+from torch_gpu_optimization.sparse.spmm.sparse_spmm_balance import make_spmm_work_order
+from torch_gpu_optimization.sparse.spmm.sparse_spmm_hybrid import (bucket_spmm_tile_k, group_empty_spmm_rows, hybrid_spmm, make_spmm_tiles,
                                  pack_spmm_residual_rows, prepare_spmm_weights)
-from sparse_weight_residual_tune import capture
+from torch_gpu_optimization.sparse.weights.sparse_weight_residual_tune import capture
 
 
 def fixture():

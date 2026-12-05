@@ -5,7 +5,7 @@
 `prepare_deep_splitk` binds fixed weights, a reusable FP32 Split-K buffer, and an FP16/BF16 output. Preparation aligns the weight rows when needed. Each call reads the current activation and handles the final masked K tile separately. The activation can optionally be aligned with an in-call copy. For these shapes the fastest prepared path left activations in their original layout. The general Split-K API keeps its existing defaults.
 
 ```python
-from linear_splitk import prepare_deep_splitk
+from torch_gpu_optimization.linear.linear_splitk import prepare_deep_splitk
 
 run = prepare_deep_splitk(activation, weight, splits=32)
 output = run()
@@ -47,11 +47,11 @@ RTX 3080, driver 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, Nsight Systems 2025
 
 ```bash
 for seed in 1 2 3; do
-  OMP_NUM_THREADS=2 python linear_deep_odd_bench.py --seed "$seed" --out "seed-$seed.csv"
+  OMP_NUM_THREADS=2 python -m torch_gpu_optimization.linear.linear_deep_odd_bench --seed "$seed" --out "seed-$seed.csv"
 done
-PYTHONPATH=. OMP_NUM_THREADS=2 python results/rtx3080/linear-splitk/cutlass/deep-k/odd-packed/setup_cost.py > setup.csv
+PYTHONPATH=src OMP_NUM_THREADS=2 python results/rtx3080/linear-splitk/cutlass/deep-k/odd-packed/setup_cost.py > setup.csv
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
-  --sample=none -o odd-splitk python linear_deep_odd_bench.py --case 0 --profile prepared-weight-32
+  --sample=none -o odd-splitk python -m torch_gpu_optimization.linear.linear_deep_odd_bench --case 0 --profile prepared-weight-32
 ```
 
 [Seed 1](seed-1.csv) · [Seed 2](seed-2.csv) · [Seed 3](seed-3.csv) · [Preparation data](setup.csv)

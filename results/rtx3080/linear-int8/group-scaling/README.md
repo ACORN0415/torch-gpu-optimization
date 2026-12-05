@@ -16,7 +16,7 @@ The outlier variants amplify four channels by 32Ã—. Fixed amplifies channels 0â€
 
 The CSV gives eager per-call incremental peaks tracked by the PyTorch allocator. The same peak is recorded on each timing row; CUDA Graph pools and resident weights are separate. At the largest shape, group 128 requires 15.82 MiB incremental peak, compared with 15.75 MiB for rowwise INT8. Resident FP32 weight scales are 3.80, 1.90 and 0.95 MiB for group sizes 64, 128 and 256 respectively, and 0.053 MiB for rowwise INT8. Each INT8 weight tensor occupies 60.75 MiB before scales.
 
-Run another independent phase with `.venv/bin/python linear_int8_block_bench.py --phase 1 --out results/local/linear-int8-block/run-1`. These results cover synthetic single-layer inputs on one GPU.
+Run another independent phase with `.venv/bin/python -m torch_gpu_optimization.linear.linear_int8_block_bench --phase 1 --out results/local/linear-int8-block/run-1`. These results cover synthetic single-layer inputs on one GPU.
 
 [Group-128 tile sweep and packed weight-scale layout](tile-sweep/)
 

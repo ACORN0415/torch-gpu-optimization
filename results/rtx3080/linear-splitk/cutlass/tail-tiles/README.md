@@ -34,13 +34,13 @@ Nsight Systems recorded 32 eager calls at M=512. The grouped tail producer and r
 Build the native library using the [CUTLASS comparison commands](../README.md#reproduce).
 
 ```bash
-python -c 'from linear_splitk_bench import check_edges, check_tail_edges, check_stream_edges; check_edges(); check_tail_edges(); check_stream_edges()'
+python -c 'from torch_gpu_optimization.linear.linear_splitk_bench import check_edges, check_tail_edges, check_stream_edges; check_edges(); check_tail_edges(); check_stream_edges()'
 for seed in 1 2 3; do
-  python cutlass_linear_compare_bench.py --tail-tiles --library /tmp/cutlass-linear.so \
+  python -m torch_gpu_optimization.linear.cutlass_linear_compare_bench --tail-tiles --library /tmp/cutlass-linear.so \
     --seed "$seed" --out "/tmp/tail-tiles-$seed.csv"
 done
 nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cuda \
-  --sample=none -o /tmp/tail-tiles-profile python cutlass_linear_compare_bench.py \
+  --sample=none -o /tmp/tail-tiles-profile python -m torch_gpu_optimization.linear.cutlass_linear_compare_bench \
   --tail-tiles --library /tmp/cutlass-linear.so --case 1 --profile triton-tail-64x2
 nsys stats --report cuda_gpu_kern_sum --format csv /tmp/tail-tiles-profile.nsys-rep
 ```
