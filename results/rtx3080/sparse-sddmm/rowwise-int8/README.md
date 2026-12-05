@@ -54,3 +54,5 @@ done
 ```
 
 Nine shuffled rounds time 32 calls per CUDA Graph. Reference checks compare up to 8,192 CSR outputs per case to FP64 dot products of both original inputs and the exact INT8 codes times their row scales. All quantized tile choices agree on the full output. On graph replay, both inputs change magnitude, and the dynamic variants rebuild deliberately cleared code buffers and NaN scales. Real patterns use generated feature values, including a case with repeated outlier channels and zero rows. Storage figures are input payload and quantization workspace and exclude the shared CSR plan, output and allocator rounding.
+
+[Aligned feature rows and fused input preparation](feature-pitch/README.md)
