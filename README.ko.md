@@ -353,6 +353,8 @@ bash scripts/granite/validate_moe.sh results/local/granite-input results/local/g
 
 ## 희소 행렬 실험
 
+[RTX 4090 Split-K·희소 어텐션 후속 검증](results/rtx4090/splitk-attention-followup/README.ko.md)에서 CUTLASS와 Triton을 비교하고 BF16 직접 출력과 QK 타일을 측정했습니다.
+
 - [RTX 3080 FP32 CSR SpMM](results/rtx3080/sparse-spmm/README.ko.md)에서 행별 처리와 긴 행 분할을 PyTorch CUDA CSR과 비교했습니다.
 - [RTX 3080 FP32 SDDMM](results/rtx3080/sparse-sddmm/README.ko.md)에서 샘플 내적 융합, CSR 오프셋 직접 사용, 타일별 인덱스 방식의 속도와 메모리를 비교했습니다.
 
