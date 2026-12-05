@@ -11,27 +11,27 @@ def equal_bits(a, b):
     torch.testing.assert_close(a.view(torch.int32), b.view(torch.int32), atol=0, rtol=0)
 
 
-def verify_shape(m, n, k, dtype):
+def verify_shape(m, n, k, dtype, split_k):
     device = "cuda"
     a = torch.randn((m, k + 5), device=device).mul_(k**-0.5)[:, 2:k + 2]
     weight = torch.randn((n, k + 11), dtype=dtype, device=device)[:, 3:k + 3]
     reference = a.double() @ weight.double().T
     out = torch.empty((m, n), device=device)
-    run = prepare_linear_ieee(a, weight, split_k=128, out=out)
+    run = prepare_linear_ieee(a, weight, split_k=split_k, out=out)
     assert run() is out
     torch.testing.assert_close(out.double(), reference, atol=4e-5, rtol=3e-5)
-    equal_bits(out, linear_ieee(a, weight.float(), split_k=128))
-    equal_bits(out[:1], linear_ieee(a[:1], weight, split_k=128))
+    equal_bits(out, linear_ieee(a, weight.float(), split_k=split_k))
+    equal_bits(out[:1], linear_ieee(a[:1], weight, split_k=split_k))
     packed = pack_linear_ieee_weight(weight)
-    equal_bits(out, linear_ieee(a, packed, split_k=128))
-    equal_bits(out, linear_ieee(a, pack_linear_ieee_weight(weight.float()), split_k=128))
-    equal_bits(out[:1], linear_ieee(a[:1], packed, split_k=128))
+    equal_bits(out, linear_ieee(a, packed, split_k=split_k))
+    equal_bits(out, linear_ieee(a, pack_linear_ieee_weight(weight.float()), split_k=split_k))
+    equal_bits(out[:1], linear_ieee(a[:1], packed, split_k=split_k))
     pitched = weight.new_empty((k, n + 3))[:, 1:n + 1].mT.copy_(weight)
-    equal_bits(out, linear_ieee(a, pitched, split_k=128))
+    equal_bits(out, linear_ieee(a, pitched, split_k=split_k))
 
     torch.cuda.synchronize()
     packed_out = torch.empty_like(out)
-    run_packed = prepare_linear_ieee(a, packed, split_k=128, out=packed_out)
+    run_packed = prepare_linear_ieee(a, packed, split_k=split_k, out=packed_out)
     run_packed()
     torch.cuda.synchronize()
     graph = torch.cuda.CUDAGraph()
@@ -44,7 +44,7 @@ def verify_shape(m, n, k, dtype):
     out.fill_(float("nan"))
     graph.replay()
     torch.testing.assert_close(out.double(), -reference, atol=4e-5, rtol=3e-5)
-    equal_bits(out, linear_ieee(a, weight.float(), split_k=128))
+    equal_bits(out, linear_ieee(a, weight.float(), split_k=split_k))
     equal_bits(out, packed_out)
 
 
@@ -83,11 +83,14 @@ def check_edges():
 @torch.inference_mode()
 def main():
     torch.manual_seed(12)
-    shapes = ((1, 33, 31), (4, 129, 513), (2, 4096, 4096), (9, 257, 639), (32, 512, 1025))
+    shapes = (
+        (1, 33, 31), (4, 129, 513), (2, 4096, 4096), (9, 257, 639),
+        (32, 512, 1025), (8, 4096, 2048), (9, 1024, 1040), (4, 2049, 2051),
+    )
     for (m, n, k), dtype in product(shapes, (torch.float16, torch.bfloat16)):
-        verify_shape(m, n, k, dtype)
+        verify_shape(m, n, k, dtype, 512 if n >= 1024 else 128)
     check_edges()
-    print("Ten packed and row-major replay cases, flattened grids, and empty, signed-zero and negative views passed")
+    print("Sixteen packed and row-major replay cases, flattened grids, and empty, signed-zero and negative views passed")
 
 
 if __name__ == "__main__":
