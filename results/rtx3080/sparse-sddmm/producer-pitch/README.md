@@ -62,3 +62,5 @@ done
 ```
 
 The recorded feature bytes include row padding. Copy-to-pitch also records the backing storage of its aligned staging pair. The incremental peak is measured with PyTorch's allocator after warmup and excludes common buffers, library allocations outside that allocator and CUDA Graph pools. Each layout uses the features it actually produced as the FP64 SDDMM reference, and the CSV separately records differences from the contiguous producer. After changing both inputs, the benchmark computes fresh reference values, poisons all feature and output buffers and replays the graph. [Environment and input hashes](environment.txt)
+
+[Batched and packed Q/K projections](qk-projection/README.md)
