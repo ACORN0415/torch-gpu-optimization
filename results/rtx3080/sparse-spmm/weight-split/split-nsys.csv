@@ -1,0 +1,7 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+76.5,6124196,32,191381.1,191349.0,190997,192021,247.3,"void cusparse::csrmm_alg2_kernel<cusparse::CsrMMPolicy<int, cusparse::ReducedPrec<__half>, cusparse::ReducedPrec<__half>, cusparse::ReducedPrec<__half>, float>, (bool)0, (bool)0, (bool)0, int, int, int, int, cusparse::ReducedPrec<__half>, cusparse::ReducedPrec<__half>, cusparse::ReducedPrec<__half>, float>(T5, T5, T6, T5, int, int, cusparse::KernelCoeffs<T12>, int, int, const T5 *, const T8 *, const T7 *, const T9 *, long, const T10 *, T5, long, T11 *, T5, long)"
+19.1,1533096,32,47909.3,47845.0,46437,51302,1096.5,sm86_xmma_sparse_gemm_f16f16_f16f32_f32_tt_t_tilesize128x64x64_stage2_warpsize2x2x1_sptensor16x8x32_execute_kernel_cusparse
+1.9,150449,32,4701.5,4704.0,4609,4769,36.7,"void cusparse::csrmm_alg2_partition_kernel<(int)128, int, int>(const T3 *, T2, T3, T3, int, T2 *)"
+1.0,79655,32,2489.2,2465.0,2432,2656,56.6,"void at::native::vectorized_elementwise_kernel<(int)4, at::native::CUDAFunctor_add<c10::Half>, std::array<char *, (unsigned long)3>, (bool)0>(int, T2, T3)"
+0.9,71879,32,2246.2,2240.0,2208,2304,20.6,"void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, (bool)1, long, float, cusparse::ReducedPrec<__half>>(T3, T3, T3, long, cusparse::KernelCoeff<T4>, T5 *)"
+0.6,50566,32,1580.2,1568.5,1568,1601,15.7,"void at::native::vectorized_elementwise_kernel<(int)4, at::native::FillFunctor<c10::Half>, std::array<char *, (unsigned long)1>, (bool)0>(int, T2, T3)"
