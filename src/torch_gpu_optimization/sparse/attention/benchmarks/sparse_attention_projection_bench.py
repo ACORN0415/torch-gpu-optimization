@@ -1,4 +1,4 @@
-"""Benchmark packed Q/K projection feeding CSR attention with and without copies."""
+"""Benchmark packed projection feeding CSR attention with and without copies."""
 
 import argparse
 import csv
@@ -23,6 +23,7 @@ from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tun
 
 
 MODES = ("separate", "packed-copy", "packed-direct")
+QKV_MODES = ("separate-qkv", "packed-qkv-copy", "packed-qkv-copy-v", "packed-qkv-direct")
 
 
 def mixed_fixture(size, window_keys=32):
@@ -58,14 +59,12 @@ def benchmark(plan, sample, width, value_width, seed, args, order_rng):
         return torch.randn(shape, device="cuda", dtype=torch.bfloat16, generator=generator)
 
     source = features(rows, args.reduction)
-    values = features(keys, value_width)
+    if not args.project_values:
+        values = features(keys, value_width)
     qw, kw = (features(args.reduction, width) * args.reduction ** -.5 for _ in range(2))
     packed = prepare_qk_projection(qw, kw, alignment=args.alignment)
-    projection_out = torch.empty((rows, 2 * packed.block_width), device="cuda", dtype=source.dtype)
-    project, (q_view, k_view) = bind_project_qk(source, packed, out=projection_out)
     q = torch.empty((rows, width), device="cuda", dtype=source.dtype)
     k = torch.empty_like(q)
-    packed_bytes = projection_out.untyped_storage().nbytes()
     copy_bytes = q.nbytes + k.nbytes
     selected, lengths, cols = sample
 
@@ -74,34 +73,90 @@ def benchmark(plan, sample, width, value_width, seed, args, order_rng):
         torch.mm(source, kw, out=k)
         return q, k
 
-    def copied():
-        project()
-        q.copy_(q_view)
-        k.copy_(k_view)
-        return q, k
+    if args.project_values:
+        vw = features(args.reduction, value_width) * args.reduction ** -.5
+        v = source.new_empty((keys, value_width))
+        qk_width = packed.weight.shape[1]
+        v_padded = (value_width + args.alignment - 1) // args.alignment * args.alignment
+        weights = packed.weight.new_zeros((args.reduction, qk_width + v_padded))
+        weights[:, :qk_width].copy_(packed.weight)
+        weights[:, qk_width:qk_width + value_width].copy_(vw)
+        projection_out = source.new_empty((rows, qk_width + v_padded))
+        q_view = projection_out[:, :width]
+        k_view = projection_out[:, packed.block_width:packed.block_width + width]
+        v_view = projection_out[:, qk_width:qk_width + value_width]
+        packed_bytes = projection_out.nbytes
+        copy_bytes += v.nbytes
 
-    producers = {"separate": separate, "packed-copy": copied, "packed-direct": project}
+        def separate_qkv():
+            separate()
+            torch.mm(source, vw, out=v)
+            return q, k, v
+
+        def packed_qkv():
+            torch.mm(source, weights, out=projection_out)
+            return q_view, k_view, v_view
+
+        def copied_qkv():
+            packed_qkv()
+            q.copy_(q_view)
+            k.copy_(k_view)
+            v.copy_(v_view)
+            return q, k, v
+
+        def copied_v():
+            packed_qkv()
+            v.copy_(v_view)
+            return q_view, k_view, v
+
+        def check_projection():
+            unpacked = separate_qkv()
+            packed_features = packed_qkv()
+            for expected_feature, feature in zip(unpacked, packed_features):
+                torch.testing.assert_close(feature.float(), expected_feature.float(), atol=0.02, rtol=0.01)
+
+        modes = QKV_MODES
+        producers = dict(zip(modes, (separate_qkv, copied_qkv, copied_v, packed_qkv)))
+        staging_bytes = {modes[1]: copy_bytes, modes[2]: v.nbytes}
+        check_projection()
+        projection_tensors = (q, k, v, projection_out)
+    else:
+        projection_out = source.new_empty((rows, 2 * packed.block_width))
+        project, (q_view, k_view) = bind_project_qk(source, packed, out=projection_out)
+        packed_bytes = projection_out.nbytes
+
+        def copied():
+            project()
+            q.copy_(q_view)
+            k.copy_(k_view)
+            return q, k
+
+        modes = MODES
+        producers = {name: (lambda producer=producer: (*producer(), values))
+                     for name, producer in zip(modes, (separate, copied, project))}
+        projection_tensors = (q, k, projection_out)
+        staging_bytes = {modes[1]: copy_bytes}
 
     def expected(producer):
-        query, key = producer()
-        return reference(query[selected], key, values, lengths, cols)[1]
+        query, key, val = producer()
+        return reference(query[selected], key, val, lengths, cols)[1]
 
     refs = {mode: expected(producer) for mode, producer in producers.items()}
     graphs, outputs, meta = {}, {}, {}
-    for mode, tile, mixed in product(MODES, args.qk_tiles, (False, True)):
+    for mode, tile, mixed in product(modes, args.qk_tiles, (False, True)):
         name = f"{mode}-k{tile}-{'mixed' if mixed else 'split'}"
         if args.profile and args.profile != name:
             continue
 
         def run(producer=producers[mode], qk_tile=tile, single_launch=mixed):
-            query, key = producer()
-            return sampled_csr_attention_hybrid(query, key, values, plan,
+            query, key, val = producer()
+            return sampled_csr_attention_hybrid(query, key, val, plan,
                                                  qk_tile=qk_tile, single_launch=single_launch)
 
         actual = run()
         assert torch.isfinite(actual).all().item()
         torch.testing.assert_close(actual[selected], refs[mode], atol=1e-4, rtol=5e-5)
-        relative, absolute = parity_error(actual[selected], refs["separate"].double())
+        relative, absolute = parity_error(actual[selected], refs[modes[0]].double())
         meta[name] = mode, tile, mixed, relative, absolute, peak_bytes(run)
         graphs[name], outputs[name] = capture(partial(repeat, run, 32))
     if args.profile:
@@ -111,10 +166,13 @@ def benchmark(plan, sample, width, value_width, seed, args, order_rng):
         return []
 
     source.mul_(-0.5)
-    values.mul_(0.5)
+    if args.project_values:
+        check_projection()
+    else:
+        values.mul_(0.5)
     replay_refs = {mode: expected(producer) for mode, producer in producers.items()}
     for name, graph in graphs.items():
-        for tensor in (q, k, projection_out, outputs[name]):
+        for tensor in (*projection_tensors, outputs[name]):
             tensor.fill_(float("nan"))
         graph.replay()
         assert torch.isfinite(outputs[name]).all().item()
@@ -133,8 +191,8 @@ def benchmark(plan, sample, width, value_width, seed, args, order_rng):
                             qk_tile=tile, single_launch_requested=mixed,
                             window_edges=plan.covered_edges, simt_edges=plan.remaining.numel(),
                             window_count=plan.starts.numel(), sample_rows=selected.numel(),
-                            feature_bytes=copy_bytes if mode == "separate" else packed_bytes,
-                            staging_bytes=copy_bytes if mode == "packed-copy" else 0,
+                            feature_bytes=copy_bytes if mode == modes[0] else packed_bytes,
+                            staging_bytes=staging_bytes.get(mode, 0),
                             incremental_peak_bytes=peak, nrmse_vs_separate=relative,
                             max_abs_vs_separate=absolute, graph_us=median(timings),
                             rounds_us=" ".join(f"{sample:.5f}" for sample in timings)))
@@ -150,6 +208,7 @@ def main():
     parser.add_argument("--value-widths", type=int, nargs="+", default=(64,))
     parser.add_argument("--seeds", type=int, nargs="+", default=(57, 83))
     parser.add_argument("--qk-tiles", type=int, choices=(16, 32, 64), nargs="+", default=(16, 32, 64))
+    parser.add_argument("--project-values", action="store_true", help="Project Q, K and V from the same input")
     parser.add_argument("--reduction", type=int, default=192)
     parser.add_argument("--alignment", type=int, choices=(16, 32), default=16)
     parser.add_argument("--minimum", type=int, default=128)
@@ -177,7 +236,7 @@ def main():
 
     for name, (offsets, cols, shape) in fixtures():
         if shape[0] != shape[1] or not cols.numel():
-            parser.error("shared Q/K input requires a nonempty square CSR mask")
+            parser.error("Shared projection input requires a nonempty square CSR mask")
         cpu = make_attention_window_plan(offsets, cols, shape, minimum=args.minimum,
                                          adaptive_keys=True, compact_keys=True)
         plan = cpu.to("cuda")

@@ -66,3 +66,5 @@ python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_
 [Direct pitched Q/K input for CSR attention](attention-pitched-qk/)
 
 [Online scheduling at the long-row CSR attention tile boundary](attention-long-schedule/) · [한국어](attention-long-schedule/README.ko.md)
+
+[Direct packed QKV projection into CSR attention](attention-packed-qkv/) · [한국어](attention-packed-qkv/README.ko.md)

@@ -1,4 +1,4 @@
-"""Check independent Q/K row pitches across CSR attention dispatch paths."""
+"""Check independent Q/K/V row pitches across CSR attention dispatch paths."""
 
 from functools import partial
 
@@ -39,11 +39,13 @@ def check_replay(fn, q, k, v, offsets, cols, *, logits=False):
     graph, output = capture(fn)
     q.mul_(-0.5)
     k.mul_(0.5)
+    v.mul_(0.5)
     output.fill_(float("nan"))
     graph.replay()
     torch.testing.assert_close(output, expected(), atol=4e-5, rtol=3e-5)
     q.mul_(-2)
     k.mul_(2)
+    v.mul_(2)
 
 
 @torch.inference_mode()
@@ -62,7 +64,7 @@ def main():
     for dtype in (torch.float16, torch.bfloat16, torch.float32):
         q = pitched(sizes[0], 79, 96, 3, dtype)
         k = pitched(sizes[1], 79, 112, 7, dtype)
-        values = torch.randn(sizes[1], 19, device="cuda", dtype=torch.bfloat16)
+        values = pitched(sizes[1], 19, 40, 5, torch.float32 if dtype == torch.float32 else torch.bfloat16)
         attention = partial(sampled_csr_attention, q, k, values, offsets, cols, plan)
         for options in ({}, {"block_qk": 16, "split_degree": 32},
                         {"rows_per_cta": 4, "block_qk": 16},
@@ -86,7 +88,7 @@ def main():
     cols_cpu = torch.cat((torch.arange(32, dtype=torch.int32).repeat(15), torch.tensor([0, 2, 31], dtype=torch.int32)))
     q = pitched(17, 33, 48, 2, torch.bfloat16)
     k = pitched(32, 33, 64, 3, torch.bfloat16)
-    values = torch.randn(32, 19, device="cuda", dtype=torch.bfloat16)
+    values = pitched(32, 19, 48, 9, torch.bfloat16)
     window = make_attention_window_plan(offsets_cpu, cols_cpu, (17, 32)).to("cuda")
     assert window.starts.numel() == 1 and window.remaining.numel() == 3
     for tile in (16, 32, 64):
@@ -112,7 +114,7 @@ def main():
     long_plan = long_cpu.to("cuda")
     long_q = pitched(18, 33, 48, 2, torch.bfloat16)
     long_k = pitched(513, 33, 64, 3, torch.bfloat16)
-    long_v = torch.randn(513, 19, device="cuda", dtype=torch.bfloat16)
+    long_v = pitched(513, 19, 64, 11, torch.bfloat16)
     for schedule in ("auto", "whole", "online"):
         for one_grid in (False, True):
             run = partial(sampled_csr_attention_hybrid, long_q, long_k, long_v, long_plan,
@@ -133,7 +135,10 @@ def main():
     wrong_device = window._replace(buckets=window.buckets._replace(row_ids=window.buckets.row_ids.cpu()))
     calls = [partial(sampled_csr_attention_hybrid, q, k, values, wrong_device, single_launch=True),
              partial(sampled_csr_attention_hybrid, q, k, values, window, remainder_schedule="invalid")]
-    for bad_q, bad_values in ((invalid_q, values), (q._neg_view(), values), (q, values._neg_view())):
+    invalid_v = torch.empty((19, 32), device="cuda", dtype=values.dtype).T
+    overlapping_v = values[:1].expand_as(values)
+    for bad_q, bad_values in ((invalid_q, values), (q._neg_view(), values), (q, values._neg_view()),
+                              (q, invalid_v), (q, overlapping_v)):
         calls.extend((partial(sampled_csr_attention_hybrid, bad_q, k, bad_values, window),
                       partial(sampled_csr_attention, bad_q, k, bad_values, offsets_cpu.cuda(), cols_cpu.cuda(), row_plan)))
     for run in calls:
@@ -142,7 +147,7 @@ def main():
         except ValueError:
             continue
         raise AssertionError("Incompatible attention input was accepted")
-    print("56 pitched attention and Graph cases passed, plus 8 invalid input checks")
+    print("56 pitched attention and Graph cases passed, plus 12 invalid input checks")
 
 
 if __name__ == "__main__":

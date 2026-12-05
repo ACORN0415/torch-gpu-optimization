@@ -156,9 +156,10 @@ def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: 
                       BV: tl.constexpr, KEYS: tl.constexpr, FIRST: tl.constexpr = 0,
                       KEY_BASE: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0,
                       QK: tl.constexpr = 32, Q_PITCH: tl.constexpr = None, K_PITCH: tl.constexpr = None,
-                      PEEL_QK: tl.constexpr = False):
+                      PEEL_QK: tl.constexpr = False, V_PITCH: tl.constexpr = None):
     q_pitch: tl.constexpr = D if Q_PITCH is None else Q_PITCH
     k_pitch: tl.constexpr = D if K_PITCH is None else K_PITCH
+    v_pitch: tl.constexpr = W if V_PITCH is None else V_PITCH
     tile = (tl.program_id(0) - PID_OFFSET).to(tl.int64)
     lane = tl.arange(0, 16)
     row = tl.load(starts + FIRST + tile).to(tl.int64) + lane
@@ -186,7 +187,7 @@ def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: 
     hi = probability.to(tl.bfloat16)
     lo = (probability - hi.to(tl.float32)).to(tl.bfloat16)
     channel = tl.arange(0, BV)
-    value = tl.load(v + col[:, None] * W + channel[None, :], (col[:, None] >= 0) & (channel[None, :] < W), 0)
+    value = tl.load(v + col[:, None] * v_pitch + channel[None, :], (col[:, None] >= 0) & (channel[None, :] < W), 0)
     result = tl.dot(lo, value)
     result = tl.dot(hi, value, result)
     tl.store(out + row[:, None] * W + channel[None, :], result, channel[None, :] < W)
@@ -199,21 +200,21 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
                             D: tl.constexpr, F: tl.constexpr, W: tl.constexpr, V: tl.constexpr,
                             BV: tl.constexpr, GROUPS: tl.constexpr, QK: tl.constexpr,
                             Q_PITCH: tl.constexpr, K_PITCH: tl.constexpr, PEEL_QK: tl.constexpr,
-                            ONLINE: tl.constexpr, FULL_V: tl.constexpr):
+                            ONLINE: tl.constexpr, FULL_V: tl.constexpr, V_PITCH: tl.constexpr):
     if tl.program_id(0) < WINDOWS:
         for group in tl.static_range(len(GROUPS)):
             if ((tl.program_id(0) >= GROUPS[group][2])
                     & (tl.program_id(0) < GROUPS[group][2] + GROUPS[group][1])):
                 _attention_window(
                     q, k, v, starts, columns, masks, out, D, W, BV, GROUPS[group][0],
-                    GROUPS[group][2], GROUPS[group][3], GROUPS[group][2], QK, Q_PITCH, K_PITCH, PEEL_QK,
+                    GROUPS[group][2], GROUPS[group][3], GROUPS[group][2], QK, Q_PITCH, K_PITCH, PEEL_QK, V_PITCH,
                 )
     else:
         _packed_attention(
             q, k, v, offsets, remaining, out, rows, row_ends, grid_ends,
             TILES, 4, LIMIT, D, F, W, V, D ** -0.5,
             empty, empty_count, active_grid, ONLINE=ONLINE, FULL_V=FULL_V,
-            PID_OFFSET=WINDOWS, A_PITCH=Q_PITCH, B_PITCH=K_PITCH,
+            PID_OFFSET=WINDOWS, A_PITCH=Q_PITCH, B_PITCH=K_PITCH, V_PITCH=V_PITCH,
         )
 
 
@@ -222,7 +223,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                                  qk_tile=32, peel_qk=False, remainder_schedule="auto"):
     """Run a window plan with finite BF16 features and FP32 accumulation.
 
-    Store the final output directly in FP32 or BF16. Query and key
+    Store the final output directly in FP32 or BF16. Query, key and value
     may have separate row strides with consecutive columns.
     qk_tile sets the Tensor Core dot's feature tile in the window branch.
     peel_qk masks only the final partial feature tile when both row strides
@@ -237,9 +238,9 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
             or v.shape[0] != k.shape[0] or not 1 <= v.shape[1] <= 128
             or not q.is_cuda
             or any(t.dtype != torch.bfloat16 or t.device != q.device for t in (q, k, v))
-            or not _has_pitched_rows(q) or not _has_pitched_rows(k) or not v.is_contiguous() or v.is_neg()
+            or any(not _has_pitched_rows(t) for t in (q, k, v))
             or any(t.device != q.device for t in plan._tensors())):
-        raise ValueError("Expected compatible CUDA BF16 query/key layouts, contiguous values and a matching window plan")
+        raise ValueError("Expected compatible CUDA BF16 query/key/value layouts and a matching window plan")
     if type(single_launch) is not bool or (single_launch and not fuse_remainder_fill):
         raise ValueError("Single-launch hybrid attention requires selective fill")
     if type(remainder_warps) is not int or remainder_warps not in (2, 4):
@@ -288,7 +289,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     plan.empty_rows if zero_tiles else None, empty_count, grid,
                     windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
                     max(16, full_value_tile), plan.tile_groups, qk_tile, q.stride(0), k.stride(0), peel_qk,
-                    online_edges, full_value_tile if online else 0, num_warps=remainder_warps,
+                    online_edges, full_value_tile if online else 0, v.stride(0), num_warps=remainder_warps,
                 )
             return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
@@ -311,6 +312,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                 _attention_window[(count,)](
                     q, k, v, plan.starts, plan.columns, plan.masks, result, q.shape[1], width,
                     max(16, triton.next_power_of_2(width)), size, first, key_base,
-                    QK=qk_tile, Q_PITCH=q.stride(0), K_PITCH=k.stride(0), PEEL_QK=peel_qk, num_warps=4,
+                    QK=qk_tile, Q_PITCH=q.stride(0), K_PITCH=k.stride(0), PEEL_QK=peel_qk,
+                    V_PITCH=v.stride(0), num_warps=4,
                 )
     return result

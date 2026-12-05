@@ -8,7 +8,7 @@ import torch
 import triton
 import triton.language as tl
 
-from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import _validate, sampled_dot_csr
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import _has_pitched_rows, _validate, sampled_dot_csr
 from torch_gpu_optimization.sparse.spmm.sparse_spmm import _store_spmm_zeros, csr_spmm
 
 
@@ -16,7 +16,7 @@ from torch_gpu_optimization.sparse.spmm.sparse_spmm import _store_spmm_zeros, cs
 def _write_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr,
                K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr,
                v=None, N: tl.constexpr = 0, V: tl.constexpr = 0,
-               A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None):
+               A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None, V_PITCH: tl.constexpr = None):
     edge = first + tl.arange(0, E)
     valid = edge < stop
     if FUSED:
@@ -38,9 +38,10 @@ def _write_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr,
     if v is None:
         tl.store(out + edge, probabilities, valid)
     else:
+        v_pitch: tl.constexpr = N if V_PITCH is None else V_PITCH
         for block in tl.static_range(tl.cdiv(N, V)):
             lane = block * V + tl.arange(0, V)
-            values = tl.load(v + col[:, None] * N + lane[None, :],
+            values = tl.load(v + col[:, None] * v_pitch + lane[None, :],
                              valid[:, None] & (lane[None, :] < N), 0)
             result = tl.sum(probabilities[:, None] * values, axis=0)
             tl.store(out + row * N + lane, result, lane < N)
@@ -65,23 +66,23 @@ def _dispatch_bands(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr
                     K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr,
                     v=None, N: tl.constexpr = 0, V: tl.constexpr = 0,
                     empty_rows=None, active_count=0, empty_count=0, row_begin=0,
-                    A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None):
+                    A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None, V_PITCH: tl.constexpr = None):
     pid = tl.program_id(0)
     if empty_rows is not None:
         if pid >= active_count:
             _store_spmm_zeros(pid - active_count, out, empty_rows, empty_count, N, 16, 128)
         else:
             _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V,
-                             row_begin, A_PITCH, B_PITCH)
+                             row_begin, A_PITCH, B_PITCH, V_PITCH)
     else:
         _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V,
-                         row_begin, A_PITCH, B_PITCH)
+                         row_begin, A_PITCH, B_PITCH, V_PITCH)
 
 
 @triton.jit
 def _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr,
                      K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr, v,
-                     N: tl.constexpr, V: tl.constexpr, row_begin, A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
+                     N: tl.constexpr, V: tl.constexpr, row_begin, A_PITCH: tl.constexpr, B_PITCH: tl.constexpr, V_PITCH: tl.constexpr):
     pid = tl.program_id(0)
     row = tl.load(row_ids + row_begin + pid).to(tl.int64)
     first = tl.load(offsets + row).to(tl.int64)
@@ -91,7 +92,7 @@ def _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexp
         end = ends[band]
         if (pid >= begin) & (pid < end):
             _write_row(a, b, None, cols, out, row, first, stop, TILES[band], K, F, SCALE, True,
-                       v, N, V, A_PITCH, B_PITCH)
+                       v, N, V, A_PITCH, B_PITCH, V_PITCH)
         begin = end
 
 
@@ -99,7 +100,7 @@ def _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexp
 def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
                        R: tl.constexpr, E: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
                        N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
-                       A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
+                       A_PITCH: tl.constexpr, B_PITCH: tl.constexpr, V_PITCH: tl.constexpr):
     ids = index + tl.arange(0, R)
     present = ids < stop_index
     row = tl.load(row_ids + ids, present, 0).to(tl.int64)
@@ -124,7 +125,7 @@ def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
     probabilities = weights / denom[:, None]
     for block in tl.static_range(tl.cdiv(N, V)):
         lane = block * V + tl.arange(0, V)
-        values = tl.load(v + col[:, :, None] * N + lane[None, None, :],
+        values = tl.load(v + col[:, :, None] * V_PITCH + lane[None, None, :],
                          valid[:, :, None] & (lane[None, None, :] < N), 0)
         result = tl.sum(probabilities[:, :, None] * values, axis=1)
         tl.store(out + row[:, None] * N + lane[None, :], result,
@@ -135,7 +136,7 @@ def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
 def _write_online_row(a, b, v, cols, out, row, start, stop,
                       E: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
                       N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
-                      A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
+                      A_PITCH: tl.constexpr, B_PITCH: tl.constexpr, V_PITCH: tl.constexpr):
     offsets = tl.arange(0, E)
     lanes = tl.arange(0, V)
     maximum = tl.full((), -float("inf"), tl.float32)
@@ -156,7 +157,7 @@ def _write_online_row(a, b, v, cols, out, row, start, stop,
         next_maximum = tl.maximum(maximum, tl.max(score, axis=0))
         correction = tl.exp(maximum - next_maximum)
         weights = tl.exp(score - next_maximum)
-        values = tl.load(v + col[:, None] * N + lanes[None, :],
+        values = tl.load(v + col[:, None] * V_PITCH + lanes[None, :],
                          valid[:, None] & (lanes[None, :] < N), 0)
         previous_weight = correction * denominator
         denominator = previous_weight + tl.sum(weights, axis=0)
@@ -173,7 +174,7 @@ def _write_attention_partial(a, b, v, cols, work, row, first, stop, slot,
                              E: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
                              N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
                              WORK_STRIDE: tl.constexpr, STATS_OFFSET: tl.constexpr,
-                             A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
+                             A_PITCH: tl.constexpr, B_PITCH: tl.constexpr, V_PITCH: tl.constexpr):
     edges = first + tl.arange(0, E)
     valid = edges < stop
     col = tl.load(cols + edges, valid, 0).to(tl.int64)
@@ -190,7 +191,7 @@ def _write_attention_partial(a, b, v, cols, work, row, first, stop, slot,
     weights = tl.exp(score - tl.where(first < stop, maximum, 0.0))
     mass = tl.sum(weights, axis=0)
     channels = tl.arange(0, V)
-    values = tl.load(v + col[:, None] * N + channels[None, :],
+    values = tl.load(v + col[:, None] * V_PITCH + channels[None, :],
                      valid[:, None] & (channels[None, :] < N), 0)
     result = tl.sum((weights / tl.where(mass > 0, mass, 1.0))[:, None] * values, axis=0)
     slot = slot.to(tl.int64)
@@ -250,9 +251,10 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                       empty_rows, empty_count, active_grid,
                       ONLINE: tl.constexpr = 0, FULL_V: tl.constexpr = 0, work=None, first_slot=0, SPLIT_ABOVE: tl.constexpr = 0, slot_rows=None, row_slots=None, split_row_start=0,
                       WORK_STRIDE: tl.constexpr = 0, STATS_OFFSET: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0,
-                      A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None):
+                      A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None, V_PITCH: tl.constexpr = None):
     a_pitch: tl.constexpr = K if A_PITCH is None else A_PITCH
     b_pitch: tl.constexpr = K if B_PITCH is None else B_PITCH
+    v_pitch: tl.constexpr = N if V_PITCH is None else V_PITCH
     pid = tl.program_id(0) - PID_OFFSET
     grid_begin = 0
     row_begin = 0
@@ -263,7 +265,7 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
             if TILES[band] <= LIMIT:
                 index = row_begin + (pid - grid_begin).to(tl.int64) * R
                 _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, row_end,
-                                   R, TILES[band], K, F, N, V, SCALE, a_pitch, b_pitch)
+                                   R, TILES[band], K, F, N, V, SCALE, a_pitch, b_pitch, v_pitch)
             else:
                 local = pid - grid_begin
                 if work is not None and TILES[band] > SPLIT_ABOVE:
@@ -285,14 +287,14 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                         _write_attention_partial(
                             a, b, v, cols, work, row, start + tile_index * ONLINE,
                             stop, pid - first_slot, ONLINE, K, F, N, FULL_V, SCALE, WORK_STRIDE, STATS_OFFSET,
-                            a_pitch, b_pitch,
+                            a_pitch, b_pitch, v_pitch,
                         )
                     else:
                         _write_online_row(a, b, v, cols, out, row, start, stop,
-                                          ONLINE, K, F, N, FULL_V, SCALE, a_pitch, b_pitch)
+                                          ONLINE, K, F, N, FULL_V, SCALE, a_pitch, b_pitch, v_pitch)
                 else:
                     _write_row(a, b, None, cols, out, row, start, stop, TILES[band],
-                               K, F, SCALE, True, v, N, V, a_pitch, b_pitch)
+                               K, F, SCALE, True, v, N, V, a_pitch, b_pitch, v_pitch)
         grid_begin = grid_end
         row_begin = row_end
     if empty_rows is not None:
@@ -473,10 +475,9 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                           _reserved_rows=0):
     """Return softmax(QK) @ V for the fixed CSR mask in plan.
 
-    Query and key features can use independent row strides with
-    consecutive columns and no overlap between rows.
-    Empty rows produce zeros. Values must be contiguous and use the
-    same key ordering as b. Optional CUDA int32 empty_rows must enumerate
+    Query, key and value features can use independent row strides with
+    consecutive columns and no overlap between rows. Empty rows produce
+    zeros. Values use the same key ordering as b. Optional CUDA int32 empty_rows must enumerate
     each empty row exactly once for the same fixed mask. This fuses zero fill
     into the attention launch. block_v optionally limits the number of value
     columns reduced at once while reusing the row probabilities. Requests
@@ -507,8 +508,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     _validate_row_buckets(a, offsets, cols, plan)
     if (values.ndim != 2 or values.shape[0] != b.shape[0]
             or values.dtype not in (torch.float32, torch.bfloat16) or values.device != a.device
-            or not values.is_contiguous() or values.is_neg()):
-        raise ValueError("Expected contiguous FP32 or BF16 values on the feature device")
+            or not _has_pitched_rows(values)):
+        raise ValueError("Expected row-major FP32 or BF16 values on the feature device")
     active_count = plan.row_ids.numel()
     if (type(_reserved_rows) is not int or not 0 <= _reserved_rows <= a.shape[0] - active_count
             or (_reserved_rows and empty_rows is None)):
@@ -628,7 +629,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                 edge_slots.slot_rows if work is not None and edge_slots is not None else None,
                 edge_slots.row_slots if work is not None and edge_slots is not None else None, first_row,
                 work_stride, stats_offset,
-                A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=num_warps,
+                A_PITCH=a.stride(0), B_PITCH=b.stride(0), V_PITCH=values.stride(0), num_warps=num_warps,
             )
             if parts:
                 _merge_attention_partials[(active_count - first_row,)](
@@ -654,6 +655,6 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                     a, b, offsets, cols, out, plan.row_ids, ends, tiles, a.shape[1],
                     feature_tile, a.shape[1]**-0.5, values, width, value_tile,
                     empty_rows if fill else None, active, empty_count if fill else 0,
-                    row_begin, A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=warps,
+                    row_begin, A_PITCH=a.stride(0), B_PITCH=b.stride(0), V_PITCH=values.stride(0), num_warps=warps,
                 )
     return out
