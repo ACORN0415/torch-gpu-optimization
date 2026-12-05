@@ -34,3 +34,5 @@ Median CUDA Graph latency across three independent processes in µs. Each tile-s
 | 1024 × 2048 × 1024 | 4 | 230.65 | 168.18 | 146.29 | 83.25 |
 
 At 512 × 4096 × 4096, the one-split 64-row group-4 path reaches 322.38 µs, close to the 321.84 µs PyTorch result. At 129 × 4096 × 2048, 64 rows with group 4 reaches 63.63 µs. At 65 × 2049 × 1025, the best measured configuration uses 32 rows and four splits. The larger row tile is selectable.
+
+[Software pipeline depth sweep](pipeline-stages/)

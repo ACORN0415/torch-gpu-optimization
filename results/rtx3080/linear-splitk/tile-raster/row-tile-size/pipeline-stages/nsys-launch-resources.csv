@@ -1,0 +1,5 @@
+stages,registers_per_thread,dynamic_shared_bytes,calls
+1,90,8192,32
+2,96,8192,32
+3,96,16384,32
+5,96,32768,32
