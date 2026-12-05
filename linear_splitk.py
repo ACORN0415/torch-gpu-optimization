@@ -45,7 +45,7 @@ def _dot(a, w, rows, cols, m, n, k, first, end,
 @triton.jit
 def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
              SPLITS: tl.constexpr, bias=None, GELU: tl.constexpr = None, residual=None,
-             GROUP_M: tl.constexpr = 1, a_pitch=None, w_pitch=None, FULL_K: tl.constexpr = False):
+             GROUP_M: tl.constexpr = 1, a_pitch=None, w_pitch=None, FULL_K: tl.constexpr = False, out_pitch=None):
     tile = tl.program_id(0)
     n_tiles = tl.cdiv(n, BN)
     if GROUP_M == 1:
@@ -72,7 +72,8 @@ def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.cons
         tl.static_assert(SPLITS == 1)
         rounded = result.to(out.dtype.element_ty).to(tl.float32)
         result = _gelu(rounded, GELU == "tanh")
-    index = (split.to(tl.int64) * m + rows[:, None]) * n + cols[None, :]
+    pitch = n if out_pitch is None else out_pitch
+    index = (split.to(tl.int64) * m + rows[:, None]) * pitch + cols[None, :]
     valid = (rows[:, None] < m) & (cols[None, :] < n)
     if residual is not None:
         tl.static_assert(SPLITS == 1)
@@ -82,12 +83,13 @@ def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.cons
 
 
 @triton.jit
-def _reduce(partial, out, size, SPLITS: tl.constexpr, BLOCK: tl.constexpr):
+def _reduce(partial, out, size, SPLITS: tl.constexpr, BLOCK: tl.constexpr, n=None, out_pitch=None):
     i = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
     splits = tl.arange(0, SPLITS)
     values = tl.load(partial + splits[:, None].to(tl.int64) * size + i[None, :],
                      i[None, :] < size, 0)
-    tl.store(out + i, tl.sum(values, axis=0), i < size)
+    dest = i if out_pitch is None else i // n * out_pitch + i % n
+    tl.store(out + dest, tl.sum(values, axis=0), i < size)
 
 
 @triton.jit
@@ -216,7 +218,7 @@ def _storage_alias(a, b):
             and b_start < a_start + a_storage.nbytes())
 
 
-def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False, allow_input_pitch=False, max_tile_k=64):
+def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False, allow_input_pitch=False, allow_output_pitch=False, max_tile_k=64):
     if (a.ndim != 2 or weight.ndim != 2 or a.shape[1] != weight.shape[1]
             or not a.is_cuda or a.dtype not in (torch.float16, torch.bfloat16)
             or weight.device != a.device or weight.dtype != a.dtype
@@ -236,8 +238,10 @@ def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False, allow
         output = a.new_empty((m, n))
     else:
         if (out.shape != (m, n) or out.dtype != a.dtype or out.device != a.device
-                or not out.is_contiguous() or _storage_alias(out, a) or _storage_alias(out, weight)):
-            raise ValueError("Expected a contiguous, non-aliasing output of the same dtype and device")
+                or not (out.is_contiguous() or (
+                    allow_output_pitch and out.stride(1) == 1 and out.stride(0) >= n
+                )) or _storage_alias(out, a) or _storage_alias(out, weight)):
+            raise ValueError("Expected a non-aliasing output with compatible layout, dtype and device")
         output = out
     return m, n, k, output
 
@@ -266,7 +270,7 @@ def pack_linear_rows(tensor, *, alignment_bytes=256):
 def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, out=None):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output.
 
-    Optional out must be contiguous and must not share storage with the inputs.
+    Optional out accepts padded rows with unit inner stride and must not alias inputs.
     group_m interleaves row tiles that consume the same weight tile.
     tile_m sets the number of output rows per tile.
     stages optionally overrides Triton's software pipeline depth.
@@ -285,21 +289,26 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         raise ValueError("Expected a boolean full_k setting")
     launch_options = {} if stages is None else {"num_stages": stages}
     m, n, k, output = _validate(a, weight, tile_n, tile_k, out,
-                                    allow_input_pitch=True, allow_weight_pitch=True, max_tile_k=128)
+                                    allow_input_pitch=True, allow_weight_pitch=True,
+                                    allow_output_pitch=True, max_tile_k=128)
     if not m or not n:
         return output
     if not k:
         return output.zero_()
+    out_pitch = output.stride(0) if not output.is_contiguous() else None
     with torch.cuda.device(a.device):
         partial = a.new_empty((splits, m, n), dtype=torch.float32) if splits > 1 else output
         _partial[(triton.cdiv(m, tile_m) * triton.cdiv(n, tile_n), splits)](
             a, weight, partial, m, n, k, tile_m, tile_n, tile_k, splits, GROUP_M=group_m, num_warps=4,
             a_pitch=a.stride(0) if not a.is_contiguous() else None,
             w_pitch=weight.stride(0) if not weight.is_contiguous() else None, FULL_K=full_k,
-            **launch_options,
+            out_pitch=out_pitch if splits == 1 else None, **launch_options,
         )
         if splits > 1:
-            _reduce[(triton.cdiv(m * n, 256),)](partial, output, m * n, splits, 256, num_warps=4)
+            _reduce[(triton.cdiv(m * n, 256),)](
+                partial, output, m * n, splits, 256, n if out_pitch is not None else None,
+                out_pitch, num_warps=4,
+            )
     return output
 
 
