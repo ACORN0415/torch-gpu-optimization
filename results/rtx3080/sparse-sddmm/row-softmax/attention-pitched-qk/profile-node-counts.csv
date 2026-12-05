@@ -1,0 +1,6 @@
+profile,gpu_kernels,copy_kernels,memcpy_activities
+mixed-packed-copy,512,256,0
+mixed-packed-direct,256,0,0
+packed-copy,512,256,0
+packed-direct,256,0,0
+separate,384,0,0

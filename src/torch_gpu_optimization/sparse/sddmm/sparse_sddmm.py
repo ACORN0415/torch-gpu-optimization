@@ -72,7 +72,7 @@ def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F
 
 @triton.jit
 def _sampled_dot_csr(a, b, offsets, cols, out, plan, K: tl.constexpr, E: tl.constexpr,
-                     F: tl.constexpr, TILED: tl.constexpr):
+                     F: tl.constexpr, TILED: tl.constexpr, A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
     pid = tl.program_id(0).to(tl.int64)
     if TILED:
         row = tl.load(plan + pid * 2).to(tl.int64)
@@ -86,16 +86,22 @@ def _sampled_dot_csr(a, b, offsets, cols, out, plan, K: tl.constexpr, E: tl.cons
         stop = tl.load(offsets + row + 1).to(tl.int64)
     if start < stop:
         feature = tl.arange(0, F)
-        x = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
+        x = tl.load(a + row * A_PITCH + feature, feature < K, 0).to(tl.float32)
         for base in range(start, stop, E):
             edge = base + tl.arange(0, E)
             col = tl.load(cols + edge, edge < stop, 0).to(tl.int64)
             valid = (edge[:, None] < stop) & (feature[None, :] < K)
-            y = tl.load(b + col[:, None] * K + feature[None, :], valid, 0).to(tl.float32)
+            y = tl.load(b + col[:, None] * B_PITCH + feature[None, :], valid, 0).to(tl.float32)
             tl.store(out + edge, tl.sum(x[None, :] * y, axis=1), edge < stop)
 
 
-def _validate(a, b, index, cols, *, low_precision=False, index_dtype=torch.int32, column_dtype=torch.int32):
+def _has_pitched_rows(tensor):
+    return (tensor.layout == torch.strided and not tensor.is_neg()
+            and (tensor.is_contiguous() or (tensor.stride(1) == 1 and tensor.stride(0) >= tensor.shape[1])))
+
+
+def _validate(a, b, index, cols, *, low_precision=False, index_dtype=torch.int32, column_dtype=torch.int32,
+              allow_pitched=False):
     if (a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[1]
             or not 1 <= a.shape[1] <= 1024):
         raise ValueError("Expected two matrices with a common feature width in [1, 1024]")
@@ -104,10 +110,13 @@ def _validate(a, b, index, cols, *, low_precision=False, index_dtype=torch.int32
     allowed = (torch.float32, torch.float16, torch.bfloat16) if low_precision else (torch.float32,)
     if a.dtype not in allowed or b.dtype != a.dtype:
         raise ValueError("Expected matching supported feature dtype")
-    for tensor, dtype in ((a, a.dtype), (b, a.dtype),
-                          (index, index_dtype), (cols, column_dtype)):
-        if tensor.dtype != dtype or not tensor.is_cuda or tensor.device != a.device or not tensor.is_contiguous():
-            raise ValueError("Expected contiguous features and int32 IDs on the same CUDA device")
+    for tensor in (a, b):
+        valid_layout = _has_pitched_rows(tensor) if allow_pitched else tensor.is_contiguous()
+        if not tensor.is_cuda or tensor.device != a.device or not valid_layout:
+            raise ValueError("Expected compatible feature layouts on the same CUDA device")
+    for tensor, dtype in ((index, index_dtype), (cols, column_dtype)):
+        if tensor.dtype != dtype or tensor.device != a.device or not tensor.is_contiguous():
+            raise ValueError("Expected contiguous CSR indices on the feature device")
 
 
 def sampled_dot(a, b, rows, cols, *, edges_per_program=8, num_warps=4):
@@ -282,9 +291,10 @@ def sampled_dot_csr(a, b, offsets, cols, *, plan=None, num_warps=4):
     Offsets start at zero, are nondecreasing, and end at cols.numel().
     Column IDs must index b. An optional plan must come from
     make_segment_plan for these offsets and a segment size of 16. Rebuild
-    the plan when the offsets change.
+    the plan when the offsets change. Feature rows may have separate
+    strides, with consecutive columns and no overlap between rows.
     """
-    _validate(a, b, offsets, cols, low_precision=True)
+    _validate(a, b, offsets, cols, low_precision=True, allow_pitched=True)
     if type(num_warps) is not int or num_warps not in (1, 2, 4):
         raise ValueError("Expected a supported warp count")
     if offsets.numel() != a.shape[0] + 1:
@@ -301,6 +311,6 @@ def sampled_dot_csr(a, b, offsets, cols, *, plan=None, num_warps=4):
             programs = a.shape[0] if plan is None else plan.shape[0]
             _sampled_dot_csr[(programs,)](
                 a, b, offsets, cols, out, plan, a.shape[1], 16, triton.next_power_of_2(a.shape[1]),
-                plan is not None, num_warps=num_warps,
+                plan is not None, a.stride(0), b.stride(0), num_warps=num_warps,
             )
     return out

@@ -1,0 +1,114 @@
+"""Check independent Q/K row pitches across CSR attention dispatch paths."""
+
+from functools import partial
+
+import torch
+
+from torch_gpu_optimization.sparse.attention.sparse_attention_hybrid import (
+    make_attention_window_plan, sampled_csr_attention_hybrid,
+)
+from torch_gpu_optimization.sparse.attention.sparse_row_softmax import (
+    make_attention_edge_slots, make_row_buckets, sampled_csr_attention, sampled_csr_softmax,
+    sampled_csr_softmax_bucketed,
+)
+from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture
+
+
+def pitched(rows, width, pitch, offset, dtype):
+    backing = torch.full((rows, pitch), float("nan"), device="cuda", dtype=dtype)
+    view = backing[:, offset:offset + width]
+    return view.normal_(std=0.5)
+
+
+def reference(q, k, v, degrees, cols):
+    rows = torch.arange(len(degrees), device=q.device).repeat_interleave(degrees)
+    logits = (q[rows].double() * k[cols].double()).sum(dim=1) * (q.shape[1] ** -0.5)
+    maxima = torch.segment_reduce(logits, "max", lengths=degrees)
+    exp = (logits - maxima[rows]).exp()
+    sum_exp = torch.segment_reduce(exp, "sum", lengths=degrees)
+    probability = exp / sum_exp[rows]
+    weighted = torch.segment_reduce(probability[:, None] * v[cols].double(), "sum", lengths=degrees)
+    return probability.float(), weighted.float()
+
+
+def check_replay(fn, q, k, v, offsets, cols, *, logits=False):
+    def expected():
+        return reference(q, k, v, offsets.diff(), cols.long())[0 if logits else 1]
+
+    torch.testing.assert_close(fn(), expected(), atol=4e-5, rtol=3e-5)
+    graph, output = capture(fn)
+    q.mul_(-0.5)
+    k.mul_(0.5)
+    output.fill_(float("nan"))
+    graph.replay()
+    torch.testing.assert_close(output, expected(), atol=4e-5, rtol=3e-5)
+    q.mul_(-2)
+    k.mul_(2)
+
+
+@torch.inference_mode()
+def main():
+    torch.manual_seed(41)
+    offsets_cpu = torch.tensor((0, 0, 1, 6, 70, 583, 583), dtype=torch.int32)
+    offsets = offsets_cpu.cuda()
+    cols = torch.arange(583, device="cuda", dtype=torch.int32) % 97
+    sizes = (len(offsets_cpu) - 1, 97)
+    row_plan_cpu = make_row_buckets(offsets_cpu)
+    plan = row_plan_cpu.to("cuda")
+    compact = make_attention_edge_slots(offsets_cpu, row_plan_cpu, 32, 32).to("cuda")
+    short_offsets = offsets[:5]
+    short_cols = cols[:70]
+    short_plan = make_row_buckets(offsets_cpu[:5]).to("cuda")
+    for dtype in (torch.float16, torch.bfloat16, torch.float32):
+        q = pitched(sizes[0], 79, 96, 3, dtype)
+        k = pitched(sizes[1], 79, 112, 7, dtype)
+        values = torch.randn(sizes[1], 19, device="cuda", dtype=torch.bfloat16)
+        attention = partial(sampled_csr_attention, q, k, values, offsets, cols, plan)
+        for options in ({}, {"block_qk": 16, "split_degree": 32},
+                        {"rows_per_cta": 4, "block_qk": 16},
+                        {"block_qk": 16, "online_edges": 32},
+                        {"block_qk": 16, "online_edges": 32, "parallel_edges": True},
+                        {"block_qk": 16, "online_edges": 32, "parallel_edges": True, "edge_slots": compact}):
+            check_replay(partial(attention, **options), q, k, values, offsets, cols)
+        check_replay(partial(sampled_csr_softmax, q, k, offsets, cols, 513),
+                     q, k, values, offsets, cols, logits=True)
+        check_replay(partial(sampled_csr_softmax_bucketed, q, k, offsets, cols, plan, single_launch=True),
+                     q, k, values, offsets, cols, logits=True)
+        short_q = q[:len(short_offsets) - 1]
+        check_replay(partial(sampled_csr_softmax, short_q, k, short_offsets, short_cols, 64),
+                     short_q, k, values, short_offsets, short_cols, logits=True)
+        for options in ({}, {"one_tile": True}, {"single_launch": True}):
+            run = partial(sampled_csr_softmax_bucketed, short_q, k, short_offsets, short_cols, short_plan, **options)
+            check_replay(run, short_q, k, values, short_offsets, short_cols, logits=True)
+
+    lengths = torch.tensor([0] + [32] * 15 + [3], dtype=torch.int32)
+    offsets_cpu = torch.cat((torch.zeros(1, dtype=torch.int32), lengths.cumsum(0, dtype=torch.int32)))
+    cols_cpu = torch.cat((torch.arange(32, dtype=torch.int32).repeat(15), torch.tensor([0, 2, 31], dtype=torch.int32)))
+    q = pitched(17, 33, 48, 2, torch.bfloat16)
+    k = pitched(32, 33, 64, 3, torch.bfloat16)
+    values = torch.randn(32, 19, device="cuda", dtype=torch.bfloat16)
+    window = make_attention_window_plan(offsets_cpu, cols_cpu, (17, 32)).to("cuda")
+    assert window.starts.numel() == 1 and window.remaining.numel() == 3
+    for tile in (16, 32, 64):
+        for one_grid in (False, True):
+            run = partial(sampled_csr_attention_hybrid, q, k, values, window,
+                          qk_tile=tile, single_launch=one_grid)
+            check_replay(run, q, k, values, offsets_cpu.cuda(), cols_cpu.cuda())
+    row_plan = make_row_buckets(offsets_cpu).to("cuda")
+    invalid_q = torch.empty((33, 17), device="cuda", dtype=q.dtype).T
+    wrong_device = window._replace(buckets=window.buckets._replace(row_ids=window.buckets.row_ids.cpu()))
+    calls = [partial(sampled_csr_attention_hybrid, q, k, values, wrong_device, single_launch=True)]
+    for bad_q, bad_values in ((invalid_q, values), (q._neg_view(), values), (q, values._neg_view())):
+        calls.extend((partial(sampled_csr_attention_hybrid, bad_q, k, bad_values, window),
+                      partial(sampled_csr_attention, bad_q, k, bad_values, offsets_cpu.cuda(), cols_cpu.cuda(), row_plan)))
+    for run in calls:
+        try:
+            run()
+        except ValueError:
+            continue
+        raise AssertionError("Incompatible attention input was accepted")
+    print("42 pitched attention and Graph cases passed, plus 7 invalid input checks")
+
+
+if __name__ == "__main__":
+    main()

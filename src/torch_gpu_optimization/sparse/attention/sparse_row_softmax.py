@@ -15,16 +15,19 @@ from torch_gpu_optimization.sparse.spmm.sparse_spmm import _store_spmm_zeros, cs
 @triton.jit
 def _write_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr,
                K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr,
-               v=None, N: tl.constexpr = 0, V: tl.constexpr = 0):
+               v=None, N: tl.constexpr = 0, V: tl.constexpr = 0,
+               A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None):
     edge = first + tl.arange(0, E)
     valid = edge < stop
     if FUSED:
+        a_pitch: tl.constexpr = K if A_PITCH is None else A_PITCH
+        b_pitch: tl.constexpr = K if B_PITCH is None else B_PITCH
         col = tl.load(cols + edge, valid, 0).to(tl.int64)
         score = tl.full((E,), 0, tl.float32)
         for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
             feature = block * F + tl.arange(0, F)
-            x = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
-            y = tl.load(b + col[:, None] * K + feature[None, :],
+            x = tl.load(a + row * a_pitch + feature, feature < K, 0).to(tl.float32)
+            y = tl.load(b + col[:, None] * b_pitch + feature[None, :],
                         valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
             score += tl.sum(x[None, :] * y, axis=1)
     else:
@@ -45,35 +48,40 @@ def _write_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr,
 
 @triton.jit
 def _row_probabilities(a, b, logits, offsets, cols, out, E: tl.constexpr, K: tl.constexpr,
-                       F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr, row_ids=None, row_begin=0):
+                       F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr, row_ids=None, row_begin=0,
+                       A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None):
     row = tl.program_id(0).to(tl.int64)
     if row_ids is not None:
         row = tl.load(row_ids + row_begin + row).to(tl.int64)
     first = tl.load(offsets + row).to(tl.int64)
     stop = tl.load(offsets + row + 1).to(tl.int64)
     if first < stop:
-        _write_row(a, b, logits, cols, out, row, first, stop, E, K, F, SCALE, FUSED)
+        _write_row(a, b, logits, cols, out, row, first, stop, E, K, F, SCALE, FUSED,
+                   A_PITCH=A_PITCH, B_PITCH=B_PITCH)
 
 
 @triton.jit
 def _dispatch_bands(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr,
                     K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr,
                     v=None, N: tl.constexpr = 0, V: tl.constexpr = 0,
-                    empty_rows=None, active_count=0, empty_count=0, row_begin=0):
+                    empty_rows=None, active_count=0, empty_count=0, row_begin=0,
+                    A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None):
     pid = tl.program_id(0)
     if empty_rows is not None:
         if pid >= active_count:
             _store_spmm_zeros(pid - active_count, out, empty_rows, empty_count, N, 16, 128)
         else:
-            _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V, row_begin)
+            _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V,
+                             row_begin, A_PITCH, B_PITCH)
     else:
-        _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V, row_begin)
+        _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES, K, F, SCALE, v, N, V,
+                         row_begin, A_PITCH, B_PITCH)
 
 
 @triton.jit
 def _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexpr,
                      K: tl.constexpr, F: tl.constexpr, SCALE: tl.constexpr, v,
-                     N: tl.constexpr, V: tl.constexpr, row_begin):
+                     N: tl.constexpr, V: tl.constexpr, row_begin, A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
     pid = tl.program_id(0)
     row = tl.load(row_ids + row_begin + pid).to(tl.int64)
     first = tl.load(offsets + row).to(tl.int64)
@@ -82,14 +90,16 @@ def _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexp
     for band in tl.static_range(len(TILES)):
         end = ends[band]
         if (pid >= begin) & (pid < end):
-            _write_row(a, b, None, cols, out, row, first, stop, TILES[band], K, F, SCALE, True, v, N, V)
+            _write_row(a, b, None, cols, out, row, first, stop, TILES[band], K, F, SCALE, True,
+                       v, N, V, A_PITCH, B_PITCH)
         begin = end
 
 
 @triton.jit
 def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
                        R: tl.constexpr, E: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
-                       N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr):
+                       N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
+                       A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
     ids = index + tl.arange(0, R)
     present = ids < stop_index
     row = tl.load(row_ids + ids, present, 0).to(tl.int64)
@@ -101,9 +111,9 @@ def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
     score = tl.full((R, E), 0, tl.float32)
     for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
         feature = block * F + tl.arange(0, F)
-        q = tl.load(a + row[:, None] * K + feature[None, :],
+        q = tl.load(a + row[:, None] * A_PITCH + feature[None, :],
                     present[:, None] & (feature[None, :] < K), 0).to(tl.float32)
-        k = tl.load(b + col[:, :, None] * K + feature[None, None, :],
+        k = tl.load(b + col[:, :, None] * B_PITCH + feature[None, None, :],
                     valid[:, :, None] & (feature[None, None, :] < K), 0).to(tl.float32)
         score += tl.sum(q[:, None, :] * k, axis=2)
     score *= SCALE
@@ -124,7 +134,8 @@ def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
 @triton.jit
 def _write_online_row(a, b, v, cols, out, row, start, stop,
                       E: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
-                      N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr):
+                      N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
+                      A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
     offsets = tl.arange(0, E)
     lanes = tl.arange(0, V)
     maximum = tl.full((), -float("inf"), tl.float32)
@@ -137,8 +148,8 @@ def _write_online_row(a, b, v, cols, out, row, start, stop,
         score = tl.full((E,), 0, tl.float32)
         for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
             feature = block * F + tl.arange(0, F)
-            query = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
-            keys = tl.load(b + col[:, None] * K + feature[None, :],
+            query = tl.load(a + row * A_PITCH + feature, feature < K, 0).to(tl.float32)
+            keys = tl.load(b + col[:, None] * B_PITCH + feature[None, :],
                            valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
             score += tl.sum(query[None, :] * keys, axis=1)
         score = tl.where(valid, score * SCALE, -float("inf"))
@@ -161,15 +172,16 @@ def _write_online_row(a, b, v, cols, out, row, start, stop,
 def _write_attention_partial(a, b, v, cols, work, row, first, stop, slot,
                              E: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
                              N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
-                             WORK_STRIDE: tl.constexpr, STATS_OFFSET: tl.constexpr):
+                             WORK_STRIDE: tl.constexpr, STATS_OFFSET: tl.constexpr,
+                             A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
     edges = first + tl.arange(0, E)
     valid = edges < stop
     col = tl.load(cols + edges, valid, 0).to(tl.int64)
     score = tl.full((E,), 0, tl.float32)
     for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
         feature = block * F + tl.arange(0, F)
-        query = tl.load(a + row * K + feature, feature < K, 0).to(tl.float32)
-        keys = tl.load(b + col[:, None] * K + feature[None, :],
+        query = tl.load(a + row * A_PITCH + feature, feature < K, 0).to(tl.float32)
+        keys = tl.load(b + col[:, None] * B_PITCH + feature[None, :],
                        valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
         score += tl.sum(query[None, :] * keys, axis=1)
     score = tl.where(valid, score * SCALE, -float("inf"))
@@ -237,7 +249,10 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                       N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr,
                       empty_rows, empty_count, active_grid,
                       ONLINE: tl.constexpr = 0, FULL_V: tl.constexpr = 0, work=None, first_slot=0, SPLIT_ABOVE: tl.constexpr = 0, slot_rows=None, row_slots=None, split_row_start=0,
-                      WORK_STRIDE: tl.constexpr = 0, STATS_OFFSET: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0):
+                      WORK_STRIDE: tl.constexpr = 0, STATS_OFFSET: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0,
+                      A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None):
+    a_pitch: tl.constexpr = K if A_PITCH is None else A_PITCH
+    b_pitch: tl.constexpr = K if B_PITCH is None else B_PITCH
     pid = tl.program_id(0) - PID_OFFSET
     grid_begin = 0
     row_begin = 0
@@ -248,7 +263,7 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
             if TILES[band] <= LIMIT:
                 index = row_begin + (pid - grid_begin).to(tl.int64) * R
                 _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, row_end,
-                                   R, TILES[band], K, F, N, V, SCALE)
+                                   R, TILES[band], K, F, N, V, SCALE, a_pitch, b_pitch)
             else:
                 local = pid - grid_begin
                 if work is not None and TILES[band] > SPLIT_ABOVE:
@@ -270,13 +285,14 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
                         _write_attention_partial(
                             a, b, v, cols, work, row, start + tile_index * ONLINE,
                             stop, pid - first_slot, ONLINE, K, F, N, FULL_V, SCALE, WORK_STRIDE, STATS_OFFSET,
+                            a_pitch, b_pitch,
                         )
                     else:
                         _write_online_row(a, b, v, cols, out, row, start, stop,
-                                          ONLINE, K, F, N, FULL_V, SCALE)
+                                          ONLINE, K, F, N, FULL_V, SCALE, a_pitch, b_pitch)
                 else:
                     _write_row(a, b, None, cols, out, row, start, stop, TILES[band],
-                               K, F, SCALE, True, v, N, V)
+                               K, F, SCALE, True, v, N, V, a_pitch, b_pitch)
         grid_begin = grid_end
         row_begin = row_end
     if empty_rows is not None:
@@ -320,7 +336,7 @@ def sampled_csr_softmax(a, b, offsets, cols, max_degree):
     Offsets and columns must form a valid CSR mask, and max_degree must
     bound every row. Tiles above 32768 padded elements fall back to two passes.
     """
-    _validate(a, b, offsets, cols, low_precision=True)
+    _validate(a, b, offsets, cols, low_precision=True, allow_pitched=True)
     if offsets.numel() != a.shape[0] + 1:
         raise ValueError("Expected one CSR offset per query plus a terminal offset")
     tile = _row_tile(max_degree, cols.numel())
@@ -333,7 +349,7 @@ def sampled_csr_softmax(a, b, offsets, cols, max_degree):
         with torch.cuda.device(a.device):
             _row_probabilities[(a.shape[0],)](
                 a, b, None, offsets, cols, out, tile, a.shape[1], features,
-                scale, True, num_warps=4,
+                scale, True, A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=4,
             )
     return out
 
@@ -422,7 +438,7 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
     """
     if one_tile and single_launch:
         raise ValueError("Choose one_tile or single_launch")
-    _validate(a, b, offsets, cols, low_precision=True)
+    _validate(a, b, offsets, cols, low_precision=True, allow_pitched=True)
     _validate_row_buckets(a, offsets, cols, plan)
     tile = _row_tile(plan.max_degree, plan.nnz)
     features = triton.next_power_of_2(a.shape[1])
@@ -438,14 +454,15 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
             ends = tuple(begin + count for _, begin, count in plan.bands)
             _dispatch_bands[(plan.row_ids.numel(),)](
                 a, b, offsets, cols, result, plan.row_ids, ends, tiles, a.shape[1], features, scale,
-                num_warps=4,
+                A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=4,
             )
         else:
             bands = ((tile, 0, plan.row_ids.numel()),) if one_tile else plan.bands
             for bucket_tile, begin, count in bands:
                 _row_probabilities[(count,)](
                     a, b, None, offsets, cols, result, bucket_tile, a.shape[1], features,
-                    scale, True, row_ids=plan.row_ids, row_begin=begin, num_warps=4,
+                    scale, True, row_ids=plan.row_ids, row_begin=begin,
+                    A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=4,
                 )
     return result
 
@@ -456,6 +473,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                           _reserved_rows=0):
     """Return softmax(QK) @ V for the fixed CSR mask in plan.
 
+    Query and key features can use independent row strides with
+    consecutive columns and no overlap between rows.
     Empty rows produce zeros. Values must be contiguous and use the
     same key ordering as b. Optional CUDA int32 empty_rows must enumerate
     each empty row exactly once for the same fixed mask. This fuses zero fill
@@ -484,11 +503,11 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     output_dtype, which can be FP32 or BF16.
     This is a forward-only operator.
     """
-    _validate(a, b, offsets, cols, low_precision=True)
+    _validate(a, b, offsets, cols, low_precision=True, allow_pitched=True)
     _validate_row_buckets(a, offsets, cols, plan)
     if (values.ndim != 2 or values.shape[0] != b.shape[0]
             or values.dtype not in (torch.float32, torch.bfloat16) or values.device != a.device
-            or not values.is_contiguous()):
+            or not values.is_contiguous() or values.is_neg()):
         raise ValueError("Expected contiguous FP32 or BF16 values on the feature device")
     active_count = plan.row_ids.numel()
     if (type(_reserved_rows) is not int or not 0 <= _reserved_rows <= a.shape[0] - active_count
@@ -609,7 +628,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                 edge_slots.slot_rows if work is not None and edge_slots is not None else None,
                 edge_slots.row_slots if work is not None and edge_slots is not None else None, first_row,
                 work_stride, stats_offset,
-                num_warps=num_warps,
+                A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=num_warps,
             )
             if parts:
                 _merge_attention_partials[(active_count - first_row,)](
@@ -635,6 +654,6 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                     a, b, offsets, cols, out, plan.row_ids, ends, tiles, a.shape[1],
                     feature_tile, a.shape[1]**-0.5, values, width, value_tile,
                     empty_rows if fill else None, active, empty_count if fill else 0,
-                    row_begin, num_warps=warps,
+                    row_begin, A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=warps,
                 )
     return out

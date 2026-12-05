@@ -8,6 +8,7 @@ import triton
 import triton.language as tl
 
 from torch_gpu_optimization.sparse.attention.sparse_row_softmax import RowBuckets, _packed_attention, make_row_buckets, sampled_csr_attention
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import _has_pitched_rows
 
 
 class AttentionWindowPlan(NamedTuple):
@@ -141,7 +142,9 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile
 def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: tl.constexpr,
                       BV: tl.constexpr, KEYS: tl.constexpr, FIRST: tl.constexpr = 0,
                       KEY_BASE: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0,
-                      QK: tl.constexpr = 32):
+                      QK: tl.constexpr = 32, Q_PITCH: tl.constexpr = None, K_PITCH: tl.constexpr = None):
+    q_pitch: tl.constexpr = D if Q_PITCH is None else Q_PITCH
+    k_pitch: tl.constexpr = D if K_PITCH is None else K_PITCH
     tile = (tl.program_id(0) - PID_OFFSET).to(tl.int64)
     lane = tl.arange(0, 16)
     row = tl.load(starts + FIRST + tile).to(tl.int64) + lane
@@ -154,8 +157,8 @@ def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: 
     qk = tl.zeros((16, KEYS), tl.float32)
     for block in range(tl.cdiv(D, QK)):
         d = block * QK + tl.arange(0, QK)
-        query = tl.load(q + row[:, None] * D + d[None, :], d[None, :] < D, 0)
-        key = tl.load(k + col[:, None] * D + d[None, :], (col[:, None] >= 0) & (d[None, :] < D), 0)
+        query = tl.load(q + row[:, None] * q_pitch + d[None, :], d[None, :] < D, 0)
+        key = tl.load(k + col[:, None] * k_pitch + d[None, :], (col[:, None] >= 0) & (d[None, :] < D), 0)
         qk = tl.dot(query, tl.trans(key), qk)
     score = tl.where(valid, qk * (D ** -0.5), -float("inf"))
     maximum = tl.max(score, axis=1)
@@ -177,20 +180,21 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
                             row_ends, grid_ends, empty, empty_count, active_grid,
                             WINDOWS: tl.constexpr, TILES: tl.constexpr, LIMIT: tl.constexpr,
                             D: tl.constexpr, F: tl.constexpr, W: tl.constexpr, V: tl.constexpr,
-                            BV: tl.constexpr, GROUPS: tl.constexpr, QK: tl.constexpr):
+                            BV: tl.constexpr, GROUPS: tl.constexpr, QK: tl.constexpr,
+                            Q_PITCH: tl.constexpr, K_PITCH: tl.constexpr):
     if tl.program_id(0) < WINDOWS:
         for group in tl.static_range(len(GROUPS)):
             if ((tl.program_id(0) >= GROUPS[group][2])
                     & (tl.program_id(0) < GROUPS[group][2] + GROUPS[group][1])):
                 _attention_window(
                     q, k, v, starts, columns, masks, out, D, W, BV, GROUPS[group][0],
-                    GROUPS[group][2], GROUPS[group][3], GROUPS[group][2], QK,
+                    GROUPS[group][2], GROUPS[group][3], GROUPS[group][2], QK, Q_PITCH, K_PITCH,
                 )
     else:
         _packed_attention(
             q, k, v, offsets, remaining, out, rows, row_ends, grid_ends,
             TILES, 4, LIMIT, D, F, W, V, D ** -0.5,
-            empty, empty_count, active_grid, PID_OFFSET=WINDOWS,
+            empty, empty_count, active_grid, PID_OFFSET=WINDOWS, A_PITCH=Q_PITCH, B_PITCH=K_PITCH,
         )
 
 
@@ -199,16 +203,18 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                                  qk_tile=32):
     """Run a window plan with finite BF16 features and FP32 accumulation.
 
-    Store the final output directly in FP32 or BF16.
+    Store the final output directly in FP32 or BF16. Query and key
+    may have separate row strides with consecutive columns.
     qk_tile sets the Tensor Core dot's feature tile in the window branch.
     """
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
             or v.shape[0] != k.shape[0] or not 1 <= v.shape[1] <= 128
             or not q.is_cuda
-            or any(t.dtype != torch.bfloat16 or t.device != q.device or not t.is_contiguous() for t in (q, k, v))
-            or any(t.device != q.device for t in (plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining, plan.empty_rows))):
-        raise ValueError("Expected contiguous CUDA BF16 features and a matching window plan")
+            or any(t.dtype != torch.bfloat16 or t.device != q.device for t in (q, k, v))
+            or not _has_pitched_rows(q) or not _has_pitched_rows(k) or not v.is_contiguous() or v.is_neg()
+            or any(t.device != q.device for t in plan._tensors())):
+        raise ValueError("Expected compatible CUDA BF16 query/key layouts, contiguous values and a matching window plan")
     if type(single_launch) is not bool or (single_launch and not fuse_remainder_fill):
         raise ValueError("Single-launch hybrid attention requires selective fill")
     if type(remainder_warps) is not int or remainder_warps not in (2, 4):
@@ -245,7 +251,8 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     result, plan.buckets.row_ids, tuple(row_ends), tuple(grid_ends),
                     plan.empty_rows if zero_tiles else None, empty_count, grid,
                     windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
-                    max(16, full_value_tile), plan.tile_groups, qk_tile, num_warps=remainder_warps,
+                    max(16, full_value_tile), plan.tile_groups, qk_tile, q.stride(0), k.stride(0),
+                    num_warps=remainder_warps,
                 )
             return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
@@ -267,6 +274,6 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                 _attention_window[(count,)](
                     q, k, v, plan.starts, plan.columns, plan.masks, result, q.shape[1], width,
                     max(16, triton.next_power_of_2(width)), size, first, key_base,
-                    QK=qk_tile, num_warps=4,
+                    QK=qk_tile, Q_PITCH=q.stride(0), K_PITCH=k.stride(0), num_warps=4,
                 )
     return result
