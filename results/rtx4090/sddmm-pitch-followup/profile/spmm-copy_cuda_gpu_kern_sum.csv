@@ -1,0 +1,4 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+48.3,3100163,256,12110.0,12064.0,11680,16865,462.8,_hybrid_spmm
+34.7,2223012,128,17367.3,14160.5,14048,415212,35444.4,_tile_and_tail_sddmm
+17.0,1092095,256,4266.0,3007.5,2912,324331,20083.3,"void at::native::elementwise_kernel<(int)128, (int)4, void at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase &)::[lambda() (instance 3)]::operator ()() const::[lambda() (instance 12)]::operator ()() const::[lambda(c10::BFloat16) (instance 1)]>(at::TensorIteratorBase &, const T1 &)::[lambda(int) (instance 1)]>(int, T3)"

@@ -363,6 +363,7 @@ The [RTX 3080 Granite prefill tile study](results/rtx3080/granite-moe/prefill-ti
 - [FP16 and BF16 Split-K linear on RTX 3080](results/rtx3080/linear-splitk/) compares small-batch GEMM against PyTorch.
 - [Fixed-order FP32 linear with register upcast](results/rtx3080/linear-ieee/) measures a low-precision weight path with fixed IEEE reduction.
 - [RTX 4090 IEEE linear and sparse follow-up](results/rtx4090/ieee-sparse-followup/) covers packed weights, hybrid SDDMM and SpMM library comparisons.
+- [RTX 4090 pitched SDDMM and narrow SpMM](results/rtx4090/sddmm-pitch-followup/) measures direct producer writes, INT8 quantization, bitmap plans and narrow tiles.
 
 - [Prepared batched residual RMSNorm on RTX 3080](results/rtx3080/residual-rms-norm/) compares the Granite rounding contract with eager and compiled PyTorch.
 

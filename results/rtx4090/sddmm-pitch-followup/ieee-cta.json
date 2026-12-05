@@ -1,0 +1,60 @@
+{
+  "source_commit": "ad556bca1942901b5ec9d199b6124746bf61368d",
+  "source_sha256": {
+    "src/torch_gpu_optimization/linear/benchmarks/linear_ieee_cta_order_bench.py": "672a45a091e3db0d9156fc4c90c82a01d0889d588cd173db619859226908a387",
+    "src/torch_gpu_optimization/linear/linear_ieee.py": "9c1a0fbab52824c6610595f07157533a52125563a61497c31121bb191e5acc7e"
+  },
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "compute_capability": [
+    8,
+    9
+  ],
+  "sm_count": 128,
+  "l2_bytes": 75497472,
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "profile": null,
+  "check_mapping": false,
+  "shapes": [
+    [
+      12,
+      6145,
+      3073
+    ],
+    [
+      32,
+      4096,
+      4096
+    ],
+    [
+      12,
+      4353,
+      384
+    ]
+  ],
+  "dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "seeds": [
+    19,
+    47
+  ],
+  "pitches": [
+    "aligned"
+  ],
+  "distributions": [
+    "normal"
+  ],
+  "phases": [
+    "complete",
+    "producer"
+  ],
+  "mask": "interior",
+  "span": 512,
+  "bn": 128,
+  "warps": 2,
+  "calls": 16,
+  "rounds": 9,
+  "order_seed": 1349
+}

@@ -1,0 +1,8 @@
+Natural CSR SpMM passed 99 exact FP64 and changed-CSR Graph cases, high indices and a flattened grid
+Four CTA orders preserve every (row tile, column tile, split) exactly once
+Sixteen packed and row-major replay cases, flattened grids, and empty, signed-zero and negative views passed
+Aligned packed weights passed FP16/BF16 replay, NaN padding and K-tail parity
+Short packed weights passed FP16/BF16 bitwise parity and graph replay across tile boundaries
+8 independent projection and CUDA Graph cases passed, plus 4 output validation checks
+96 CUDA bitwise comparisons and 18 CPU plan equivalence cases passed, plus affine and all-tail selection
+Natural CSR SpMM passed 99 exact FP64 and changed-CSR Graph cases, high indices and a flattened grid

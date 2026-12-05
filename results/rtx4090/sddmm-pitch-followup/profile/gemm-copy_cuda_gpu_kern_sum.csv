@@ -1,0 +1,5 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+50.6,5572519,256,21767.7,21343.0,19616,164157,8955.3,void cutlass::Kernel2<cutlass_75_tensorop_bf16_s1688gemm_bf16_64x128_nn_align1>(T1::Params)
+18.0,1986765,128,15521.6,15471.5,15135,16928,230.1,_tile_sddmm
+16.0,1756208,256,6860.2,6848.0,6752,7104,59.5,"void at::native::elementwise_kernel<(int)128, (int)4, void at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase &)::[lambda() (instance 3)]::operator ()() const::[lambda() (instance 12)]::operator ()() const::[lambda(c10::BFloat16) (instance 1)]>(at::TensorIteratorBase &, const T1 &)::[lambda(int) (instance 1)]>(int, T3)"
+15.4,1692186,128,13220.2,13184.0,12799,13952,240.0,_sampled_dot_selective
