@@ -54,3 +54,5 @@ nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cu
 [SIMT feature splitting on non-power-of-two widths](tail-feature-split/)
 
 [Direct use of row-pitched SDDMM features](feature-pitch/)
+
+[Query reuse across SIMT row segments](row-segments/)
