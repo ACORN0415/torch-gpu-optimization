@@ -86,11 +86,13 @@ def _partial(a, w, out, m, n, k, BM: tl.constexpr, BN: tl.constexpr, BK: tl.cons
 
 @triton.jit
 def _reduce(partial, out, size, SPLITS: tl.constexpr, BLOCK: tl.constexpr, n=None,
-            out_pitch=None, GELU: tl.constexpr = None, residual=None, residual_pitch=None, bias=None):
+            out_pitch=None, GELU: tl.constexpr = None, residual=None, residual_pitch=None, bias=None, ACTIVE: tl.constexpr = None):
     i = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
     splits = tl.arange(0, SPLITS)
-    values = tl.load(partial + splits[:, None].to(tl.int64) * size + i[None, :],
-                     i[None, :] < size, 0)
+    valid = i[None, :] < size
+    if ACTIVE is not None:
+        valid = valid & (splits[:, None] < ACTIVE)
+    values = tl.load(partial + splits[:, None].to(tl.int64) * size + i[None, :], valid, 0)
     dest = i if out_pitch is None else i // n * out_pitch + i % n
     result = tl.sum(values, axis=0)
     if bias is not None:
@@ -280,7 +282,7 @@ def pack_linear_rows(tensor, *, alignment_bytes=256):
     return padded[:, :width].copy_(tensor)
 
 
-def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, bias=None, gelu=None, residual=None, out=None):
+def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, bias=None, gelu=None, residual=None, out=None, workspace=None, compact_splits=False):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output.
 
     Optional out accepts padded rows with unit inner stride and must not alias inputs.
@@ -291,6 +293,10 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     bias is added to the FP32 accumulation before the output rounding.
     gelu optionally applies "none" (exact) or "tanh" after rounding the linear result.
     residual is added after rounding the linear or GELU result.
+    workspace optionally reuses contiguous FP32 partial storage for splits > 1.
+    Workspace shape is (splits, M, N). With compact_splits enabled and K
+    positive, use (ceil(blocks / ceil(blocks / splits)), M, N), where
+    blocks = ceil(K / tile_k). Concurrent calls require distinct storage.
     full_k specializes the complete reduction tiles without K masks.
     """
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16, 32, 64, 128):
@@ -301,8 +307,8 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
         raise ValueError("Expected a tile row group size of 1, 2, 4, or 8")
     if stages is not None and (type(stages) is not int or stages not in (1, 2, 3, 4, 5)):
         raise ValueError("Expected a pipeline depth between 1 and 5")
-    if type(full_k) is not bool:
-        raise ValueError("Expected a boolean full_k setting")
+    if type(full_k) is not bool or type(compact_splits) is not bool:
+        raise ValueError("Expected boolean full_k and compact_splits settings")
     if gelu not in (None, "none", "tanh"):
         raise ValueError("Expected gelu=None, 'none' or 'tanh'")
     launch_options = {} if stages is None else {"num_stages": stages}
@@ -320,6 +326,17 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
                     residual.stride(1) == 1 and residual.stride(0) >= n
                 ))):
             raise ValueError("Expected a compatible non-aliasing residual")
+    active = splits
+    if compact_splits and k:
+        blocks = triton.cdiv(k, tile_k)
+        active = triton.cdiv(blocks, triton.cdiv(blocks, splits))
+    if workspace is not None:
+        if (splits == 1 or workspace.shape != (active, m, n)
+                or workspace.dtype != torch.float32 or workspace.device != output.device
+                or not workspace.is_contiguous()
+                or any(_storage_alias(workspace, t)
+                       for t in (a, weight, output, bias, residual) if t is not None)):
+            raise ValueError(f"Expected non-aliasing CUDA FP32 Split-K workspace of shape {(active, m, n)}")
     if not m or not n:
         return output
     if not k:
@@ -330,8 +347,10 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
     out_pitch = output.stride(0) if not output.is_contiguous() else None
     residual_pitch = residual.stride(0) if residual is not None else None
     with torch.cuda.device(a.device):
-        partial = a.new_empty((splits, m, n), dtype=torch.float32) if splits > 1 else output
-        _partial[(triton.cdiv(m, tile_m) * triton.cdiv(n, tile_n), splits)](
+        partial = output
+        if splits > 1:
+            partial = workspace if workspace is not None else a.new_empty((active, m, n), dtype=torch.float32)
+        _partial[(triton.cdiv(m, tile_m) * triton.cdiv(n, tile_n), active)](
             a, weight, partial, m, n, k, tile_m, tile_n, tile_k, splits, GROUP_M=group_m, num_warps=4,
             a_pitch=a.stride(0) if not a.is_contiguous() else None,
             w_pitch=weight.stride(0) if not weight.is_contiguous() else None, FULL_K=full_k,
@@ -343,7 +362,7 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_
             _reduce[(triton.cdiv(m * n, 256),)](
                 partial, output, m * n, splits, 256, n if out_pitch is not None or residual is not None or bias is not None else None,
                 out_pitch, GELU=gelu, residual=residual, residual_pitch=residual_pitch, bias=bias,
-                num_warps=4,
+                ACTIVE=active if active != splits else None, num_warps=4,
             )
     return output
 

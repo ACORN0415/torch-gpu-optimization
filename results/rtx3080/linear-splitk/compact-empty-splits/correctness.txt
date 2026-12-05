@@ -1,0 +1,2 @@
+Passed exact FP16/BF16 compact/full parity, caller scratch, active-one/full cases, zero K, epilogues, and alias/shape checks.
+Passed compact scratch alias validation on matching input dtypes.

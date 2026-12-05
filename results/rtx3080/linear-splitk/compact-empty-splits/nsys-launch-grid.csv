@@ -1,0 +1,5 @@
+mode,kernel,grid_x,grid_y,launches
+full,_partial,99,64,32
+full,_reduce,521,1,32
+compact,_partial,99,3,32
+compact,_reduce,521,1,32
