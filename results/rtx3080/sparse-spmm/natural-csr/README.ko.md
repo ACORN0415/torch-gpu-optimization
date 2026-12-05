@@ -10,6 +10,8 @@ from torch_gpu_optimization.sparse.spmm.sparse_spmm_packed import natural_csr_sp
 result = natural_csr_spmm(offsets, columns, values, dense, out=output)
 ```
 
+[SM86의 폭 1~8 타일 후속 실험](narrow-tiles/README.ko.md)에서 같은 경로의 좁은 출력 폭을 최적화했습니다.
+
 ## 측정
 
 두 실험은 같은 원본 int32 CSR 구조, 시드로 생성한 FP16·BF16 입력, 미리 할당한 공통 FP32 출력을 사용했습니다. 직접 CSR 기준은 1워프와 2워프로 실행하고, packed 기준은 기존 행 순열을 만들어 GPU에 올립니다. cuSPARSE는 ALG2와 사전 처리를 거친 ALG3를 비교했습니다. 매 실행과 입력 변경 후 Graph 재생을 FP64와 비교했습니다. 별도 정확도 테스트에서는 CSR 오프셋과 열 인덱스도 바꿨고, 밀집 행 간격과 부호 없는 짧은 인덱스를 확인했습니다.

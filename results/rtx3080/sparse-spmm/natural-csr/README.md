@@ -10,6 +10,8 @@ from torch_gpu_optimization.sparse.spmm.sparse_spmm_packed import natural_csr_sp
 result = natural_csr_spmm(offsets, columns, values, dense, out=output)
 ```
 
+[Follow-up SM86 narrow tiles](narrow-tiles/README.md) tune widths 1–8 on the same natural path.
+
 ## Measurements
 
 The main and repeat suites compare the same int32 CSR structure, matching FP16 or BF16 input values, and a common preallocated FP32 output. The sparsity pattern comes from each named fixture. Values and dense operands are generated from the recorded seeds. The CSR controls use one or two warps per tile and no plan. The packed control builds and uploads the existing row permutation. The cuSPARSE controls are ALG2 and ALG3 with `SpMM_preprocess`. Each launch and changed-input Graph replay is checked against an FP64 product. The separate correctness test also mutates offsets and column indices, tests pitches, and includes unsigned compact indices.

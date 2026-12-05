@@ -1,0 +1,53 @@
+{
+  "source_commit": "ced2493337b0e5200d191b8ddd64d842bd41818f",
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/spmm/benchmarks/sparse_spmm_natural_bench.py": "29fb80aef4becea4f2c6d641a8f5185f3a806d13a72615b3cc36ce2e1ba9e4f9",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_packed.py": "46fbd35aad02bc185d6ae534074cd3db709695da7b2ce7894f454ad8e8483df4",
+    "src/torch_gpu_optimization/sparse/spmm/sparse_spmm.py": "982068fc824ef910f98aebf2a90520e95c6972892c5e0ad707cf7fd786d9ecc7"
+  },
+  "matrices": {
+    "p2p-Gnutella08.txt.gz": "cb3019062be21e55b03f19a73e88edf34693bafb68ae581621cc7a037fa604a9",
+    "ca-AstroPh.txt.gz": "51bf1e2cace269b884481a8502474efa67c0fd01d998ff7f5a154d7d3e527f27",
+    "email-Eu-core.txt.gz": "4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f",
+    "cage12.tar.gz": "43c457b54e7f3a431099911bf64f3dd108df9e9936e4f7d887e0f85e8a2bd012",
+    "wiki-Vote.txt.gz": "7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc"
+  },
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "compute_capability": [
+    8,
+    6
+  ],
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "cusparse": 12504,
+  "widths": [
+    1,
+    3,
+    4,
+    6,
+    7,
+    8,
+    9,
+    16
+  ],
+  "dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "seeds": [
+    137,
+    211
+  ],
+  "calls": 48,
+  "rounds": 9,
+  "order_seed": 799,
+  "methods": [
+    "natural",
+    "csr-w1",
+    "csr-w2",
+    "natural-prior",
+    "packed",
+    "cusparse-alg2",
+    "cusparse-alg3-prepared"
+  ]
+}
