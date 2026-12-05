@@ -7,7 +7,9 @@ import triton
 import triton.language as tl
 
 from torch_gpu_optimization.linear.linear_splitk import _storage_alias
-from torch_gpu_optimization.sparse.spmm.sparse_spmm import _CSR_COLUMN_DTYPES, _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros
+from torch_gpu_optimization.sparse.spmm.sparse_spmm import (
+    _CSR_COLUMN_DTYPES, _compute_spmm_tile, _spmm_epilogue, _store_spmm_zeros, _sum_csr_spmm_range,
+)
 
 
 class PackedSpMMRows(NamedTuple):
@@ -132,4 +134,95 @@ def packed_csr_spmm(offsets, columns, values, dense, plan, *, rows_per_cta=4, bl
                 empty, packed_tiles, regular_tiles, dense.stride(0), width, rows_per_cta, plan.max_short,
                 block_n, num_warps=num_warps,
             )
+    return out
+
+
+@triton.jit
+def _natural_row_products(columns, values, dense, start, stop, channel, pitch,
+                          N: tl.constexpr, BK: tl.constexpr):
+    entry = start[:, None] + tl.arange(0, BK)[None, :]
+    live = entry < stop[:, None]
+    column = tl.load(columns + entry, live, 0).to(tl.int64)
+    weight = tl.load(values + entry, live, 0).to(tl.float32)
+    feature = tl.load(dense + column[:, :, None] * pitch + channel[None, None, :],
+                      live[:, :, None] & (channel[None, None, :] < N), 0).to(tl.float32)
+    return weight[:, :, None] * feature
+
+
+@triton.jit
+def _natural_csr_spmm(offsets, columns, values, dense, out, rows, pitch, N: tl.constexpr,
+                      BM: tl.constexpr, BK: tl.constexpr, BN: tl.constexpr,
+                      PARALLEL_LONG: tl.constexpr, FLAT: tl.constexpr):
+    if FLAT:
+        tile = tl.program_id(0).to(tl.int64)
+        columns_per_group: tl.constexpr = tl.cdiv(N, BN)
+        row_tile = tile // columns_per_group
+        column_tile = tile % columns_per_group
+    else:
+        row_tile = tl.program_id(0).to(tl.int64)
+        column_tile = tl.program_id(1).to(tl.int64)
+    first = row_tile * BM
+    row = first + tl.arange(0, BM)
+    start = tl.load(offsets + row, row < rows, 0).to(tl.int64)
+    stop = tl.load(offsets + row + 1, row < rows, 0).to(tl.int64)
+    channel = column_tile * BN + tl.arange(0, BN)
+    max_degree = tl.max(stop - start, axis=0)
+    address = out + row[:, None] * N + channel[None, :]
+    live = (row[:, None] < rows) & (channel[None, :] < N)
+    if max_degree == 0:
+        tl.store(address, 0.0, live)
+    elif max_degree <= BK:
+        products = _natural_row_products(columns, values, dense, start, stop, channel, pitch, N, BK)
+        tl.store(address, tl.sum(products, axis=1), live)
+    elif PARALLEL_LONG:
+        accum = tl.zeros((BM, BK, BN), tl.float32)
+        for step in range(tl.cdiv(max_degree, BK)):
+            accum += _natural_row_products(columns, values, dense, start + step * BK, stop, channel, pitch, N, BK)
+        tl.store(address, tl.sum(accum, axis=1), live)
+    else:
+        for i in tl.static_range(BM):
+            item = first + i
+            lo = tl.load(offsets + item, item < rows, 0).to(tl.int64)
+            hi = tl.load(offsets + item + 1, item < rows, 0).to(tl.int64)
+            result = _sum_csr_spmm_range(columns, values, dense, lo, hi, channel, pitch, N, BK, BN)
+            tl.store(out + item * N + channel, result, (item < rows) & (channel < N))
+
+
+def natural_csr_spmm(offsets, columns, values, dense, *, output_dtype=torch.float32, out=None):
+    """Multiply CSR by dense features in FP32 without building row metadata.
+
+    Each CTA owns a group of neighboring rows and loads their current degrees
+    from the CSR offsets. A CUDA Graph may replay with new, valid CSR contents
+    in the same buffers. Indices are trusted as in csr_spmm. The function
+    supports pitched dense rows and an optional contiguous, non-aliasing out.
+    """
+    inputs = offsets, columns, values, dense
+    floating = (torch.float32, torch.float16, torch.bfloat16)
+    if (offsets.ndim != 1 or not offsets.numel() or offsets.dtype != torch.int32
+            or columns.ndim != 1 or columns.dtype not in _CSR_COLUMN_DTYPES or values.shape != columns.shape
+            or values.dtype not in floating or dense.ndim != 2 or dense.dtype not in floating
+            or not dense.is_cuda or dense.stride(1) != 1 or dense.stride(0) < dense.shape[1]
+            or any(x.device != dense.device or not x.is_contiguous() for x in inputs[:3])
+            or any(x.is_neg() or x.requires_grad for x in inputs)):
+        raise ValueError("Expected compatible CUDA CSR and dense inference tensors")
+    if output_dtype not in floating:
+        raise ValueError("Expected FP32, FP16 or BF16 SpMM output")
+    rows, width = offsets.numel() - 1, dense.shape[1]
+    if out is None:
+        out = dense.new_empty((rows, width), dtype=output_dtype)
+    elif (out.shape != (rows, width) or out.dtype != output_dtype or out.device != dense.device
+          or not out.is_contiguous() or out.is_neg() or out.requires_grad
+          or any(_storage_alias(out, x) for x in inputs)):
+        raise ValueError("Expected a contiguous non-aliasing SpMM output")
+    if out.numel():
+        narrow = width <= 16
+        block_n = 16 if narrow else 32
+        row_tiles, channel_tiles = triton.cdiv(rows, 4), triton.cdiv(width, block_n)
+        flat = channel_tiles > 65535
+        grid = (row_tiles * channel_tiles,) if flat else (row_tiles, channel_tiles)
+        if grid[0] >= 2**31:
+            raise ValueError("Matrix exceeds the CUDA grid limit")
+        with torch.cuda.device(dense.device):
+            _natural_csr_spmm[grid](offsets, columns, values, dense, out, rows, dense.stride(0), width,
+                                    4, 8, block_n, narrow, flat, num_warps=2)
     return out
