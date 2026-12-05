@@ -54,3 +54,5 @@ done
 [SIMT single-row GEMV with deterministic splits](simt-gemv/)
 
 [Grouped GEMM tile traversal](tile-raster/)
+
+[Omit empty deterministic Split-K partitions](compact-empty-splits/)
