@@ -81,7 +81,10 @@ def native_methods(cutlass, stack, operands, k_alignment, out):
     return entries
 
 
-def profile(run):
+def profile(run, use_graph):
+    if use_graph:
+        graph, _ = capture(run)
+        run = graph.replay
     for _ in range(10):
         run()
     torch.cuda.synchronize()
@@ -133,9 +136,12 @@ def main():
     parser.add_argument("--case", type=int, choices=range(len(SHAPES)))
     parser.add_argument("--out")
     parser.add_argument("--profile")
+    parser.add_argument("--profile-graph", action="store_true")
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or (args.profile and args.case is None):
         parser.error("select --out or --case with --profile")
+    if args.profile_graph and not args.profile:
+        parser.error("--profile-graph requires --profile")
     torch.manual_seed(args.seed)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     rng = random.Random(args.seed)
@@ -170,7 +176,7 @@ def main():
                 if args.profile:
                     if args.profile not in entries:
                         parser.error("profile is not available for this shape")
-                    profile(entries[args.profile].run)
+                    profile(entries[args.profile].run, args.profile_graph)
                     return
                 samples, errors = timings(entries, a, reference, rng)
                 for name, method in entries.items():
