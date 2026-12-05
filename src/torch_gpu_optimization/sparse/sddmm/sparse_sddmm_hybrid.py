@@ -7,18 +7,26 @@ import numpy as np
 import torch
 import triton
 import triton.language as tl
+from triton.language.extra import libdevice
 
 from torch_gpu_optimization.linear.linear_splitk import _storage_alias
 from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import (
     TAIL_DESTINATION_GROUP, TAIL_DESTINATION_LOG2, _compact_columns_for_max, _encode_row_tiles,
     _sampled_dot, _tail_destination,
 )
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_column_mapping import encode_column_bitmap
 
 
 TAIL_EDGES = 8
 
 
 class TilePlan(NamedTuple):
+    """Static execution plan with explicit, affine or column-bitmap destinations.
+
+    Mixed affine maps store tile offsets in map_offsets. Column-bitmap maps
+    use int64 mapping headers and store the int32 destination stream there.
+    """
+
     shape: tuple
     nnz: int
     blocks: torch.Tensor
@@ -60,12 +68,14 @@ def _panel_column_order(rows, columns, n, row_panels):
 def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
                      col_order=None, tail_order="tile", compact_mapping=False, bucket_tiles=False,
                      panel_columns=False, compact_tail=False, tail_row_segment_size=0, tail_row_min_run=0,
-                     compact_destinations=False, compact_segment_destinations=False):
+                     compact_destinations=False, compact_segment_destinations=False, column_bitmap=False):
     """Partition a CPU CSR pattern into dense 16×16 tiles and sampled edges.
 
     Tail execution follows first-seen tile order or original CSR order.
     Both schedules store every sample at its original CSR destination.
     With compact_mapping, build affine row bases directly where possible.
+    With column_bitmap, choose the smallest explicit, affine or column-bitmap
+    map. Selection builds an explicit map on the CPU during setup.
     With bucket_tiles, count tile IDs directly if there are no more possible
     tile IDs than CSR entries. Larger tile grids use the sorted grouping.
     With panel_columns, group columns by decreasing frequency in each
@@ -93,6 +103,8 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
         raise ValueError("Expected a boolean compact_tail option")
     if type(compact_destinations) is not bool or type(compact_segment_destinations) is not bool:
         raise ValueError("Expected boolean compact destination options")
+    if type(column_bitmap) is not bool:
+        raise ValueError("Expected a boolean column_bitmap option")
     if type(tail_row_segment_size) is not int or tail_row_segment_size not in (0, 8, 16, 32):
         raise ValueError("Expected a supported SIMT row segment size")
     if type(tail_row_min_run) is not int or tail_row_min_run not in (0, 4, 8, 16, 32) or (
@@ -182,13 +194,16 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     del logical_rows, logical_cols, row_inverse, col_inverse
     mapping, map_offsets = _mapping_from_edges(
         tile_ids, lanes, destinations, tile_counts,
-        compact=compact_mapping and tile_columns is None, column_order=column_order, column_blocks=blocks[:, 1],
+        compact=compact_mapping and tile_columns is None and not column_bitmap,
+        column_order=column_order, column_blocks=blocks[:, 1],
     )
     plan = TilePlan((m, n), len(indices), torch.from_numpy(blocks), mapping,
                     torch.from_numpy(rows[tail]), torch.from_numpy(indices[tail]), torch.from_numpy(tail),
                     row_order.contiguous().clone() if row_order is not None else empty,
                     col_order.contiguous().clone() if col_order is not None else empty, map_offsets, tile_columns)
-    if compact_mapping and tile_columns is not None:
+    if column_bitmap:
+        plan = compact_column_bitmap_mapping(plan)
+    elif compact_mapping and tile_columns is not None:
         plan = compact_tile_mapping(plan)
     plan = _prepare_tail(plan, compact_tail, tail_row_segment_size, tail_row_min_run, ordered=tail_order == "csr")
     if compact_segment_destinations:
@@ -406,6 +421,21 @@ def compact_tile_mapping(plan):
     return plan._replace(mapping=torch.from_numpy(entries), map_offsets=torch.from_numpy(offsets))
 
 
+def compact_column_bitmap_mapping(plan):
+    """Choose the smallest destination map for an explicit CPU tile plan."""
+    preferred = compact_tile_mapping(plan)
+    if not plan.blocks.shape[0]:
+        return preferred
+    valid = plan.nnz - plan.tail_cols.numel()
+    preferred_bytes = preferred.mapping.nbytes
+    if preferred.map_offsets is not None:
+        preferred_bytes += preferred.map_offsets.nbytes
+    if 128 * plan.blocks.shape[0] + 4 * valid >= preferred_bytes:
+        return preferred
+    encoded = encode_column_bitmap(plan.mapping, expected_valid=valid, nnz=plan.nnz)
+    return plan._replace(mapping=encoded.headers, map_offsets=encoded.destinations)
+
+
 def make_row_pairs(plan, *, max_tiles=2):
     """Group tiles sharing a query block, padding 1/2/4-tile entries with -1."""
     return _make_tile_groups(plan, max_tiles, axis=0)
@@ -453,6 +483,13 @@ def _tile_destinations(mapping, offsets, tile, row_lane, col_lane, MAP_KIND: tl.
         base = tl.load(mapping - code - 1 + row_lane, compact, 0)
         explicit = tl.load(mapping + code + row_lane * 16 + col_lane, ~compact, -1)
         return tl.where(compact, base + col_lane, explicit)
+    elif MAP_KIND == 3:
+        header = tl.load(mapping + tile * 16 + col_lane)
+        mask = header.to(tl.int32) & 0xFFFF
+        row_bit = 1 << row_lane
+        live = (mask & row_bit) != 0
+        rank = libdevice.popc(mask & (row_bit - 1))
+        return tl.load(offsets + (header >> 32).to(tl.int32) + rank, live, -1)
     else:
         return tl.load(mapping + tile * 256 + row_lane * 16 + col_lane)
 
@@ -682,15 +719,18 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     Optional out is a contiguous FP32 vector of plan.nnz samples on the same
     device. Its storage must not alias feature, plan or group tensors.
     """
-    indices = (plan.blocks, plan.mapping, plan.row_order, plan.col_order)
+    indices = (plan.blocks, plan.row_order, plan.col_order)
+    bitmap_mapping = plan.mapping.dtype == torch.int64
     if (a.ndim != 2 or b.ndim != 2 or (a.shape[0], b.shape[0]) != plan.shape
             or a.shape[1] != b.shape[1] or not 1 <= a.shape[1] <= 1024
             or not a.is_cuda or b.device != a.device or b.dtype != a.dtype
             or a.dtype not in (torch.float16, torch.bfloat16)
             or a.is_neg() or b.is_neg()
             or any(not t.is_contiguous() and (t.stride(1) != 1 or t.stride(0) < t.shape[1]) for t in (a, b))
-            or any(t.device != a.device or t.dtype != torch.int32 or not t.is_contiguous() for t in indices)):
-        raise ValueError("Expected matching CUDA FP16/BF16 features and a CUDA int32 tile plan")
+            or any(t.device != a.device or t.dtype != torch.int32 or not t.is_contiguous() for t in indices)
+            or plan.mapping.device != a.device or not plan.mapping.is_contiguous()
+            or plan.mapping.dtype not in (torch.int32, torch.int64)):
+        raise ValueError("Expected matching CUDA FP16/BF16 features and a valid CUDA tile plan")
     group_by_key = key_groups is not None
     if type(key_row_major) is not bool or (key_row_major and not group_by_key):
         raise ValueError("Row-major key execution requires a key group schedule")
@@ -776,7 +816,14 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
         or tile_columns.device != a.device or not tile_columns.is_contiguous() or plan.col_order.numel()
     ):
         raise ValueError("Expected valid panel-local keys without a global key schedule")
-    if plan.map_offsets is not None:
+    if bitmap_mapping:
+        stream = plan.map_offsets
+        if (plan.mapping.shape != (tile_count, 16) or stream is None
+                or stream.shape != (plan.nnz - nnz_tail,) or stream.dtype != torch.int32
+                or stream.device != a.device or not stream.is_contiguous()):
+            raise ValueError("Expected valid column-bitmap scatter headers and destination stream")
+        map_kind = 3
+    elif plan.map_offsets is not None:
         offsets = plan.map_offsets
         if (offsets.shape != (tile_count,) or offsets.dtype != torch.int64
                 or offsets.device != a.device or not offsets.is_contiguous() or plan.mapping.ndim != 1):
