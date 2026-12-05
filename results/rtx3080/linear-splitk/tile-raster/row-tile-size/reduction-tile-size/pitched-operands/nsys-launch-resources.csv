@@ -1,0 +1,5 @@
+layout,registers_per_thread,dynamic_shared_bytes,local_bytes_per_thread,calls
+original,128,24576,0,32
+input,255,24576,0,32
+weight,255,24576,0,32
+both,128,24576,0,32

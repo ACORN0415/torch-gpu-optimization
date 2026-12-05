@@ -34,3 +34,5 @@ Median CUDA Graph latency across processes in µs.
 | 1024 × 2048 × 1024 | 4 | 142.81 | 141.45 | 212.89 | 80.08 |
 
 K tile 128 is slower than both shorter tiles in all measured medians. For the aligned profile, tile sizes 32, 64 and 128 take 322.04, 321.89 and 384.50 µs, respectively, with 16, 32 and 64 KiB of dynamic shared memory per program. On the odd shape the respective kernel medians are 28.35, 27.73 and 239.74 µs. The resource fields and durations do not identify the cause of the odd-shape slowdown. K tile 32 remains the default.
+
+[Physical row stride at fixed odd K](pitched-operands/)
