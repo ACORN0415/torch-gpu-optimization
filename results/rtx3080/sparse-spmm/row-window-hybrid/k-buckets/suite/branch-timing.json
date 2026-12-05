@@ -1,0 +1,33 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "source_sha256": {
+    "sparse_spmm_branch_bench.py": "f3176fa41c1f225b27056c008242d4905c881b4ff6264cc704227bf8fd8203c1",
+    "sparse_spmm_branch_tune.py": "61d7b97ddfb8a83ed78494966ee3d36419c30e80ccb612cc2ba12231c29dbfd3",
+    "sparse_spmm_hybrid.py": "a1a7397280aa559268c2949f912359f1a2de856211405cf44ad4792ddfc99035",
+    "sparse_spmm_balance.py": "845222c81c909c490d8de31b58bf5c60906da6551201fb74b6e06a797ad89e98"
+  },
+  "fixtures": [
+    "mixed-k",
+    "bcsstk17.tar.gz"
+  ],
+  "synthetic_shapes": [
+    [
+      1537,
+      2048
+    ],
+    [
+      8192,
+      8192
+    ]
+  ],
+  "widths": [
+    64,
+    67
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ]
+}

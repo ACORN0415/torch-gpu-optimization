@@ -33,3 +33,5 @@ for phase in 1 2 3; do
   done
 done
 ```
+
+[Trimmed Tensor Core K tiles and automated SpMM suites](k-buckets/)

@@ -78,6 +78,8 @@ def main():
         parser.error("select --methods for timing runs")
     torch.manual_seed(args.seed)
     torch.set_num_threads(2)
+    torch.empty(1, device="cuda")
+    torch.cuda.synchronize()
     rng = random.Random(args.seed)
     requested = (args.profile,) if args.profile else args.methods or tuple(METHODS) + ("csr",)
     dtype = torch.float16 if args.dtype == "fp16" else torch.bfloat16
@@ -97,6 +99,7 @@ def main():
         for strategy in dict.fromkeys(BALANCE_METHODS[name][-1] for name in requested if name in BALANCE_METHODS):
             started = perf_counter_ns()
             order = make_spmm_work_order(offsets, bucket, strategy=strategy).to("cuda")
+            torch.cuda.synchronize()
             schedules[strategy] = (order, (perf_counter_ns() - started) / 1e6)
         width_counts = (bucket.count16, bucket.count32, len(fixed.bases) - bucket.count16 - bucket.count32)
         csr = fixed._replace(bases=fixed.bases[:0], neighbors=fixed.neighbors[:0], mapping=fixed.mapping[:0],

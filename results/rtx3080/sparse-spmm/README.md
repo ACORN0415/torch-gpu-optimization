@@ -68,3 +68,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Measured plan selection for fixed CSR inference](prepared-tuning/)
 
 [Compact unsigned CSR column IDs](compact-column-ids/)
+
+[Automated multi-shape SpMM suite and load balancing](row-window-hybrid/k-buckets/suite/)

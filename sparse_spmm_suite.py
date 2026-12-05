@@ -26,6 +26,20 @@ DEFAULT_METHODS = (
 SYNTHETIC = ("shared32", "mixed-k")
 
 
+def suite_jobs(manifest):
+    shapes = tuple(tuple(shape) for shape in manifest["synthetic_shapes"])
+    targets = [(case, matrix, shape) for case, matrix in enumerate(FIXTURES)
+               if matrix in manifest["fixtures"]
+               for shape in (shapes if matrix in SYNTHETIC else (None,))]
+    return list(itertools.product(targets, manifest["widths"], manifest["dtypes"], manifest["seeds"]))
+
+
+def trial_label(matrix, shape, width, dtype, seed):
+    fixture = matrix.removesuffix(".tar.gz").removesuffix(".txt.gz")
+    dimensions = f"-m{shape[0]}-k{shape[1]}" if shape is not None else ""
+    return f"{fixture}{dimensions}-n{width}-{dtype}-s{seed}"
+
+
 def shape_arg(text):
     try:
         rows, cols = map(int, text.lower().split("x"))
@@ -55,14 +69,27 @@ def load_trial(path, methods, matrix, width, dtype, seed, shape):
         rows = list(csv.DictReader(stream))
     if len(rows) != len(methods) or {row["method"] for row in rows} != set(methods):
         raise ValueError(f"Incomplete methods in {path}")
+    observed_shapes = set()
     for row in rows:
         if (row["matrix"], int(row["width"]), row["dtype"], int(row["seed"])) != (matrix, width, dtype, seed):
             raise ValueError(f"Mismatched fixture, width, dtype or seed in {path}")
-        if shape is not None and (int(row["rows"]), int(row["cols"])) != shape:
+        observed_shape = (int(row["rows"]), int(row["cols"]))
+        observed_shapes.add(observed_shape)
+        if min(observed_shape) < 1 or (shape is not None and observed_shape != shape):
             raise ValueError(f"Mismatched synthetic shape in {path}")
         samples = list(map(float, row["rounds_us"].split()))
         if len(samples) != 9 or any(not math.isfinite(v) or v <= 0 for v in samples):
             raise ValueError(f"Invalid timing samples in {path}")
+        if not math.isclose(float(row["graph_us"]), median(samples), rel_tol=0, abs_tol=5.1e-6):
+            raise ValueError(f"Timing median disagrees with raw samples in {path}")
+        metadata = [float(row[key]) for key in
+                    ("max_abs_error", "work_order_prep_ms", "k_bucket_prep_ms")]
+        if any(not math.isfinite(v) or v < 0 for v in metadata):
+            raise ValueError(f"Invalid error or preparation measurements in {path}")
+        if not 0 <= int(row["work_order_bytes"]) <= int(row["bytes"]):
+            raise ValueError(f"Invalid plan sizes in {path}")
+    if len(observed_shapes) != 1:
+        raise ValueError(f"Methods use different shapes in {path}")
     return rows
 
 
@@ -124,9 +151,6 @@ def main():
     seeds = tuple(dict.fromkeys(args.seeds))
     shapes = tuple(dict.fromkeys(args.synthetic_shapes))
     methods = tuple(dict.fromkeys(args.methods))
-    targets = [(case, matrix, shape) for case, matrix in enumerate(FIXTURES) if matrix in fixtures
-               for shape in (shapes if matrix in SYNTHETIC else (None,))]
-    jobs = list(itertools.product(targets, widths, dtypes, seeds))
     workspace = Path(__file__).resolve().parent
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=workspace, text=True).strip()
     files = ("sparse_spmm_suite.py", "sparse_spmm_k_bucket_bench.py", "sparse_spmm_hybrid.py",
@@ -142,14 +166,17 @@ def main():
                     fixtures=list(fixtures), widths=list(widths), dtypes=list(dtypes), seeds=list(seeds),
                     synthetic_shapes=[list(shape) for shape in shapes], methods=list(methods))
     manifest_path = output / "manifest.json"
+    raw = output / "raw"
+    logs = output / "logs"
     if manifest_path.exists():
         if not args.resume or json.loads(manifest_path.read_text()) != manifest:
             parser.error("the output already has a suite; resume the matching suite or choose a new output directory")
     else:
+        if args.resume or any(raw.glob("*.csv")):
+            parser.error("a matching manifest is required to reuse existing results")
         output.mkdir(parents=True, exist_ok=True)
         atomic_json(manifest_path, manifest)
-    raw = output / "raw"
-    logs = output / "logs"
+    jobs = suite_jobs(manifest)
     raw.mkdir(exist_ok=True)
     logs.mkdir(exist_ok=True)
 
@@ -160,9 +187,7 @@ def main():
     for i, ((case, matrix, shape), width, dtype, seed) in enumerate(jobs, 1):
         if any(digest(workspace / name) != expected for name, expected in source_hashes.items()):
             raise SystemExit("SpMM benchmark source changed while this suite was running")
-        label = matrix.removesuffix(".tar.gz").removesuffix(".txt.gz")
-        shape_label = f"-m{shape[0]}-k{shape[1]}" if shape is not None else ""
-        label = f"{label}{shape_label}-n{width}-{dtype}-s{seed}"
+        label = trial_label(matrix, shape, width, dtype, seed)
         path = raw / f"{label}.csv"
         log = logs / f"{label}.log"
         atomic_json(output / "progress.json", dict(completed=i - 1, total=len(jobs), running=label,

@@ -1,0 +1,3 @@
+64 FP16/BF16 GPU checks passed for bucketed maps, prepared values, packed residuals and both launch modes.
+64 GPU comparisons matched unscheduled output exactly for the two work orders.
+CPU tile reconstruction, strided inputs/outputs, epilogue, changed-input replay and empty plans passed.
