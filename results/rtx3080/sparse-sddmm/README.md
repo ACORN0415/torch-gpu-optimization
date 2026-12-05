@@ -56,3 +56,5 @@ The skewed width-128 Nsight capture contains 32 calls per path. PyTorch uses the
 [Compact SIMT scatter destinations](tail-destinations/)
 
 [Column bitmap scatter maps for Tensor Core tiles](compact-tile-map/column-bitmap/README.md)
+
+[Prepared and dynamic rowwise INT8 SDDMM](rowwise-int8/README.md)
