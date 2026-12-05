@@ -43,3 +43,5 @@ Map sizes and Graph timing for width 128. Times are medians in µs, shown as den
 | 8192 | partial-tiles | 4096 → 2208 | 31.74 → 33.98 | 21.93 → 21.83 | 22.30 → 21.67 |
 
 On the 8192 band mask with 128 features, the map falls from 4 MiB to 256 KiB. Query-group latency drops from 22.86 to 19.11 µs, while independent tiles increase from 34.24 to 36.39 µs. Partially compressible masks retain explicit destinations wherever needed. At 4096 and 128 features, the isolated Nsight capture of query groups shows band kernel medians of 11.41 → 9.44 µs and partially compressible kernel medians of 11.30 → 10.66 µs. Each capture includes 32 calls and a single tensor-core kernel per call. The interleaved CUDA Graph comparisons show mixed timing results. Compact mapping is an optional plan transform.
+
+[Direct construction of compact maps from CSR](direct-plan/)

@@ -1,0 +1,1 @@
+Passed direct/post byte-for-byte plan equality and changed-input CUDA Graph output parity.
