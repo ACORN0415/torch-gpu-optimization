@@ -1,0 +1,3 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+76.4,5173969,32,161686.5,161555.5,160227,163332,704.7,_add_residual
+23.6,1595433,32,49857.3,49345.5,48577,53890,1331.1,sm86_xmma_sparse_gemm_f16f16_f16f32_f32_tt_t_tilesize128x64x64_stage2_warpsize2x2x1_sptensor16x8x32_execute_kernel_cusparse

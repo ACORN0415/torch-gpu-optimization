@@ -41,3 +41,5 @@ At 4096² and RHS 32, Nsight Systems records six launches for PyTorch split and 
 [Residual K and RHS tile tuning](tiles/)
 
 [Packed residual entry loads](packed/)
+
+[Guarded 32-bit dense operand offsets](offsets/)
