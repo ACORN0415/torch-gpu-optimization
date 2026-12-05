@@ -1,0 +1,8 @@
+torch.float16 pack_input=False, splits=1, pitched buffers and updated inputs passed
+torch.float16 pack_input=False, splits=8, pitched buffers and updated inputs passed
+torch.float16 pack_input=True, splits=1, pitched buffers and updated inputs passed
+torch.float16 pack_input=True, splits=8, pitched buffers and updated inputs passed
+torch.bfloat16 pack_input=False, splits=1, pitched buffers and updated inputs passed
+torch.bfloat16 pack_input=False, splits=8, pitched buffers and updated inputs passed
+torch.bfloat16 pack_input=True, splits=1, pitched buffers and updated inputs passed
+torch.bfloat16 pack_input=True, splits=8, pitched buffers and updated inputs passed
