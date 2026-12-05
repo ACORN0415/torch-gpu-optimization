@@ -46,3 +46,5 @@ nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cu
 ```
 
 [Threshold 64 seed 1](min64-seed-1.csv) · [Threshold 128 seed 1](min128-seed-1.csv)
+
+[SIMT tail index compression and timing](compact-tail/)

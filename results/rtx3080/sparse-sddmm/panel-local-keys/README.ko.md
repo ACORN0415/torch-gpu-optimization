@@ -29,3 +29,5 @@ bcsstk17에서 기준 64의 자연 순서 플랜은 4,193 KiB, 패널 플랜은 
 방식별 32회 호출을 기록했습니다. bcsstk17에서 기준 64의 자연 순서는 Tensor Core·SIMT 노드 중앙값 21.18·30.85 µs, 패널 순서는 25.12·14.67 µs였습니다. 압축 SIMT 노드 하나는 50.98 µs였습니다. 이 값들은 배치 재생과 별도로 측정한 노드별 중앙값입니다. [프로파일](profile/)
 
 [환경과 재현 명령](README.md#reproduce) · [타일 기준 64 시드 1](min64-seed-1.csv) · [타일 기준 128 시드 1](min128-seed-1.csv)
+
+[SIMT 잔여 인덱스 압축 결과](compact-tail/README.ko.md)

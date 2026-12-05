@@ -1,0 +1,8 @@
+CPU: ordered and unordered spans 255/256/65535/65536, including a partial final program
+mixed FP16/BF16, tile/CSR order, matches raw indices exactly
+all-tail-uint16 FP16/BF16, tile/CSR order, matches raw indices exactly
+all-tail-wide-columns FP16/BF16, tile/CSR order, matches raw indices exactly
+all-tail-wide-rows FP16/BF16, tile/CSR order, matches raw indices exactly
+single-edge FP16/BF16, tile/CSR order, matches raw indices exactly
+all-dense FP16/BF16, tile/CSR order, matches raw indices exactly
+empty FP16/BF16, tile/CSR order, matches raw indices exactly
