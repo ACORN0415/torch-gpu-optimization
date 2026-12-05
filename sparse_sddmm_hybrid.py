@@ -7,7 +7,10 @@ import torch
 import triton
 import triton.language as tl
 
-from sparse_sddmm import _sampled_dot
+from sparse_sddmm import _compact_columns_for_max, _encode_row_tiles, _sampled_dot
+
+
+TAIL_EDGES = 8
 
 
 class TilePlan(NamedTuple):
@@ -22,6 +25,7 @@ class TilePlan(NamedTuple):
     col_order: torch.Tensor
     map_offsets: torch.Tensor | None = None
     tile_columns: torch.Tensor | None = None
+    tail_row_bases: torch.Tensor | None = None
 
     def to(self, device):
         return TilePlan(self.shape, self.nnz, *(tensor.to(device) if tensor is not None else None for tensor in self[2:]))
@@ -46,7 +50,7 @@ def _panel_column_order(rows, columns, n, row_panels):
 
 def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
                      col_order=None, tail_order="tile", compact_mapping=False, bucket_tiles=False,
-                     panel_columns=False):
+                     panel_columns=False, compact_tail=False):
     """Partition a CPU CSR pattern into dense 16×16 tiles and sampled edges.
 
     Tail execution follows first-seen tile order or original CSR order.
@@ -56,11 +60,15 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     tile IDs than CSR entries. Larger tile grids use the sorted grouping.
     With panel_columns, group columns by decreasing frequency in each
     16-row panel independently.
+    With compact_tail, encode SIMT row tiles and column IDs in narrower types
+    where their ranges allow it.
     """
     if tail_order not in ("tile", "csr") or type(compact_mapping) is not bool or type(bucket_tiles) is not bool:
         raise ValueError("Expected a valid tail order and boolean planner options")
     if type(panel_columns) is not bool or (panel_columns and col_order is not None):
         raise ValueError("Panel columns require a boolean option and no global column permutation")
+    if type(compact_tail) is not bool:
+        raise ValueError("Expected a boolean compact_tail option")
     m, n = shape
     if (min(m, n) < 0 or max(m, n) > np.iinfo(np.int32).max or not 1 <= minimum <= 256 or offsets.shape != (m + 1,)
             or cols.ndim != 1 or offsets.device.type != "cpu" or cols.device.type != "cpu"
@@ -108,8 +116,9 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     dense = np.flatnonzero(counts >= minimum)
     empty = torch.empty(0, dtype=torch.int32)
     if not dense.size:
-        return TilePlan((m, n), len(indices), empty.view(0, 2), empty.view(0, 256),
+        plan = TilePlan((m, n), len(indices), empty.view(0, 2), empty.view(0, 256),
                         torch.from_numpy(rows), cols.contiguous().clone(), empty, empty, empty)
+        return _compact_tail_indices(plan, ordered=True) if compact_tail else plan
 
     # Preserve first-seen tile order, including the optional tile-ordered tail.
     if use_buckets:
@@ -149,7 +158,21 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
                     torch.from_numpy(rows[tail]), torch.from_numpy(indices[tail]), torch.from_numpy(tail),
                     row_order.contiguous().clone() if row_order is not None else empty,
                     col_order.contiguous().clone() if col_order is not None else empty, map_offsets, tile_columns)
-    return compact_tile_mapping(plan) if compact_mapping and tile_columns is not None else plan
+    if compact_mapping and tile_columns is not None:
+        plan = compact_tile_mapping(plan)
+    return _compact_tail_indices(plan, ordered=tail_order == "csr") if compact_tail else plan
+
+
+def _compact_tail_indices(plan, *, ordered):
+    if not plan.tail_rows.numel():
+        return plan
+    rows, bases = plan.tail_rows, None
+    # One or two edges cannot amortize an int32 row base for a uint16 tile.
+    # Such a short tail can still use a uint8 or uint16 column vector.
+    if rows.numel() > 2:
+        rows, bases = _encode_row_tiles(rows, TAIL_EDGES, ordered=ordered)
+    columns = _compact_columns_for_max(plan.tail_cols, plan.tail_cols.max().item())
+    return plan._replace(tail_rows=rows, tail_cols=columns, tail_row_bases=bases)
 
 
 def _mapping_from_edges(tile_ids, lanes, destinations, counts, *, compact, column_order, column_blocks):
@@ -376,8 +399,7 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     All plan and group tensors must remain unchanged. Key grouping can use
     the conventional query-by-key accumulator via key_row_major.
     """
-    indices = (plan.blocks, plan.mapping, plan.tail_rows, plan.tail_cols, plan.destinations,
-               plan.row_order, plan.col_order)
+    indices = (plan.blocks, plan.mapping, plan.destinations, plan.row_order, plan.col_order)
     if (a.ndim != 2 or b.ndim != 2 or (a.shape[0], b.shape[0]) != plan.shape
             or a.shape[1] != b.shape[1] or not 1 <= a.shape[1] <= 1024
             or not a.is_cuda or b.device != a.device or b.dtype != a.dtype
@@ -393,6 +415,20 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
             raise ValueError("Expected a key group schedule without a row group schedule")
         pairs = key_groups.tile_ids
     tile_count = plan.blocks.shape[0]
+    tail_rows, tail_cols, tail_bases = plan.tail_rows, plan.tail_cols, plan.tail_row_bases
+    nnz_tail = tail_rows.numel()
+    if (
+        tail_rows.ndim != 1 or tail_cols.shape != tail_rows.shape
+        or any(t.device != a.device or not t.is_contiguous() for t in (tail_rows, tail_cols))
+        or tail_cols.dtype not in (torch.int32, torch.uint8, torch.uint16)
+        or (tail_bases is None and tail_rows.dtype != torch.int32)
+        or (tail_bases is not None and (
+            tail_rows.dtype not in (torch.uint8, torch.uint16)
+            or tail_bases.dtype != torch.int32 or tail_bases.device != a.device
+            or tail_bases.shape != (triton.cdiv(nnz_tail, TAIL_EDGES),) or not tail_bases.is_contiguous()
+        ))
+    ):
+        raise ValueError("Expected valid SIMT tail indices")
     tile_columns = plan.tile_columns
     if tile_columns is not None and (
         group_by_key or tile_columns.shape != (tile_count, 16) or tile_columns.dtype != torch.int32
@@ -434,10 +470,10 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                 x, y, plan.blocks, plan.mapping, plan.map_offsets, out, m, n, k, row_order, col_order, tile_columns,
                 pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
             )
-        nnz_tail = plan.tail_rows.numel()
         if nnz_tail:
-            _sampled_dot[(triton.cdiv(nnz_tail, 8),)](
-                a, b, plan.tail_rows, plan.tail_cols, out, nnz_tail, k, 8, triton.next_power_of_2(k),
+            _sampled_dot[(triton.cdiv(nnz_tail, TAIL_EDGES),)](
+                a, b, tail_rows, tail_cols, out, nnz_tail, k, TAIL_EDGES, triton.next_power_of_2(k),
                 plan.destinations if plan.destinations.numel() else None,
+                row_bases=tail_bases,
             )
     return out

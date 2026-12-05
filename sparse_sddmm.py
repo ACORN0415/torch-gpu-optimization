@@ -113,25 +113,36 @@ def make_compact_rows(offsets, *, edges_per_program=32):
         raise ValueError("Expected nondecreasing CSR offsets starting at zero")
     row_count = offsets.numel() - 1
     rows = torch.arange(row_count, dtype=torch.int32).repeat_interleave(counts, output_size=offsets[-1].item())
+    rows, bases = _encode_row_tiles(rows, edges_per_program, ordered=True)
+    return CompactRows(row_count, edges_per_program, rows, bases)
+
+
+def _encode_row_tiles(rows, edges_per_program, *, ordered):
+    """Encode an owned CPU row vector with per-program bases."""
     if not rows.numel():
-        return CompactRows(row_count, edges_per_program, rows, None)
+        return rows, None
     bases = rows[::edges_per_program].clone(memory_format=torch.contiguous_format)
     complete, remainder = divmod(rows.numel(), edges_per_program)
     complete_end = complete * edges_per_program
     tiles = rows[:complete_end].view(complete, edges_per_program)
-    # CSR rows are nondecreasing. Only the last row of each tile
-    # is needed to choose an encoding before mutating the owned row vector.
-    largest = (tiles[:, -1] - bases[:complete]).max().item() if complete else 0
+    if not ordered:
+        if complete:
+            bases[:complete] = tiles.amin(dim=1)
+        if remainder:
+            bases[-1] = rows[complete_end:].min()
+    maxima = tiles[:, -1] if ordered else tiles.amax(dim=1)
+    largest = (maxima - bases[:complete]).max().item() if complete else 0
     if remainder:
-        largest = max(largest, rows[-1].item() - bases[-1].item())
+        tail_max = rows[-1] if ordered else rows[complete_end:].max()
+        largest = max(largest, tail_max.item() - bases[-1].item())
     if largest > 65535:
-        return CompactRows(row_count, edges_per_program, rows, None)
+        return rows, None
 
     tiles.sub_(bases[:complete, None])
     if remainder:
         rows[complete_end:].sub_(bases[-1])
     dtype = torch.uint8 if largest <= 255 else torch.uint16
-    return CompactRows(row_count, edges_per_program, rows.to(dtype), bases)
+    return rows.to(dtype), bases
 
 
 
