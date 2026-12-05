@@ -140,7 +140,8 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile
 @triton.jit
 def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: tl.constexpr,
                       BV: tl.constexpr, KEYS: tl.constexpr, FIRST: tl.constexpr = 0,
-                      KEY_BASE: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0):
+                      KEY_BASE: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0,
+                      QK: tl.constexpr = 32):
     tile = (tl.program_id(0) - PID_OFFSET).to(tl.int64)
     lane = tl.arange(0, 16)
     row = tl.load(starts + FIRST + tile).to(tl.int64) + lane
@@ -151,8 +152,8 @@ def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: 
     valid = ((bits >> (slot[None, :] % 32)) & 1) != 0
     active = tl.sum(valid.to(tl.int32), axis=1) != 0
     qk = tl.zeros((16, KEYS), tl.float32)
-    for block in range(tl.cdiv(D, 32)):
-        d = block * 32 + tl.arange(0, 32)
+    for block in range(tl.cdiv(D, QK)):
+        d = block * QK + tl.arange(0, QK)
         query = tl.load(q + row[:, None] * D + d[None, :], d[None, :] < D, 0)
         key = tl.load(k + col[:, None] * D + d[None, :], (col[:, None] >= 0) & (d[None, :] < D), 0)
         qk = tl.dot(query, tl.trans(key), qk)
@@ -176,14 +177,14 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
                             row_ends, grid_ends, empty, empty_count, active_grid,
                             WINDOWS: tl.constexpr, TILES: tl.constexpr, LIMIT: tl.constexpr,
                             D: tl.constexpr, F: tl.constexpr, W: tl.constexpr, V: tl.constexpr,
-                            BV: tl.constexpr, GROUPS: tl.constexpr):
+                            BV: tl.constexpr, GROUPS: tl.constexpr, QK: tl.constexpr):
     if tl.program_id(0) < WINDOWS:
         for group in tl.static_range(len(GROUPS)):
             if ((tl.program_id(0) >= GROUPS[group][2])
                     & (tl.program_id(0) < GROUPS[group][2] + GROUPS[group][1])):
                 _attention_window(
                     q, k, v, starts, columns, masks, out, D, W, BV, GROUPS[group][0],
-                    GROUPS[group][2], GROUPS[group][3], GROUPS[group][2],
+                    GROUPS[group][2], GROUPS[group][3], GROUPS[group][2], QK,
                 )
     else:
         _packed_attention(
@@ -194,10 +195,12 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
 
 
 def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
-                                 single_launch=False, remainder_warps=2, output_dtype=torch.float32):
+                                 single_launch=False, remainder_warps=2, output_dtype=torch.float32,
+                                 qk_tile=32):
     """Run a window plan with finite BF16 features and FP32 accumulation.
 
     Store the final output directly in FP32 or BF16.
+    qk_tile sets the Tensor Core dot's feature tile in the window branch.
     """
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
@@ -212,6 +215,8 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         raise ValueError("Expected two or four remainder warps")
     if output_dtype not in (torch.float32, torch.bfloat16):
         raise ValueError("Expected FP32 or BF16 attention output")
+    if type(qk_tile) is not int or qk_tile not in (16, 32, 64):
+        raise ValueError("Expected a Tensor Core QK tile of 16, 32 or 64")
     windows = plan.starts.numel()
     width = v.shape[1]
     shape = (q.shape[0], width)
@@ -240,7 +245,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     result, plan.buckets.row_ids, tuple(row_ends), tuple(grid_ends),
                     plan.empty_rows if zero_tiles else None, empty_count, grid,
                     windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
-                    max(16, full_value_tile), plan.tile_groups, num_warps=remainder_warps,
+                    max(16, full_value_tile), plan.tile_groups, qk_tile, num_warps=remainder_warps,
                 )
             return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
@@ -261,6 +266,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
             for size, count, first, key_base in plan.tile_groups:
                 _attention_window[(count,)](
                     q, k, v, plan.starts, plan.columns, plan.masks, result, q.shape[1], width,
-                    max(16, triton.next_power_of_2(width)), size, first, key_base, num_warps=4,
+                    max(16, triton.next_power_of_2(width)), size, first, key_base,
+                    QK=qk_tile, num_warps=4,
                 )
     return result

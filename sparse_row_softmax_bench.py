@@ -28,6 +28,7 @@ WINDOW_ZERO_CONTROL = "hybrid-window-full-zero"
 WINDOW_SIMT_W4 = "window-simt-control-w4"
 WINDOW_LAUNCH_METHODS = ("hybrid-window-one-w4", "hybrid-window-two-w4", "hybrid-window-one-w2")
 WINDOW_OUTPUT_METHODS = (WINDOW_METHOD, "hybrid-window-one-w2")
+WINDOW_QK_TILES = {f"hybrid-window-qk{tile}": tile for tile in (16, 32, 64)}
 ATTENTION_METHODS = (WINDOW_METHOD, WINDOW_ZERO_CONTROL, WINDOW_SIMT_W4, *WINDOW_LAUNCH_METHODS, "window-simt-control", "dispatch-spmm", "dispatch-active-spmm", "fused-attention", "fused-attention-fill")
 BUCKET_METHODS = ("active", "bucketed", "dispatch")
 
@@ -320,6 +321,18 @@ def check_attention_windows():
     weights = expected_probabilities(q, k, rows, cols, degree)
     expected = torch.segment_reduce(weights.double()[:, None] * v[cols].double(), "sum", lengths=degree).float()
     torch.testing.assert_close(out, expected, atol=4e-5, rtol=2e-5)
+    for tile in (16, 32, 64):
+        for one_grid in (False, True):
+            actual = sampled_csr_attention_hybrid(q, k, v, plan, qk_tile=tile, single_launch=one_grid)
+            torch.testing.assert_close(actual, expected, atol=4e-5, rtol=2e-5)
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                actual = sampled_csr_attention_hybrid(q, k, v, plan, qk_tile=tile, single_launch=one_grid)
+            v.neg_()
+            actual.fill_(float("nan"))
+            graph.replay()
+            torch.testing.assert_close(actual, -expected, atol=4e-5, rtol=2e-5)
+            v.neg_()
     malformed = torch.tensor([0, 2147483647, -2, 1], dtype=torch.int32)
     try:
         make_attention_window_plan(malformed, columns[:1], (3, 32))
@@ -327,7 +340,7 @@ def check_attention_windows():
         pass
     else:
         raise AssertionError("Expected malformed CSR rejection")
-    print("Tensor Core windows and SIMT tail pass odd-width Graph replay", flush=True)
+    print("Tensor Core QK tiles and SIMT tail pass odd-width reference and Graph checks", flush=True)
 
 
 def check_attention_window_output():
@@ -374,7 +387,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--matrix", type=Path)
-    parser.add_argument("--profile", choices=(*MERGE_METHODS, *WORKSPACE_METHODS, *OUTPUT_METHODS, *METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT))
+    parser.add_argument("--profile", choices=(*MERGE_METHODS, *WORKSPACE_METHODS, *OUTPUT_METHODS, *METHODS, *BUCKET_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *ATTENTION_PACKS, *ATTENTION_PACK_LIMITS, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT, *WINDOW_QK_TILES))
     parser.add_argument("--profile-clock", choices=("eager-wall", "graph-gpu"), default="eager-wall")
     parser.add_argument("--attention-compact-sweep", action="store_true")
     parser.add_argument("--attention-parallel-sweep", action="store_true")
@@ -389,6 +402,8 @@ def main():
     parser.add_argument("--window-min-edges", type=int, default=128)
     parser.add_argument("--window-key-tile", type=int, choices=(32, 64, 128), default=32)
     parser.add_argument("--window-launch-sweep", action="store_true")
+    parser.add_argument("--window-qk-sweep", action="store_true")
+    parser.add_argument("--window-feature-width", type=int, default=64)
     parser.add_argument("--attention-windows", action="store_true")
     parser.add_argument("--window-fixture", choices=("clustered", "mixed", "variable-keys"))
     parser.add_argument("--clustered-windows", type=int, choices=range(257), metavar="0..256")
@@ -402,6 +417,12 @@ def main():
     args = parser.parse_args()
     if args.value_width < 1:
         parser.error("--value-width must be positive")
+    window_qk = args.window_qk_sweep or args.profile in WINDOW_QK_TILES
+    if not 1 <= args.window_feature_width <= 128 or (args.window_feature_width != 64 and not window_qk):
+        parser.error("A custom window feature width from 1 to 128 requires a QK window sweep")
+    if window_qk and (args.compare_output or args.compare_workspace or args.compare_merge
+                      or (args.profile and args.profile not in WINDOW_QK_TILES)):
+        parser.error("Choose only a window QK variant for this sweep")
     tile_sweep = args.attention_tile_sweep or args.profile in ATTENTION_TILES
     split_sweep = args.attention_split_sweep or args.profile in ATTENTION_SPLITS
     compact_sweep = (args.attention_compact_sweep or args.profile in ATTENTION_COMPACT
@@ -414,9 +435,9 @@ def main():
     pack_limits = args.attention_pack_limit_sweep or args.profile in ATTENTION_PACK_LIMITS
     pack_sweep = pack_limits or args.attention_pack_sweep or args.profile in ATTENTION_PACKS
     packs = {**ATTENTION_PACKS, **ATTENTION_PACK_LIMITS} if pack_limits else ATTENTION_PACKS
-    if (tile_sweep or split_sweep or pack_sweep or qk_sweep or window_output) and args.value_width > 128:
+    if (tile_sweep or split_sweep or pack_sweep or qk_sweep or window_output or window_qk) and args.value_width > 128:
         parser.error("The attention tile sweep supports value widths up to 128")
-    windows = (args.attention_windows or args.window_launch_sweep or window_output
+    windows = (args.attention_windows or args.window_launch_sweep or window_output or window_qk
                or args.profile in (WINDOW_METHOD, WINDOW_ZERO_CONTROL, WINDOW_SIMT_W4, *WINDOW_LAUNCH_METHODS, "window-simt-control")
                or args.window_fixture is not None or args.clustered_windows is not None)
     if sum(x is not None for x in (args.window_fixture, args.clustered_windows, args.matrix)) > 1:
@@ -436,7 +457,7 @@ def main():
         parser.error("An output profile requires --compare-output")
     if args.compare_output and args.profile and args.profile not in OUTPUT_METHODS:
         parser.error("--compare-output requires an output profile")
-    if attention and args.profile and args.profile not in (*MERGE_METHODS, *WORKSPACE_METHODS, *OUTPUT_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT):
+    if attention and args.profile and args.profile not in (*MERGE_METHODS, *WORKSPACE_METHODS, *OUTPUT_METHODS, *ATTENTION_METHODS, *ATTENTION_TILES, *ATTENTION_SPLITS, *packs, *ATTENTION_QK_TILES, *ATTENTION_ONLINE, *ATTENTION_PARALLEL, *ATTENTION_COMPACT, *WINDOW_QK_TILES):
         parser.error("--attention requires an attention profile")
     bucket_sweep = attention or args.bucket_sweep or args.profile in BUCKET_METHODS
     args.out.mkdir(parents=True, exist_ok=True)
@@ -481,14 +502,18 @@ def main():
     rows = torch.arange(m, dtype=torch.int32).repeat_interleave(degrees).cuda()
     maximum = degrees.max().item() if degrees.numel() else 0
     full_width_fuses = (
-        triton.next_power_of_2(max(1, maximum)) * max(64, triton.next_power_of_2(args.value_width))
+        triton.next_power_of_2(max(1, maximum)) * max(
+            triton.next_power_of_2(args.window_feature_width), triton.next_power_of_2(args.value_width)
+        )
         <= 32768
     )
     if maximum > 1024:
         parser.error("The row plan supports degrees up to 1024")
-    if maximum > 512 and not qk_sweep:
+    if maximum > 512 and not (qk_sweep or window_qk):
         parser.error("This K=64 fusion benchmark supports row degrees up to 512")
-    if attention and not full_width_fuses and (not qk_sweep or tile_sweep or split_sweep or pack_sweep):
+    if attention and not full_width_fuses and not window_qk and (
+        not qk_sweep or tile_sweep or split_sweep or pack_sweep
+    ):
         parser.error("For a wide mask use the QK sweep by itself")
     buckets = None
     compact_plans = {}
@@ -531,7 +556,8 @@ def main():
         torch.cuda.synchronize()
         csr_upload_us = (perf_counter() - started) * 1e6
     degrees = degrees.cuda()
-    a, b = (torch.randn((count, 64), dtype=torch.bfloat16, device="cuda") for count in (m, n))
+    a, b = (torch.randn((count, args.window_feature_width), dtype=torch.bfloat16, device="cuda")
+            for count in (m, n))
     scale = a.shape[1]**-0.5
     methods = {
         "edge-then-softmax": lambda: csr_row_softmax(
@@ -698,6 +724,13 @@ def main():
             }
         if qk_sweep and args.profile and args.profile not in methods:
             parser.error("The requested QK variant exceeds the fused attention tile limit")
+        if window_qk:
+            methods = {
+                name: lambda tile=tile: sampled_csr_attention_hybrid(
+                    a, b, values, window_plan, single_launch=True, qk_tile=tile,
+                )
+                for name, tile in WINDOW_QK_TILES.items()
+            }
     meta = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                 dtype="bfloat16", width=a.shape[1], rows=m, columns=n, nnz=cols.numel(), max_degree=maximum,
                 value_width=args.value_width if attention else None,
@@ -797,7 +830,7 @@ def main():
             else:
                 assert output.dtype == torch.float32
                 torch.testing.assert_close(output, expected,
-                                           atol=4e-5 if name in (WINDOW_METHOD, WINDOW_ZERO_CONTROL, *WINDOW_LAUNCH_METHODS) else 4e-6 if attention else 2e-6,
+                                           atol=4e-5 if name in (WINDOW_METHOD, WINDOW_ZERO_CONTROL, *WINDOW_LAUNCH_METHODS, *WINDOW_QK_TILES) else 4e-6 if attention else 2e-6,
                                            rtol=2e-5)
             max_abs = (output - expected).abs().max().item() if output.numel() else 0
             del output
