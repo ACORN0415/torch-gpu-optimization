@@ -8,28 +8,37 @@ import triton.language as tl
 
 
 @triton.jit
+def _sum_sampled_features(a, b, row, col, edge_valid, features, K: tl.constexpr):
+    valid = edge_valid[:, None] & (features[None, :] < K)
+    x = tl.load(a + row[:, None] * K + features[None, :], valid, 0).to(tl.float32)
+    y = tl.load(b + col[:, None] * K + features[None, :], valid, 0).to(tl.float32)
+    return tl.sum(x * y, axis=1)
+
+
+@triton.jit
 def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr,
-                 destinations=None, row_bases=None, column_high_bits=None, ROW_GROUP: tl.constexpr = None):
+                 destinations=None, row_bases=None, column_high_bits=None, ROW_GROUP: tl.constexpr = None,
+                 SUFFIX: tl.constexpr = 0):
     edge = tl.program_id(0).to(tl.int64) * E + tl.arange(0, E)
-    feature = tl.arange(0, F)
-    row = tl.load(rows + edge, edge < nnz, 0).to(tl.int64)
+    edge_valid = edge < nnz
+    row = tl.load(rows + edge, edge_valid, 0).to(tl.int64)
     if row_bases is not None:
         if ROW_GROUP is None or ROW_GROUP == E:
             row += tl.load(row_bases + tl.program_id(0)).to(tl.int64)
         elif E < ROW_GROUP:
             row += tl.load(row_bases + tl.program_id(0) // (ROW_GROUP // E)).to(tl.int64)
         else:
-            row += tl.load(row_bases + edge // ROW_GROUP, edge < nnz, 0).to(tl.int64)
-    col = tl.load(cols + edge, edge < nnz, 0).to(tl.int64)
+            row += tl.load(row_bases + edge // ROW_GROUP, edge_valid, 0).to(tl.int64)
+    col = tl.load(cols + edge, edge_valid, 0).to(tl.int64)
     if column_high_bits is not None:
         word = tl.load(column_high_bits + tl.program_id(0) // (32 // E)).to(tl.uint32, bitcast=True)
         high = ((word >> (edge % 32).to(tl.uint32)) & 1).to(tl.int64)
         col += high << 16
-    valid = (edge[:, None] < nnz) & (feature[None, :] < K)
-    x = tl.load(a + row[:, None] * K + feature[None, :], valid, 0).to(tl.float32)
-    y = tl.load(b + col[:, None] * K + feature[None, :], valid, 0).to(tl.float32)
-    dst = edge if destinations is None else tl.load(destinations + edge, edge < nnz, 0).to(tl.int64)
-    tl.store(out + dst, tl.sum(x * y, axis=1), edge < nnz)
+    value = _sum_sampled_features(a, b, row, col, edge_valid, tl.arange(0, F), K)
+    if SUFFIX:
+        value += _sum_sampled_features(a, b, row, col, edge_valid, F + tl.arange(0, SUFFIX), K)
+    dst = edge if destinations is None else tl.load(destinations + edge, edge_valid, 0).to(tl.int64)
+    tl.store(out + dst, value, edge_valid)
 
 
 @triton.jit

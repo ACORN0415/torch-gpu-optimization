@@ -27,8 +27,14 @@ METHODS = ("edge", "compact-edge", "natural", "global-rcm", "panel", "row-rcm-pa
 TAIL_METHODS = ("edge", "compact-edge", "panel", "panel-compact", "panel-csr", "panel-csr-compact")
 TAIL_GEOMETRIES = ((4, 1), (8, 2), (8, 4), (16, 2), (16, 4), (32, 2), (32, 4))
 GEOMETRY_METHODS = {
-    f"{kind}-e{edges}-w{warps}": (kind, edges, warps)
+    f"{kind}-e{edges}-w{warps}": (kind, dict(tail_edges_per_program=edges, tail_num_warps=warps))
     for kind in ("raw", "compact") for edges, warps in TAIL_GEOMETRIES
+}
+FEATURE_METHODS = {
+    f"{label}-e{edges}-w{warps}": ("compact", dict(
+        tail_edges_per_program=edges, tail_num_warps=warps, tail_split_features=label == "split"
+    ))
+    for label in ("padded", "split") for edges, warps in TAIL_GEOMETRIES
 }
 CALLS = 16
 
@@ -64,12 +70,14 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--tail-sweep", action="store_true")
     mode.add_argument("--tail-geometry", action="store_true")
+    mode.add_argument("--tail-features", action="store_true")
     parser.add_argument("--holdout", action="store_true")
-    parser.add_argument("--profile", choices=sorted(set(METHODS + TAIL_METHODS).union(GEOMETRY_METHODS)))
+    parser.add_argument("--profile", choices=sorted(set(METHODS + TAIL_METHODS).union(GEOMETRY_METHODS, FEATURE_METHODS)))
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or (args.profile and args.case is None):
         parser.error("select --out or --case with --profile")
-    names = GEOMETRY_METHODS if args.tail_geometry else TAIL_METHODS if args.tail_sweep else METHODS
+    launch_methods = FEATURE_METHODS if args.tail_features else GEOMETRY_METHODS if args.tail_geometry else None
+    names = launch_methods or (TAIL_METHODS if args.tail_sweep else METHODS)
     if args.profile and args.profile not in names:
         parser.error("select a profile method available in the chosen sweep")
     if not 1 <= args.width <= 1024:
@@ -103,10 +111,11 @@ def main():
             "compact-edge": (0, cols.numel(), compact_bytes, compact_ms, compact_bytes),
         }
         reorder_ms = 0
-        if args.tail_geometry:
+        if launch_methods:
+            kinds = dict.fromkeys(kind for kind, launch in launch_methods.values())
             options = {
                 kind: dict(panel_columns=True, tail_order="csr", compact_tail=kind == "compact")
-                for kind in ("raw", "compact")
+                for kind in kinds
             }
         elif args.tail_sweep:
             options = {
@@ -129,9 +138,8 @@ def main():
             }
         for kind, opts in options.items():
             launches = (
-                {name: dict(tail_edges_per_program=edges, tail_num_warps=warps)
-                 for name, (plan_kind, edges, warps) in GEOMETRY_METHODS.items() if plan_kind == kind}
-                if args.tail_geometry else {kind: {}}
+                {name: launch for name, (plan_kind, launch) in launch_methods.items() if plan_kind == kind}
+                if launch_methods else {kind: {}}
             )
             if args.profile and args.profile not in launches:
                 continue

@@ -391,7 +391,7 @@ def _tile_sddmm(a, b, blocks, mapping, map_offsets, out, M: tl.constexpr, N: tl.
 
 
 def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major=False,
-                       tail_edges_per_program=TAIL_EDGES, tail_num_warps=4):
+                       tail_edges_per_program=TAIL_EDGES, tail_num_warps=4, tail_split_features=False):
     """Sample FP16/BF16 features to FP32 values in the original CSR order.
 
     Supply a plan from make_hybrid_plan whose index tensors have not been
@@ -400,6 +400,8 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     All plan and group tensors must remain unchanged. Key grouping can use
     the conventional query-by-key accumulator via key_row_major.
     Tail launch settings reuse the plan's stored edge order and index encoding.
+    Tail feature splitting reduces the power-of-two prefix and remaining
+    features separately in the same kernel, with FP32 accumulation.
     """
     indices = (plan.blocks, plan.mapping, plan.destinations, plan.row_order, plan.col_order)
     if (a.ndim != 2 or b.ndim != 2 or (a.shape[0], b.shape[0]) != plan.shape
@@ -420,6 +422,8 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
     if (type(tail_edges_per_program) is not int or tail_edges_per_program not in (4, 8, 16, 32)
             or type(tail_num_warps) is not int or tail_num_warps not in (1, 2, 4)):
         raise ValueError("Expected a supported SIMT tail edge tile and warp count")
+    if type(tail_split_features) is not bool:
+        raise ValueError("Expected a boolean tail_split_features option")
     tail_rows, tail_cols, tail_bases = plan.tail_rows, plan.tail_cols, plan.tail_row_bases
     nnz_tail = tail_rows.numel()
     if (
@@ -476,9 +480,14 @@ def sampled_dot_hybrid(a, b, plan, *, pairs=None, key_groups=None, key_row_major
                 pairs, pairs.shape[1] if pairs is not None else 2, group_by_key, key_row_major, map_kind,
             )
         if nnz_tail:
+            features = triton.next_power_of_2(k)
+            suffix = 0
+            if tail_split_features and features != k:
+                features //= 2
+                suffix = triton.next_power_of_2(k - features)
             _sampled_dot[(triton.cdiv(nnz_tail, tail_edges_per_program),)](
-                a, b, tail_rows, tail_cols, out, nnz_tail, k, tail_edges_per_program, triton.next_power_of_2(k),
+                a, b, tail_rows, tail_cols, out, nnz_tail, k, tail_edges_per_program, features,
                 plan.destinations if plan.destinations.numel() else None,
-                row_bases=tail_bases, ROW_GROUP=TAIL_EDGES, num_warps=tail_num_warps,
+                row_bases=tail_bases, ROW_GROUP=TAIL_EDGES, SUFFIX=suffix, num_warps=tail_num_warps,
             )
     return out
