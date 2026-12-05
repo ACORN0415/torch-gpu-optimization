@@ -60,3 +60,5 @@ nsys stats --report cuda_gpu_kern_sum,cuda_gpu_trace --format csv k257-case4-fus
 ```
 
 [Width 128](k128-seed-1.csv) · [Width 257](k257-seed-1.csv) · [Width 513](k513-seed-1.csv) · [Width 257 holdouts](k257-holdout-seed-1.csv) · [Focused reruns](focus/)
+
+[Independent launch geometry for the two SIMT queues](queue-geometry/)
