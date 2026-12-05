@@ -30,3 +30,5 @@ for phase in 1 2 3; do
   python linear_gemv_split_bench.py --holdout --phase "$phase" --out "results/local/simt-gemv-split/holdout-$phase"
 done
 ```
+
+[Prepared calls with reusable scratch](prepared/)

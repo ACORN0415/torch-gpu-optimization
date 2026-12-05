@@ -1,0 +1,9 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 7,
+  "profile": "simt-prepared",
+  "profile_case": 1,
+  "commit": "877f79dd2a0079f263642a01d0565c74f2e13d84"
+}
