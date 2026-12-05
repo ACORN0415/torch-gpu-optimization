@@ -42,3 +42,9 @@ For fixed buffers, `bind_empty_run_hybrid_spmm(..., fuse_run_fill=True)` returns
 Nsight Systems captured one kernel per combined call. On ca-HepTh width 67 the median fell from 66.97 to 60.00 µs. The two-kernel variant measured 42.68 µs for the hybrid kernel and 19.62 µs for the run fill. Wiki-Vote was nearly flat at 58.37 and 58.59 µs. [Nsight kernel summaries](profile/) · [Input and source hashes](environment.json)
 
 To rerun the binding stage, use `--blocks 2048` and `--matrices tail runs ca-GrQc.txt.gz ca-HepTh.txt.gz wiki-Vote.txt.gz` with the same remaining arguments. The first sweep used the source revision of the experimental module before the bound callable was added. The raw CSVs preserve that comparison.
+
+## Output-width extension
+
+The same checks passed on 108 more trials across ca-GrQc, ca-HepTh and wiki-Vote at widths 65, 79, 96, 129, 137 and 256. On ca-GrQc, the combined-run CUDA Graph improved the paired medians at width 65 by 11.6% for both input dtypes and at width 79 by 12.1% for FP16 and 11.5% for BF16. Each of those four comparisons won all three seeds. At width 96 the effects were smaller. At wider outputs the results depended on the matrix and dtype. For example, ca-HepTh at width 79 improved by 24.5% in the FP16 replay sweep, while the BF16 result was 11.9% slower. Nsight Systems on FP16 captured 71.89 → 63.13 µs for this pair and 47.42 → 42.05 µs for ca-GrQc at width 137. Wiki-Vote at width 256 changed direction between the two replay sweeps. [Paired width comparisons](paired-edges.csv) · [FP16 raw data](edges-fp16.csv) · [BF16 raw data](edges-bf16.csv) · [Nsight summaries](profile/)
+
+To reproduce the extension, use the main benchmark command with `--matrices ca-GrQc.txt.gz ca-HepTh.txt.gz wiki-Vote.txt.gz --widths 65 79 96 129 137 256 --blocks 2048`.

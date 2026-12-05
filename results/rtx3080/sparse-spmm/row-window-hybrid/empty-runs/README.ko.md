@@ -25,3 +25,7 @@
 `bind_empty_run_hybrid_spmm(..., fuse_run_fill=True)`로 고정 버퍼용 호출을 미리 준비할 수 있습니다. FP16 ca-GrQc 폭 67의 별도 eager 실험에서 기존 방식 106.82 µs, 매번 플랜을 구성하는 방식 116.78 µs, 미리 준비한 호출 100.85 µs였습니다. 한 번 드는 호출 준비 비용은 40.47 µs였습니다. 준비된 호출은 CUDA Graph 이득을 유지했고 이 입력의 eager 시드 세 개 중 두 개에서 빨랐습니다. 전체 측정에서는 eager 이득이 일관되지 않았습니다. 기존 하이브리드 호출은 행 ID를 사용해 초기화합니다. [Graph·eager 짝비교](paired-grid.csv) · [호출 준비 포함 비교](paired-bound.csv) · [FP16 원본](grid-fp16.csv) · [BF16 원본](grid-bf16.csv)
 
 Nsight Systems에서 ca-HepTh 폭 67의 단일 커널은 66.97 → 60.00 µs였습니다. 별도 채우기 방식은 하이브리드 42.68 µs와 채우기 19.62 µs로 두 커널을 실행했습니다. wiki-Vote는 58.37 → 58.59 µs였습니다. [Nsight 요약](profile/) · [입력과 소스 해시](environment.json)
+
+## 출력 폭 추가 검증
+
+ca-GrQc, ca-HepTh, wiki-Vote의 출력 폭 65·79·96·129·137·256에서 108건을 추가 실행했고, 결과 일치 및 입력 변경 후 재생 검증을 모두 통과했습니다. ca-GrQc 폭 65의 CUDA Graph 지연시간은 FP16·BF16 모두 시드별 개선율의 중앙값이 11.6%였습니다. 폭 79에서는 FP16 12.1%, BF16 11.5%였고 네 조건 모두 시드 세 개에서 개선됐습니다. 폭 96의 차이는 작았습니다. ca-HepTh 폭 79는 FP16에서 24.5% 개선됐고 BF16에서는 11.9% 느려져 자료형에 따라 방향이 달랐습니다. FP16 Nsight 커널 중앙값은 ca-HepTh 폭 79에서 71.89 → 63.13 µs, ca-GrQc 폭 137에서 47.42 → 42.05 µs였습니다. wiki-Vote 폭 256도 재생 실험의 자료형에 따라 결과 방향이 달랐습니다. [시드 짝비교](paired-edges.csv) · [FP16 원본](edges-fp16.csv) · [BF16 원본](edges-bf16.csv) · [Nsight 요약](profile/)

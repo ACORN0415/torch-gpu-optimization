@@ -86,5 +86,34 @@
       "rounds",
       "calls"
     ]
+  },
+  "width_extension": {
+    "source_commit": "3b0190933779a5c6f1bc5946772c144fe60282b8",
+    "fixtures": [
+      "ca-GrQc.txt.gz",
+      "ca-HepTh.txt.gz",
+      "wiki-Vote.txt.gz"
+    ],
+    "widths": [
+      65,
+      79,
+      96,
+      129,
+      137,
+      256
+    ],
+    "block_elements": 2048,
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "input_dtype": [
+      "fp16",
+      "bf16"
+    ],
+    "output_dtype": "fp32",
+    "rounds": 9,
+    "calls": 16
   }
 }
