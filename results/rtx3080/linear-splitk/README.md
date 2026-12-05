@@ -52,3 +52,5 @@ done
 [Balanced aggregate K-block scheduling](balanced-stream-work/)
 
 [SIMT single-row GEMV with deterministic splits](simt-gemv/)
+
+[Grouped GEMM tile traversal](tile-raster/)
