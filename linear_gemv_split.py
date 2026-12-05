@@ -4,7 +4,7 @@ import torch
 import triton
 import triton.language as tl
 
-from linear_splitk import _reduce, _validate
+from linear_splitk import _reduce, _validate, pack_linear_rows
 
 
 @triton.jit
@@ -45,23 +45,9 @@ def _gemv_partials(a, weight, out, n, k, WEIGHT_STRIDE: tl.constexpr,
 
 
 
-@torch.no_grad()
 def pack_gemv_weight(weight):
-    """Return a weight view with 128-byte-aligned row starts.
-
-    Already aligned weights are returned unchanged. The padded lanes are
-    outside the logical view and are never read by the GEMV kernel.
-    """
-    if (weight.ndim != 2 or not weight.is_cuda or weight.dtype not in (torch.float16, torch.bfloat16)
-            or not (weight.is_contiguous() or (weight.stride(1) == 1 and weight.stride(0) >= weight.shape[1]))):
-        raise ValueError("Expected CUDA FP16/BF16 weights with contiguous rows")
-    n, k = weight.shape
-    if not n or not k or (weight.stride(0) % 64 == 0 and weight.data_ptr() % 128 == 0):
-        return weight
-    padded_width = triton.cdiv(k, 64) * 64
-    packed = weight.new_empty((n, padded_width))[:, :k]
-    packed.copy_(weight)
-    return packed
+    """Return a weight view with 128-byte-aligned row starts."""
+    return pack_linear_rows(weight, alignment_bytes=128)
 
 
 def _validate_gemv(a, weight, splits, rows_per_cta, block_k, num_warps, fast_bulk, out):

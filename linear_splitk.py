@@ -242,6 +242,27 @@ def _validate(a, weight, tile_n, tile_k, out, *, allow_weight_pitch=False, allow
     return m, n, k, output
 
 
+@torch.no_grad()
+def pack_linear_rows(tensor, *, alignment_bytes=256):
+    """Return a logically identical FP16/BF16 view with aligned CUDA row starts.
+
+    Returns the original tensor when already aligned or empty. Otherwise
+    copies into new backing storage; later source writes do not propagate.
+    """
+    if type(alignment_bytes) is not int or alignment_bytes not in (128, 256):
+        raise ValueError("Expected a row alignment of 128 or 256 bytes")
+    if (tensor.ndim != 2 or not tensor.is_cuda or tensor.dtype not in (torch.float16, torch.bfloat16)
+            or not (tensor.is_contiguous() or (tensor.stride(1) == 1 and tensor.stride(0) >= tensor.shape[1]))):
+        raise ValueError("Expected a CUDA FP16/BF16 matrix with contiguous rows")
+    rows, width = tensor.shape
+    alignment = alignment_bytes // tensor.element_size()
+    if not rows or not width or (tensor.stride(0) % alignment == 0
+                                and tensor.data_ptr() % alignment_bytes == 0):
+        return tensor
+    padded = tensor.new_empty((rows, triton.cdiv(width, alignment) * alignment))
+    return padded[:, :width].copy_(tensor)
+
+
 def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, group_m=1, tile_m=16, stages=None, full_k=False, out=None):
     """Compute a @ weight.T with FP32 accumulation and input-dtype output.
 
