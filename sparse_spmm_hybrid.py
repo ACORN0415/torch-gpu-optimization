@@ -35,32 +35,44 @@ class PackedResidualSpMM(NamedTuple):
         return self._replace(tiles=self.tiles.to(device))
 
 
-def _cluster_row_windows(bounds, columns):
-    """Order eligible rows by their most frequent neighbor, then pack locally."""
+def _rows_by_frequent_neighbor(bounds, columns):
+    """Order eligible rows by their first most frequent neighbor."""
     degrees = np.diff(bounds)
     candidates = np.flatnonzero((degrees > 0) & (degrees <= 64))
-    _, inverse, counts = np.unique(columns, return_inverse=True, return_counts=True)
-    frequency = counts[inverse]
-    anchors = np.empty(candidates.size, dtype=np.int32)
-    for i, row in enumerate(candidates):
-        neighbors = columns[bounds[row]:bounds[row + 1]]
-        anchors[i] = neighbors[np.argmax(frequency[bounds[row]:bounds[row + 1]])]
-    ordered = candidates[np.argsort(anchors, kind="stable")]
-    windows = []
+    if not candidates.size:
+        return candidates
+    if int(columns.max()) < columns.size:
+        frequency = np.bincount(columns).astype(np.int32)[columns]
+    else:
+        _, inverse, counts = np.unique(columns, return_inverse=True, return_counts=True)
+        frequency = counts.astype(np.int32)[inverse]
+    nonempty = degrees > 0
+    highest = np.maximum.reduceat(frequency, bounds[:-1][nonempty])
+    # Search the matching positions in CSR order so ties retain the first entry.
+    matches = np.flatnonzero(frequency == np.repeat(highest, degrees[nonempty]))
+    anchors = columns[matches[np.searchsorted(matches, bounds[candidates])]]
+    return candidates[np.argsort(anchors, kind="stable")]
+
+
+def _cluster_row_windows(bounds, columns):
+    """Pack eligible rows in frequent-neighbor order within bounded unions."""
     current = []
     union = set()
-    for row in ordered:
-        neighbors = set(columns[bounds[row]:bounds[row + 1]])
+    for row in _rows_by_frequent_neighbor(bounds, columns):
+        neighbors = set(columns[bounds[row]:bounds[row + 1]].tolist())
+        if len(current) == 16:
+            yield np.asarray(current, dtype=np.int32), union
+            current, union = [row], neighbors
+            continue
         combined = union | neighbors
-        if len(current) == 16 or len(combined) > 64:
-            windows.append(np.asarray(current, dtype=np.int32))
+        if len(combined) > 64:
+            yield np.asarray(current, dtype=np.int32), union
             current, union = [row], neighbors
         else:
             current.append(row)
             union = combined
     if current:
-        windows.append(np.asarray(current, dtype=np.int32))
-    return windows
+        yield np.asarray(current, dtype=np.int32), union
 
 
 def make_spmm_tiles(offsets, columns, *, minimum=0.25, cluster=False, compact=False):
@@ -79,24 +91,28 @@ def make_spmm_tiles(offsets, columns, *, minimum=0.25, cluster=False, compact=Fa
     bases, neighbors, maps, tile_rows = [], [], [], []
     rows = len(bounds) - 1
     windows = (_cluster_row_windows(bounds, cols) if cluster else
-               (np.arange(first, min(first + 16, rows), dtype=np.int32) for first in range(0, rows, 16)))
+               ((np.arange(first, min(first + 16, rows), dtype=np.int32), None) for first in range(0, rows, 16)))
     tiled = np.zeros(rows, dtype=bool)
     mapping_dtype = np.int8 if compact else np.int32
-    for group in windows:
+    for group, known_keys in windows:
         starts, stops = bounds[group], bounds[group + 1]
         lengths = stops - starts
-        if lengths.sum() < minimum * 16 * 64:
+        entries = lengths.sum()
+        if entries < minimum * 16 * 64:
             continue
-        if cluster:
-            edge_ids = np.concatenate([np.arange(start, stop, dtype=np.int32)
-                                       for start, stop in zip(starts, stops)])
+        local_rows = np.repeat(np.arange(group.size), lengths)
+        if known_keys is not None:
+            local_starts = lengths.cumsum(dtype=np.int32) - lengths
+            edge_ids = np.arange(entries, dtype=np.int32) + (starts - local_starts)[local_rows]
+            tile_cols = cols[edge_ids]
+            unique = np.asarray(sorted(known_keys), dtype=np.int32)
+            inverse = np.searchsorted(unique, tile_cols)
         else:
             edge_ids = np.arange(starts[0], stops[-1], dtype=np.int32)
-        local_rows = np.repeat(np.arange(group.size), lengths)
-        tile_cols = cols[edge_ids]
-        unique, inverse = np.unique(tile_cols, return_inverse=True)
-        if unique.size > 64:
-            continue
+            tile_cols = cols[edge_ids]
+            unique, inverse = np.unique(tile_cols, return_inverse=True)
+            if unique.size > 64:
+                continue
         if np.any((local_rows[1:] == local_rows[:-1]) & (tile_cols[1:] <= tile_cols[:-1])):
             raise ValueError("Tiled rows require sorted distinct columns")
         mapping = np.full((16, 64), -1, dtype=mapping_dtype)
