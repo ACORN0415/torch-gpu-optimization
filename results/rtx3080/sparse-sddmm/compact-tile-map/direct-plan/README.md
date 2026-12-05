@@ -39,3 +39,5 @@ Medians across three independent process medians.
 | 16384 | reversed-band | 122.20 | 117.63 | 114.32 | 114.32 |
 
 At size 16384, direct construction reduces the band and mixed build medians by about 18% and 19%, respectively. It removes the transient dense table for fully compressible maps while both builders still create the full edge-grouping workspace. Whole-build tracked peaks are essentially equal in this sweep, as are resident plan bytes. The post-transform and direct Nsight kernel medians are 18.08 and 18.27 µs, respectively. The direct option is explicit and both GPU paths receive byte-for-byte identical tensors.
+
+[Bounded histogram tile grouping](bucketed/)

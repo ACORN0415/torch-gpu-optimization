@@ -1,0 +1,2 @@
+Passed exact direct, post-transform and bucketed plan checks and changed-input CUDA Graph parity.
+Passed bounded all-tail plan parity with the sort path.
