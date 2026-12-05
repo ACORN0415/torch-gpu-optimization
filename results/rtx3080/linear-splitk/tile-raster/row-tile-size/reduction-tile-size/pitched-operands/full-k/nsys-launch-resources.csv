@@ -1,0 +1,5 @@
+case,mode,registers_per_thread,dynamic_shared_bytes,local_bytes_per_thread,calls
+both-k32,masked,66,6144,0,32
+both-k32,full,77,12288,0,32
+original-k128,masked,128,24576,0,32
+original-k128,full,255,24576,0,32

@@ -36,3 +36,5 @@ Median CUDA Graph latency across processes in µs.
 | 129 × 4096 × 2049 | 4 | 128 | 1073.83 | 237.75 | 177.91 | 100.37 |
 
 At 65×2049×1025 the K-128, one-split graph median drops from 241.46 to 27.65 µs with only the weight pitched. Among all tested configurations for this shape, the best original stride is 24.45 µs and the best pitched configuration is 22.18 µs. For 129×4096×2049 the corresponding best medians are 95.76 and 86.06 µs. Some K-32 layouts regress. The pitched GEMM accepts pre-existing views and performs no implicit packing.
+
+[Complete K tiles with an isolated masked tail](full-k/)
