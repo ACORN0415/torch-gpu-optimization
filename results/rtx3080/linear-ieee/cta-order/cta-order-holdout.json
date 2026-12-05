@@ -1,0 +1,100 @@
+{
+  "source_commit": "7f2c3d0cab863e58d9d393bfc54731f2f4b18550",
+  "source_sha256": {
+    "results/local/linear-ieee-cutlass/cta-order-probe.py": "66a8f7094d6f5ba29e33fd4b783af47e8ea05c3b88b93290ed5ea0c8f5519a29",
+    "src/torch_gpu_optimization/linear/linear_ieee.py": "307bc09ee330ac317fb1e072ef71a724028336840ee0a83a675c9d1ce9e29cfe"
+  },
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "compute_capability": [
+    8,
+    6
+  ],
+  "sm_count": 68,
+  "l2_bytes": 5242880,
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "profile": null,
+  "check_mapping": false,
+  "shapes": [
+    [
+      12,
+      4224,
+      1024
+    ],
+    [
+      12,
+      4352,
+      1024
+    ],
+    [
+      12,
+      4480,
+      1024
+    ],
+    [
+      9,
+      4097,
+      384
+    ],
+    [
+      12,
+      4353,
+      384
+    ],
+    [
+      12,
+      4481,
+      417
+    ],
+    [
+      15,
+      4609,
+      496
+    ],
+    [
+      12,
+      4353,
+      513
+    ],
+    [
+      12,
+      6145,
+      3073
+    ],
+    [
+      17,
+      6145,
+      3073
+    ],
+    [
+      32,
+      4096,
+      4096
+    ]
+  ],
+  "dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "seeds": [
+    29,
+    53
+  ],
+  "pitches": [
+    "aligned"
+  ],
+  "distributions": [
+    "uniform"
+  ],
+  "phases": [
+    "complete",
+    "producer"
+  ],
+  "mask": "interior",
+  "span": 512,
+  "bn": 128,
+  "warps": 2,
+  "calls": 48,
+  "rounds": 11,
+  "order_seed": 2027
+}

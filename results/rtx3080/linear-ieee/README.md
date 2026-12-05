@@ -17,6 +17,8 @@ The benchmarks check a sample of output columns against independently accumulate
 
 The optional aligned layout and its SM86 interior-tile benchmark are documented in the [aligned packed weight results](aligned-interior/README.md).
 
+[The RTX 3080 CTA grid order study](cta-order/README.md) compares four index mappings at fixed arithmetic and scratch size.
+
 ## RTX 3080 results
 
 The six shapes, two weight types and three seeds produced 36 original conditions. A separate run repeated 18 conditions at 4,096×4,096 weights. The fused path beat the copy-then-IEEE path in all 54 cases on both clocks. Median paired Graph time fell **27.69%** in the main suite and **26.20%** in the repeat. Median synchronized eager time fell **25.12%** and **28.83%**, respectively. Both PyTorch cuBLAS paths were faster than fused IEEE in every tested condition.

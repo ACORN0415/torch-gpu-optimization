@@ -26,14 +26,22 @@ from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tun
 
 
 CUTLASS_PIN = "afa1772203677c5118fcd82537a9c8fefbcc7008"
-TILES = {
+DEFAULT_TILES = {
     "triton-32x16-w4": (32, 16, 4),
     "triton-32x32-w2": (32, 32, 2),
     "triton-64x32-w2": (64, 32, 2),
     "triton-128x16-w2": (128, 16, 2),
     "triton-128x32-w4": (128, 32, 4),
 }
-METHODS = ("cutlass-simt", "triton-policy", *TILES)
+METHODS = ("cutlass-simt", "triton-policy", *DEFAULT_TILES)
+TILES = {
+    **DEFAULT_TILES,
+    "triton-16x16-w2": (16, 16, 2),
+    "triton-32x16-w2": (32, 16, 2),
+    "triton-64x16-w2": (64, 16, 2),
+    "triton-64x16-w4": (64, 16, 4),
+    "triton-128x16-w4": (128, 16, 4),
+}
 PITCHED_METHODS = ("cutlass-pitched", "triton-pitched-masked", "triton-pitched-policy")
 
 
@@ -111,7 +119,7 @@ def main():
     ))
     parser.add_argument("--dtypes", nargs="+", choices=DTYPES, default=tuple(DTYPES))
     parser.add_argument("--seeds", nargs="+", type=int, default=(1, 2, 3))
-    available = (*METHODS, *PITCHED_METHODS)
+    available = ("cutlass-simt", "triton-policy", *TILES, *PITCHED_METHODS)
     parser.add_argument("--methods", nargs="+", choices=available, default=METHODS)
     parser.add_argument("--distribution", choices=("normal", "uniform"), default="normal")
     parser.add_argument("--split-k", type=int, default=512, choices=(128, 256, 512, 1024, 2048))
@@ -125,11 +133,12 @@ def main():
         parser.error("choose output or profile and positive timing repetitions")
     if args.profile and any(len(x) != 1 for x in (args.shapes, args.dtypes, args.seeds)):
         parser.error("profiling uses one shape, dtype and seed")
+    names = (args.profile,) if args.profile else tuple(dict.fromkeys(("cutlass-simt", "triton-32x16-w4", *args.methods)))
+    min_bn = min((TILES[name][0] for name in names if name in TILES), default=32)
     if any(max(m, n, k) >= 2**31 or triton.cdiv(m, 16) > 65_535
-           or triton.cdiv(n, 32) > 65_535 or triton.cdiv(k, args.split_k) > 65_535
+           or triton.cdiv(n, min_bn) > 65_535 or triton.cdiv(k, args.split_k) > 65_535
            for m, n, k in args.shapes):
         parser.error("shape exceeds the comparison kernels' index or grid limit")
-    names = (args.profile,) if args.profile else tuple(dict.fromkeys(("cutlass-simt", "triton-32x16-w4", *args.methods)))
     torch.set_num_threads(2)
     cutlass = CutlassPartials(args.library)
     records = []
