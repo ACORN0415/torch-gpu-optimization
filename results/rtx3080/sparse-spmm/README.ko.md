@@ -25,3 +25,5 @@
 [고정 버퍼 실행 바인딩과 호스트 제출 시간 단축](row-window-hybrid/launch-binding/README.ko.md)
 
 [BlockSmith FP16 저자 코드 재현](blocksmith/README.ko.md)
+
+[CSR을 변환하지 않고 행을 묶는 경로](natural-csr/README.ko.md)에서 GPU 행 묶기, 기존 CSR과 cuSPARSE를 비교했습니다.

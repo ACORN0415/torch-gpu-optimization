@@ -78,3 +78,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Fixed-buffer launch binding and lower host submission overhead](row-window-hybrid/launch-binding/)
 
 [Native BlockSmith FP16 reproduction](blocksmith/)
+
+[Natural CSR row groups](natural-csr/README.md) compares an opt-in GPU path that groups adjacent CSR rows with no row plan.
