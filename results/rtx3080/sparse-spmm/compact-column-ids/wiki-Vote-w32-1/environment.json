@@ -1,0 +1,17 @@
+{
+  "matrix": "wiki-Vote.txt.gz",
+  "phase": 1,
+  "width": 32,
+  "rows": 8298,
+  "columns": 8298,
+  "nnz": 103689,
+  "maximum_column": 8297,
+  "encoding": "torch.uint16",
+  "int32_bytes": 414756,
+  "compact_bytes": 207378,
+  "method": "csr-w1",
+  "profile": null,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "source": "e79b7d55d517fbca5d58e5755e65e000a0d82d3e"
+}

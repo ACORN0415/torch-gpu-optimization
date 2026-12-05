@@ -13,3 +13,5 @@
 [CSR SpMM 짧은 행 묶음 처리](packed-short-rows/README.ko.md)
 
 [고정 CSR 반복 실행의 측정 기반 경로 선택](prepared-tuning/README.ko.md)
+
+[부호 없는 압축 CSR 열 인덱스](compact-column-ids/README.ko.md)

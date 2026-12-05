@@ -1,0 +1,17 @@
+{
+  "matrix": "p2p-Gnutella31.txt.gz",
+  "phase": 1,
+  "width": 32,
+  "rows": 62586,
+  "columns": 62586,
+  "nnz": 147892,
+  "maximum_column": 62585,
+  "encoding": "torch.uint16",
+  "int32_bytes": 591568,
+  "compact_bytes": 295784,
+  "method": "packed-16",
+  "profile": "compact",
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "source": "e79b7d55d517fbca5d58e5755e65e000a0d82d3e"
+}
