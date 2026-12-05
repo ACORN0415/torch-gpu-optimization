@@ -40,3 +40,5 @@ At 65×2049×1025 the K-128, one-split graph median drops from 241.46 to 27.65 �
 [Complete K tiles with an isolated masked tail](full-k/)
 
 [Weight packing and dynamic activation copy costs](packing-overhead/)
+
+[Direct pitched output between linear layers](direct-output/)
