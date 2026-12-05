@@ -104,10 +104,25 @@ def main():
             run = partial(sampled_csr_attention_hybrid, q, k, values, masked,
                           qk_tile=tile, single_launch=one_grid, peel_qk=True)
             check_replay(run, q, k, values, masked_offsets.cuda(), masked_cols.cuda())
+    long_lengths = torch.tensor([0] + [24] * 15 + [513, 0], dtype=torch.int32)
+    long_offsets = torch.cat((long_lengths.new_zeros(1), long_lengths.cumsum(0, dtype=torch.int32)))
+    long_cols = torch.cat((torch.arange(24, dtype=torch.int32).repeat(15), torch.arange(513, dtype=torch.int32)))
+    long_cpu = make_attention_window_plan(long_offsets, long_cols, (18, 513))
+    assert long_cpu.starts.numel() == 1 and long_cpu.buckets.max_degree == 513
+    long_plan = long_cpu.to("cuda")
+    long_q = pitched(18, 33, 48, 2, torch.bfloat16)
+    long_k = pitched(513, 33, 64, 3, torch.bfloat16)
+    long_v = torch.randn(513, 19, device="cuda", dtype=torch.bfloat16)
+    for schedule in ("auto", "whole"):
+        for one_grid in (False, True):
+            run = partial(sampled_csr_attention_hybrid, long_q, long_k, long_v, long_plan,
+                          single_launch=one_grid, remainder_schedule=schedule)
+            check_replay(run, long_q, long_k, long_v, long_offsets.cuda(), long_cols.cuda())
     row_plan = make_row_buckets(offsets_cpu).to("cuda")
     invalid_q = torch.empty((33, 17), device="cuda", dtype=q.dtype).T
     wrong_device = window._replace(buckets=window.buckets._replace(row_ids=window.buckets.row_ids.cpu()))
-    calls = [partial(sampled_csr_attention_hybrid, q, k, values, wrong_device, single_launch=True)]
+    calls = [partial(sampled_csr_attention_hybrid, q, k, values, wrong_device, single_launch=True),
+             partial(sampled_csr_attention_hybrid, q, k, values, window, remainder_schedule="invalid")]
     for bad_q, bad_values in ((invalid_q, values), (q._neg_view(), values), (q, values._neg_view())):
         calls.extend((partial(sampled_csr_attention_hybrid, bad_q, k, bad_values, window),
                       partial(sampled_csr_attention, bad_q, k, bad_values, offsets_cpu.cuda(), cols_cpu.cuda(), row_plan)))
@@ -117,7 +132,7 @@ def main():
         except ValueError:
             continue
         raise AssertionError("Incompatible attention input was accepted")
-    print("48 pitched attention and Graph cases passed, plus 7 invalid input checks")
+    print("52 pitched attention and Graph cases passed, plus 8 invalid input checks")
 
 
 if __name__ == "__main__":

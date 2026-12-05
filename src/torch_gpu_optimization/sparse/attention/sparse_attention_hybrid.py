@@ -198,7 +198,8 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
                             WINDOWS: tl.constexpr, TILES: tl.constexpr, LIMIT: tl.constexpr,
                             D: tl.constexpr, F: tl.constexpr, W: tl.constexpr, V: tl.constexpr,
                             BV: tl.constexpr, GROUPS: tl.constexpr, QK: tl.constexpr,
-                            Q_PITCH: tl.constexpr, K_PITCH: tl.constexpr, PEEL_QK: tl.constexpr):
+                            Q_PITCH: tl.constexpr, K_PITCH: tl.constexpr, PEEL_QK: tl.constexpr,
+                            ONLINE: tl.constexpr, FULL_V: tl.constexpr):
     if tl.program_id(0) < WINDOWS:
         for group in tl.static_range(len(GROUPS)):
             if ((tl.program_id(0) >= GROUPS[group][2])
@@ -211,13 +212,14 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
         _packed_attention(
             q, k, v, offsets, remaining, out, rows, row_ends, grid_ends,
             TILES, 4, LIMIT, D, F, W, V, D ** -0.5,
-            empty, empty_count, active_grid, PID_OFFSET=WINDOWS, A_PITCH=Q_PITCH, B_PITCH=K_PITCH,
+            empty, empty_count, active_grid, ONLINE=ONLINE, FULL_V=FULL_V,
+            PID_OFFSET=WINDOWS, A_PITCH=Q_PITCH, B_PITCH=K_PITCH,
         )
 
 
 def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                                  single_launch=False, remainder_warps=2, output_dtype=torch.float32,
-                                 qk_tile=32, peel_qk=False):
+                                 qk_tile=32, peel_qk=False, remainder_schedule="auto"):
     """Run a window plan with finite BF16 features and FP32 accumulation.
 
     Store the final output directly in FP32 or BF16. Query and key
@@ -225,6 +227,10 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     qk_tile sets the Tensor Core dot's feature tile in the window branch.
     peel_qk masks only the final partial feature tile when both row strides
     are multiples of eight elements. Key validity is checked in every tile.
+    The auto remainder schedule streams rows when the largest padded degree
+    is at least 512 and its tile would contain at least 32,768 elements.
+    Select "whole" for the original
+    whole-row schedule and its oversized-tile fallback.
     """
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
@@ -244,17 +250,26 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         raise ValueError("Expected a Tensor Core QK tile of 16, 32 or 64")
     if type(peel_qk) is not bool:
         raise ValueError("Expected a boolean peel_qk option")
+    if type(remainder_schedule) is not str or remainder_schedule not in ("auto", "whole"):
+        raise ValueError("Expected an auto or whole-row remainder schedule")
     windows = plan.starts.numel()
     width = v.shape[1]
     shape = (q.shape[0], width)
     covered_rows = windows * 16
     needs_remainder = bool(plan.remaining.numel() or plan.empty_rows.numel())
+    feature_tile = triton.next_power_of_2(q.shape[1])
+    full_value_tile = triton.next_power_of_2(width)
+    value_tile = min(64, full_value_tile)
+    max_tile = triton.next_power_of_2(max(1, plan.buckets.max_degree))
+    online = (remainder_schedule == "auto" and max_tile >= 512
+              and max_tile * max(feature_tile, value_tile) >= 32768)
+    online_edges = 32 if online else 0
+    if online:
+        feature_tile = min(16, feature_tile)
     if single_launch and windows and (needs_remainder or len(plan.tile_groups) > 1):
-        feature_tile = triton.next_power_of_2(q.shape[1])
-        full_value_tile = triton.next_power_of_2(width)
-        value_tile = min(64, full_value_tile)
-        max_tile = triton.next_power_of_2(max(1, plan.buckets.max_degree))
-        if max_tile * max(feature_tile, value_tile) <= 32768:
+        padded_elements = (online_edges * max(feature_tile, full_value_tile) if online
+                           else max_tile * max(feature_tile, value_tile))
+        if padded_elements <= 32768:
             limit = min(32, 32768 // (4 * max(feature_tile, value_tile)))
             tiles, row_ends, grid_ends = [], [], []
             grid = 0
@@ -273,7 +288,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     plan.empty_rows if zero_tiles else None, empty_count, grid,
                     windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
                     max(16, full_value_tile), plan.tile_groups, qk_tile, q.stride(0), k.stride(0), peel_qk,
-                    num_warps=remainder_warps,
+                    online_edges, full_value_tile if online else 0, num_warps=remainder_warps,
                 )
             return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
@@ -284,6 +299,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
             q, k, v, plan.offsets, plan.remaining, plan.buckets,
             num_warps=remainder_warps, rows_per_cta=4, pack_degree=32, block_v=64,
             empty_rows=empty_rows, _reserved_rows=reserved, output_dtype=output_dtype,
+            block_qk=16 if online else None, online_edges=online_edges or None,
         )
     elif covered_rows == q.shape[0]:
         result = torch.empty(shape, device=q.device, dtype=output_dtype)
