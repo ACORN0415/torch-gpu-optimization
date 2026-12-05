@@ -18,6 +18,7 @@ def main():
     parser.add_argument("--out")
     parser.add_argument("--profile", choices=("copy", "direct"))
     parser.add_argument("--profile-splits", type=int, default=1, choices=(1, 4))
+    parser.add_argument("--gelu", action="store_true")
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None):
         parser.error("select exactly one of --out and --profile")
@@ -37,22 +38,28 @@ def main():
         out = x.new_empty((m, n))
         tile = 32 if m == 65 else 64
 
-        def produce(destination, splits):
+        def produce(destination, splits, gelu=None):
             return linear_splitk(x, first, tile_m=tile, group_m=4, full_k=True,
-                                 splits=splits, out=destination)
+                                 splits=splits, gelu=gelu, out=destination)
 
         def consume(activation):
             return linear_splitk(activation, second, tile_m=tile, group_m=4, full_k=True, out=out)
 
         for splits in ((args.profile_splits,) if args.profile else (1, 4)):
             def copied():
-                return consume(pitched.copy_(produce(mid, splits)))
+                produce(mid, splits)
+                if args.gelu:
+                    torch.ops.aten.gelu.out(mid, approximate="tanh", out=pitched)
+                else:
+                    pitched.copy_(mid)
+                return consume(pitched)
 
             def direct():
-                return consume(produce(pitched, splits))
+                return consume(produce(pitched, splits, gelu="tanh" if args.gelu else None))
 
-            methods = {"copy": copied, "direct": direct,
-                       "contiguous": lambda: consume(produce(mid, splits))}
+            methods = {"copy": copied, "direct": direct}
+            if not args.gelu:
+                methods["contiguous"] = lambda: consume(produce(mid, splits))
             if args.profile:
                 fn = methods[args.profile]
                 fn()
@@ -68,21 +75,24 @@ def main():
 
             # The producer must round to FP16 before its result is consumed.
             expected = copied().clone()
-            before = mid.clone()
-            torch.testing.assert_close(direct(), expected, atol=0, rtol=0)
-            torch.testing.assert_close(pitched, before, atol=0, rtol=0)
+            before = pitched.clone()
+            tol = dict(atol=.5, rtol=.005) if args.gelu else dict(atol=0, rtol=0)
+            torch.testing.assert_close(direct(), expected, **tol)
+            torch.testing.assert_close(pitched, before, atol=.0625 if args.gelu else 0,
+                                       rtol=.002 if args.gelu else 0)
             assert torch.isnan(backing[:, hidden:]).all().item()
             graphs = {}
             for name, fn in methods.items():
                 torch.testing.assert_close(fn(), expected, atol=.5, rtol=.005)
                 graphs[name], _ = capture(fn)
             x.neg_()
+            replay_reference = copied().clone() if args.gelu else -expected
             for name, graph in graphs.items():
                 graph.replay()
                 if name == "contiguous":
-                    torch.testing.assert_close(out, -expected, atol=.5, rtol=.005)
+                    torch.testing.assert_close(out, replay_reference, atol=.5, rtol=.005)
                 else:
-                    torch.testing.assert_close(out, -expected, atol=0, rtol=0)
+                    torch.testing.assert_close(out, replay_reference, **tol)
                 for _ in range(10):
                     graph.replay()
             torch.cuda.synchronize()
