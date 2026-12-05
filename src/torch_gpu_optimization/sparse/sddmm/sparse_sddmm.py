@@ -7,6 +7,22 @@ import triton
 import triton.language as tl
 
 
+TAIL_DESTINATION_LOG2 = tl.constexpr(5)
+TAIL_DESTINATION_GROUP = tl.constexpr(1 << TAIL_DESTINATION_LOG2.value)
+
+
+@triton.jit
+def _tail_destination(destinations, edge, valid, destination_bases=None, destination_origin=0):
+    if destinations is None:
+        dst = edge
+    else:
+        dst = tl.load(destinations + edge, valid, 0).to(tl.int64)
+        if destination_bases is not None:
+            group = (edge - destination_origin) >> TAIL_DESTINATION_LOG2
+            dst += tl.load(destination_bases + group, valid, 0).to(tl.int64)
+    return dst
+
+
 @triton.jit
 def _sum_sampled_features(a, b, row, col, edge_valid, features, K: tl.constexpr,
                           A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
@@ -20,7 +36,7 @@ def _sum_sampled_features(a, b, row, col, edge_valid, features, K: tl.constexpr,
 def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F: tl.constexpr,
                  destinations=None, row_bases=None, column_high_bits=None, ROW_GROUP: tl.constexpr = None,
                  SUFFIX: tl.constexpr = 0, A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None,
-                 edge_indices=None, program_offset=0):
+                 edge_indices=None, program_offset=0, destination_bases=None):
     tl.static_assert(edge_indices is None or column_high_bits is None)
     a_pitch: tl.constexpr = K if A_PITCH is None else A_PITCH
     b_pitch: tl.constexpr = K if B_PITCH is None else B_PITCH
@@ -45,7 +61,7 @@ def _sampled_dot(a, b, rows, cols, out, nnz, K: tl.constexpr, E: tl.constexpr, F
     value = _sum_sampled_features(a, b, row, col, edge_valid, tl.arange(0, F), K, a_pitch, b_pitch)
     if SUFFIX:
         value += _sum_sampled_features(a, b, row, col, edge_valid, F + tl.arange(0, SUFFIX), K, a_pitch, b_pitch)
-    dst = edge if destinations is None else tl.load(destinations + edge, edge_valid, 0).to(tl.int64)
+    dst = _tail_destination(destinations, edge, edge_valid, destination_bases)
     tl.store(out + dst, value, edge_valid)
 
 
