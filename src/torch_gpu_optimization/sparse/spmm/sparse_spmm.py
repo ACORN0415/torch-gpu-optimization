@@ -4,6 +4,8 @@ import torch
 import triton
 import triton.language as tl
 
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import _has_pitched_rows
+
 
 _CSR_COLUMN_DTYPES = (torch.int32, torch.uint8, torch.uint16)
 
@@ -144,7 +146,9 @@ def make_segment_plan(offsets, size, *, long_rows_only=False):
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
              block_k=8, num_warps=4, block_n=64, row_order=None, active_rows=None, empty_rows=None, fuse_empty=False,
              output_dtype=torch.float32):
-    """Multiply FP32 GPU CSR by contiguous FP32 or BF16 features.
+    """Multiply FP32 GPU CSR by row-major FP32 or BF16 features.
+
+    Feature rows may have a gap between them.
 
     Accumulate in FP32 and store in output_dtype. Segmented SpMM requires FP32 output.
 
@@ -166,7 +170,8 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
             or not dense.is_cuda or offsets.numel() == 0 or (segments is None) != (segment_size == 0)
             or offsets.dtype != torch.int32 or columns.dtype not in _CSR_COLUMN_DTYPES
             or values.dtype != torch.float32 or dense.dtype not in (torch.float32, torch.bfloat16)
-            or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values, dense))
+            or not _has_pitched_rows(dense)
+            or any(t.device != dense.device or not t.is_contiguous() for t in (offsets, columns, values))
             or (segments is not None and (segments.ndim != 2 or segments.shape[1] != 2
                                         or segments.dtype != torch.int32 or segments.device != dense.device
                                         or not segments.is_contiguous() or segment_size < 1))):
