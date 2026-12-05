@@ -1,0 +1,7 @@
+shape,method,grid_x,grid_y,grid_z,block_x,block_y,block_z
+24x4096x512,cutlass-simt,64,2,1,64,1,1
+24x4096x512,triton-32x16-w4,2,128,1,128,1,1
+24x4096x512,triton-policy,2,128,1,64,1,1
+56x11008x384,cutlass-simt,172,4,1,64,1,1
+56x11008x384,triton-32x16-w4,4,344,1,128,1,1
+56x11008x384,triton-policy,4,172,1,64,1,1

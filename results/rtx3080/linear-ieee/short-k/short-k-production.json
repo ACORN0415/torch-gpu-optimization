@@ -1,0 +1,130 @@
+{
+  "source_commit": "f6eb065bf9e638db8ef6469fa732944d67715e26",
+  "source_sha256": {
+    "src/torch_gpu_optimization/linear/benchmarks/linear_ieee_cutlass_bench.py": "4e8901c9f1456f3c579d523e8ad3d83007151dec9d42f4207b786997d51754be",
+    "src/torch_gpu_optimization/linear/linear_ieee.py": "9c1a0fbab52824c6610595f07157533a52125563a61497c31121bb191e5acc7e",
+    "src/torch_gpu_optimization/linear/native/cutlass_ieee_partials.cu": "e9ee3e9706469481dc8e825d907c560be717c260a9fcd9d3bac1d84c43c50d2b"
+  },
+  "cutlass_commit": "afa1772203677c5118fcd82537a9c8fefbcc7008",
+  "library_sha256": "849a8acb99751393538c96013441e56e29e04d9de3012e63c89a346897097887",
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "compute_capability": [
+    8,
+    6
+  ],
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "shapes": [
+    [
+      6,
+      3072,
+      192
+    ],
+    [
+      15,
+      5632,
+      496
+    ],
+    [
+      17,
+      3583,
+      256
+    ],
+    [
+      17,
+      3584,
+      256
+    ],
+    [
+      18,
+      4095,
+      512
+    ],
+    [
+      21,
+      4351,
+      255
+    ],
+    [
+      21,
+      4351,
+      256
+    ],
+    [
+      24,
+      2816,
+      384
+    ],
+    [
+      29,
+      5377,
+      352
+    ],
+    [
+      30,
+      6656,
+      448
+    ],
+    [
+      33,
+      6143,
+      512
+    ],
+    [
+      33,
+      6144,
+      512
+    ],
+    [
+      39,
+      6145,
+      496
+    ],
+    [
+      56,
+      11008,
+      384
+    ],
+    [
+      64,
+      12288,
+      511
+    ],
+    [
+      65,
+      8192,
+      511
+    ],
+    [
+      32,
+      4097,
+      513
+    ],
+    [
+      63,
+      4096,
+      384
+    ]
+  ],
+  "dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "seeds": [
+    107,
+    131
+  ],
+  "rounds": 9,
+  "calls": 48,
+  "split_k": 512,
+  "order_seed": 671,
+  "methods": [
+    "cutlass-simt",
+    "triton-32x16-w4",
+    "triton-policy",
+    "triton-32x16-w2",
+    "triton-64x16-w2",
+    "triton-32x32x16-w4"
+  ],
+  "distribution": "uniform"
+}
