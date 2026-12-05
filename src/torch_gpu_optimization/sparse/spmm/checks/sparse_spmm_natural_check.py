@@ -20,8 +20,10 @@ def reference(bounds, columns, values, dense):
 
 @torch.inference_mode()
 def main():
-    for width, dtype, index_dtype in product((7, 16, 17, 67), (torch.float16, torch.bfloat16),
-                                             (torch.uint8, torch.uint16, torch.int32)):
+    widths = (1, 4, 7, 8, 9, 16, 17, 67)
+    dtypes = (torch.float16, torch.bfloat16, torch.float32)
+    index_types = (torch.uint8, torch.uint16, torch.int32)
+    for width, dtype, index_dtype in product(widths, dtypes, index_types):
         before = offsets((0, 0, 0, 0, 2, 3, 8, 1, 17, 0, 6))
         after = offsets((3, 2, 4, 4, 0, 0, 0, 0, 1, 18, 5))
         columns = torch.arange(37, device="cuda", dtype=torch.int32).mul(3).remainder(23).to(index_dtype)
@@ -56,7 +58,18 @@ def main():
         pass
     else:
         raise AssertionError("accepted a lazy-negative output")
-    print("Natural CSR SpMM: 24 dtype, index and width combinations passed exact FP64 and changed-CSR Graph checks")
+    for index, dtype in ((251, torch.uint8), (65535, torch.uint16)):
+        column = torch.tensor((index,), device="cuda", dtype=torch.int32).to(dtype)
+        rhs = torch.arange(index + 1, device="cuda", dtype=torch.float32)[:, None]
+        val = torch.ones(1, device="cuda")
+        torch.testing.assert_close(natural_csr_spmm(offsets((1,)), column, val, rhs), rhs[-1:], atol=0, rtol=0)
+
+    # One dense row still reaches CUDA's grid-y limit at this output width.
+    wide = torch.arange(2_097_121, device="cuda", dtype=torch.float32)[None, :]
+    column = torch.zeros(1, device="cuda", dtype=torch.int32)
+    val = torch.ones(1, device="cuda")
+    torch.testing.assert_close(natural_csr_spmm(offsets((1,)), column, val, wide), wide, atol=0, rtol=0)
+    print("Natural CSR SpMM passed 72 exact FP64 and changed-CSR Graph cases, high indices and a flattened grid")
 
 
 if __name__ == "__main__":

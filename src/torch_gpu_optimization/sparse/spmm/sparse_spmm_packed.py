@@ -188,6 +188,19 @@ def _natural_csr_spmm(offsets, columns, values, dense, out, rows, pitch, N: tl.c
             tl.store(out + item * N + channel, result, (item < rows) & (channel < N))
 
 
+def _launch_natural_csr_spmm(offsets, columns, values, dense, out, block_n, num_warps):
+    rows, width = out.shape
+    row_tiles, channel_tiles = triton.cdiv(rows, 4), triton.cdiv(width, block_n)
+    flat = channel_tiles > 65535
+    grid = (row_tiles * channel_tiles,) if flat else (row_tiles, channel_tiles)
+    if grid[0] >= 2**31:
+        raise ValueError("Matrix exceeds the CUDA grid limit")
+    with torch.cuda.device(dense.device):
+        _natural_csr_spmm[grid](offsets, columns, values, dense, out, rows, dense.stride(0), width,
+                                4, 8, block_n, width <= 16, flat, num_warps=num_warps)
+    return out
+
+
 def natural_csr_spmm(offsets, columns, values, dense, *, output_dtype=torch.float32, out=None):
     """Multiply CSR by dense features in FP32 without building row metadata.
 
@@ -214,15 +227,10 @@ def natural_csr_spmm(offsets, columns, values, dense, *, output_dtype=torch.floa
           or not out.is_contiguous() or out.is_neg() or out.requires_grad
           or any(_storage_alias(out, x) for x in inputs)):
         raise ValueError("Expected a contiguous non-aliasing SpMM output")
-    if out.numel():
-        narrow = width <= 16
-        block_n = 16 if narrow else 32
-        row_tiles, channel_tiles = triton.cdiv(rows, 4), triton.cdiv(width, block_n)
-        flat = channel_tiles > 65535
-        grid = (row_tiles * channel_tiles,) if flat else (row_tiles, channel_tiles)
-        if grid[0] >= 2**31:
-            raise ValueError("Matrix exceeds the CUDA grid limit")
-        with torch.cuda.device(dense.device):
-            _natural_csr_spmm[grid](offsets, columns, values, dense, out, rows, dense.stride(0), width,
-                                    4, 8, block_n, narrow, flat, num_warps=2)
-    return out
+    if not out.numel():
+        return out
+    block_n, num_warps = (16 if width <= 16 else 32), 2
+    if (width <= 8 and values.dtype == dense.dtype and dense.dtype in (torch.float16, torch.bfloat16)
+            and torch.cuda.get_device_capability(dense.device) == (8, 6)):
+        block_n, num_warps = 8, 1 if width == 8 else 2
+    return _launch_natural_csr_spmm(offsets, columns, values, dense, out, block_n, num_warps)

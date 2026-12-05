@@ -24,7 +24,7 @@ from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench im
 from torch_gpu_optimization.sparse.spmm.sparse_spmm import _csr_spmm
 from torch_gpu_optimization.sparse.spmm.sparse_spmm_cusparse import cusparse_spmm, cusparse_version
 from torch_gpu_optimization.sparse.spmm.sparse_spmm_packed import (
-    make_packed_spmm_rows, natural_csr_spmm, packed_csr_spmm,
+    _launch_natural_csr_spmm, make_packed_spmm_rows, natural_csr_spmm, packed_csr_spmm,
 )
 from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture
 
@@ -33,7 +33,7 @@ DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16}
 METHODS = ("natural", "csr-w1", "csr-w2", "packed", "cusparse-alg2", "cusparse-alg3-prepared")
 
 
-def bind(resources, offsets, columns, values, dense, out, host_offsets):
+def bind(resources, offsets, columns, values, dense, out, host_offsets, compare_narrow=False):
     rows, width = out.shape
     tile = 16 if width <= 16 else 32
     launch = _csr_spmm[(rows * triton.cdiv(width, tile),)]
@@ -43,6 +43,9 @@ def bind(resources, offsets, columns, values, dense, out, host_offsets):
         "csr-w1": (partial(launch, *args, num_warps=1), 0, 0.0),
         "csr-w2": (partial(launch, *args, num_warps=2), 0, 0.0),
     }
+    if compare_narrow:
+        methods["natural-prior"] = (partial(_launch_natural_csr_spmm, offsets, columns, values, dense, out, tile, 2),
+                                    0, 0.0)
     torch.cuda.synchronize()
     start = perf_counter_ns()
     plan = make_packed_spmm_rows(host_offsets, max_short=8).to(dense.device)
@@ -106,7 +109,8 @@ def main():
     parser.add_argument("--calls", type=int, default=32)
     parser.add_argument("--order-seed", type=int, default=7801)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--profile", choices=METHODS)
+    parser.add_argument("--compare-narrow", action="store_true", help="Compare with the previous natural tile")
+    parser.add_argument("--profile", choices=(*METHODS, "natural-prior"))
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or min(*args.widths, args.rounds, args.calls) < 1:
         parser.error("choose CSV output or profiling, with positive dimensions and repeat counts")
@@ -132,7 +136,8 @@ def main():
             csr = torch.sparse_csr_tensor(offsets, columns, values.double(), size=shape)
             expected = torch.sparse.mm(csr, dense.double())
             with ExitStack() as resources:
-                methods = bind(resources, offsets, columns, values, dense, out, host_offsets)
+                methods = bind(resources, offsets, columns, values, dense, out, host_offsets,
+                               compare_narrow=args.compare_narrow or args.profile == "natural-prior")
                 for row in sample_case(methods, out, dense, expected, args, rng):
                     records.append(dict(matrix=path.name, rows=rows, inner=inner, nnz=columns.numel(), width=width,
                                         dtype=dtype, seed=seed, groups=groups.numel(), short_groups=short_groups,
@@ -155,7 +160,7 @@ def main():
         gpu=torch.cuda.get_device_name(), compute_capability=torch.cuda.get_device_capability(),
         torch=str(torch.__version__), triton=triton.__version__, cusparse=cusparse_version(),
         widths=args.widths, dtypes=args.dtypes, seeds=args.seeds, calls=args.calls, rounds=args.rounds,
-        order_seed=args.order_seed, methods=METHODS,
+        order_seed=args.order_seed, methods=tuple(methods),
     ), indent=2) + "\n")
 
 
