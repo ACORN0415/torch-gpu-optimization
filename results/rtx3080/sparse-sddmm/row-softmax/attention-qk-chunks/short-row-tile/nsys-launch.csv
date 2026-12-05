@@ -1,0 +1,7 @@
+capture,gridX,blockX,registersPerThread,staticSharedMemory,dynamicSharedMemory,calls
+ca-AstroPh.txt.gz-shared-16,14662,64,128,0,16384,128
+ca-AstroPh.txt.gz-short-32,14662,64,149,0,16384,128
+ca-AstroPh.txt.gz-short-64,14662,64,250,0,16384,128
+email-Eu-core.txt.gz-shared-16,425,64,128,0,16384,128
+email-Eu-core.txt.gz-short-32,425,64,149,0,16384,128
+email-Eu-core.txt.gz-short-64,425,64,250,0,16384,128
