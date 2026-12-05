@@ -16,32 +16,44 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out")
-    parser.add_argument("--profile", choices=("full", "compact", "balanced"))
+    parser.add_argument("--profile", choices=("full", "compact", "balanced", "single"))
     parser.add_argument("--balanced-sweep", action="store_true")
     parser.add_argument("--profile-uneven", action="store_true")
+    parser.add_argument("--single-sweep", action="store_true")
     args = parser.parse_args()
+    if args.single_sweep and args.balanced_sweep:
+        parser.error("select one sweep at a time")
     if (args.out is None) == (args.profile is None):
         parser.error("select exactly one of --out and --profile")
     torch.manual_seed(args.seed)
     order = random.Random(args.seed)
     rows = []
     profile_case = (129, 1025, 2049, 64) if args.profile_uneven else (65, 2049, 65, 64)
+    if args.single_sweep or args.profile == "single":
+        profile_case = (129, 1025, 31, 16)
     cases = (profile_case,) if args.profile else (
         (65, 2049, 65, 64), (129, 1025, 257, 16), (129, 1025, 2049, 64), (129, 1025, 2048, 64),
     )
+    if args.single_sweep and not args.profile:
+        cases = ((65, 2049, 17, 64), (129, 1025, 31, 16),
+                 (129, 1025, 32, 16), (129, 1025, 33, 16))
     if args.balanced_sweep and not args.profile:
         cases += ((65, 129, 513, 16), (129, 1025, 960, 8))
     for m, n, k, splits in cases:
         a, w = (torch.randn(r, k, device="cuda", dtype=torch.float16) for r in (m, n))
         out = a.new_empty((m, n))
 
-        def run(compact, balanced=False):
+        def run(compact, balanced=False, direct=False):
             return linear_splitk(a, w, tile_m=32, group_m=4, splits=splits,
-                                 compact_splits=compact, balanced_splits=balanced, out=out)
+                                 compact_splits=compact, balanced_splits=balanced,
+                                 direct_single_split=direct, out=out)
 
         controls = {"full": lambda: run(False), "compact": lambda: run(True)}
         if args.balanced_sweep or args.profile == "balanced":
             controls["balanced"] = lambda: run(True, True)
+        if args.single_sweep or args.profile == "single":
+            controls["single"] = lambda: run(True, direct=True)
+            controls["unsplit"] = lambda: linear_splitk(a, w, tile_m=32, group_m=4, out=out)
         if args.profile:
             call = controls[args.profile]
             call()
@@ -63,7 +75,7 @@ def main():
         results = {}
         for name, call in controls.items():
             result = call()
-            if name == "balanced":
+            if name in ("balanced", "unsplit"):
                 torch.testing.assert_close(result, reference, rtol=.002, atol=.125)
             else:
                 torch.testing.assert_close(result, expected, rtol=0, atol=0)
@@ -93,7 +105,8 @@ def main():
         chunk = (blocks + splits - 1) // splits
         active = (blocks + chunk - 1) // chunk
         for name, times in timings.items():
-            allocated_splits = {"compact": active, "balanced": min(blocks, splits), "full": splits}[name]
+            allocated_splits = {"compact": active, "balanced": min(blocks, splits), "full": splits,
+                                "single": 0 if blocks == 1 else active, "unsplit": 0}[name]
             rows.append(dict(m=m, n=n, k=k, seed=args.seed, mode=name, splits=splits,
                              allocated_splits=allocated_splits, workspace_bytes=allocated_splits*m*n*4,
                              incremental_peak_bytes=peaks[name], graph_us=statistics.median(times),
