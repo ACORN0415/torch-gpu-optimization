@@ -1,0 +1,51 @@
+{
+  "source_commit": "e3f8986167eb1392746bd7b2c8f0c20620f1346d",
+  "source_sha256": {
+    "src/torch_gpu_optimization/linear/benchmarks/linear_ieee_cutlass_bench.py": "68f403d980ad6d5d9efb3fd2d60c3fbb01575acb961d2c53dbc3e43467c39f8b",
+    "src/torch_gpu_optimization/linear/linear_ieee.py": "f2b20aa0de968e2baaa85aa2970c2bc7259dbf63cba2f0299288d07ed1dbcab0",
+    "src/torch_gpu_optimization/linear/native/cutlass_ieee_partials.cu": "e9ee3e9706469481dc8e825d907c560be717c260a9fcd9d3bac1d84c43c50d2b"
+  },
+  "cutlass_commit": "afa1772203677c5118fcd82537a9c8fefbcc7008",
+  "library_sha256": "2ac0d4586af6f8ef4039d28c14d623b49585e9b59a55d4dab2f671eebc4c1ee3",
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "compute_capability": [
+    8,
+    9
+  ],
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "shapes": [
+    [
+      8,
+      4096,
+      4096
+    ],
+    [
+      32,
+      4096,
+      4096
+    ]
+  ],
+  "dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "rounds": 9,
+  "calls": 16,
+  "split_k": 512,
+  "order_seed": 719,
+  "methods": [
+    "cutlass-simt",
+    "triton-32x16-w4",
+    "triton-policy",
+    "triton-32x32-w2",
+    "triton-64x32-w2",
+    "triton-128x16-w2",
+    "triton-128x32-w4"
+  ]
+}

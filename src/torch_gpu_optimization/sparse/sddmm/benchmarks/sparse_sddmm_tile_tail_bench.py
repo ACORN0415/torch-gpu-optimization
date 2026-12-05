@@ -12,7 +12,6 @@ from torch_gpu_optimization.linear.benchmarks.linear_deep_odd_cutlass_bench impo
 from torch_gpu_optimization.linear.benchmarks.linear_gemv_reducer_bench import repeat, timed_replay
 from torch_gpu_optimization.sparse.sddmm.sparse_sddmm_hybrid import make_hybrid_plan, sampled_dot_hybrid
 from torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_hybrid_bench import make_mask
-from torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_reorder_bench import reference
 from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_empty_runs_bench import timed_eager
 from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench import load_matrix
 from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tune import capture
@@ -41,11 +40,8 @@ def wide_reference(a, b, rows, cols):
 
 
 def check_output(actual, expected, magnitudes):
-    if magnitudes is None:
-        torch.testing.assert_close(actual, expected, rtol=2e-5, atol=3e-5)
-        return None, None
     # Scale the absolute error by the sum of product magnitudes so that
-    # cancellation does not imply a near-zero tolerance for a wide dot.
+    # cancellation does not imply a near-zero tolerance for a dot.
     eps = torch.finfo(torch.float32).eps
     error = (actual.double() - expected).abs()
     normalized = error / torch.where(magnitudes > 0, magnitudes * eps, 1.0)
@@ -100,8 +96,7 @@ def main():
                     torch.cuda.synchronize()
                     profile(fn, True)
                     return
-                expected, magnitudes = (wide_reference(a, b, rows_gpu, cols_gpu) if width > 512
-                                        else (reference(a, b, rows_gpu, cols_gpu), None))
+                expected, magnitudes = wide_reference(a, b, rows_gpu, cols_gpu)
                 outputs = {name: fn() for name, fn in methods.items()}
                 errors = {name: check_output(actual, expected, magnitudes) for name, actual in outputs.items()}
                 torch.testing.assert_close(outputs["separate"].view(torch.int32),
