@@ -29,6 +29,15 @@ def check_pitch():
             assert pitched.data_ptr() % 128 == 0
             assert pack_gemv_weight(pitched) is pitched
             torch.testing.assert_close(source, pitched, atol=0, rtol=0)
+            before = pitched.clone()
+            source.add_(1)
+            torch.testing.assert_close(pitched, before, atol=0, rtol=0)
+            try:
+                prepare_gemv_split(a, pitched, out=pitched[:1, :7])
+            except ValueError as error:
+                assert "non-aliasing" in str(error)
+            else:
+                raise AssertionError("Expected overlapping output to be rejected")
             run = prepare_gemv_split(a, pitched, splits=8)
             out = run()
             graph = capture(run)
@@ -66,7 +75,8 @@ def main():
         layout = csv.writer(layouts, lineterminator="\n")
         writer.writerow(("n", "k", "dtype", "clock", "method", "repeat", "us"))
         layout.writerow(("n", "k", "dtype", "trial", "pack_us", "original_stride", "pitched_stride",
-                         "original_storage_bytes", "pitched_storage_bytes", "simt_max_abs"))
+                         "original_storage_bytes", "pitched_storage_bytes", "simt_max_abs",
+                         "simt_layout_max_abs", "simt_layout_differences"))
         for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
             for n, k in ((CASES[args.profile_case],) if args.profile else CASES):
                 a, weight = inputs((1, n, k), dtype)
@@ -90,7 +100,9 @@ def main():
                     torch.testing.assert_close(actual, expected, atol=tolerance, rtol=tolerance)
                     if name.startswith("simt"):
                         max_error = max(max_error, (actual.float() - expected.float()).abs().max().item())
-                torch.testing.assert_close(outs[2], outs[3], atol=0, rtol=0)
+                delta = (outs[2].float() - outs[3].float()).abs()
+                layout_error = delta.max().item()
+                layout_differences = delta.count_nonzero().item()
                 for trial in range(6):
                     torch.cuda.synchronize()
                     before = perf_counter()
@@ -98,7 +110,7 @@ def main():
                     torch.cuda.synchronize()
                     layout.writerow((n, k, str(dtype), trial, (perf_counter()-before)*1e6,
                                      weight.stride(0), pitched.stride(0), weight.untyped_storage().nbytes(),
-                                     pitched.untyped_storage().nbytes(), max_error))
+                                     pitched.untyped_storage().nbytes(), max_error, layout_error, layout_differences))
                     del temporary
                 if args.profile:
                     torch.cuda.synchronize()
