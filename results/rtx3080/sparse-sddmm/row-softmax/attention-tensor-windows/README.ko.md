@@ -33,3 +33,5 @@ Nsight Systems에서 군집형 그래프를 32번 재생했을 때 두 경로 �
 - [하이브리드 attention의 BF16 직접 출력](bf16-output/README.ko.md)
 
 - [Tensor Core 윈도우의 QK 특성 타일](qk-feature-tiles/README.ko.md)
+
+[Tensor Core 윈도의 마지막 Q·K 피처 타일 마스킹](qk-tail-peel/README.ko.md)

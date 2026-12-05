@@ -56,3 +56,5 @@ done
 [Direct BF16 output for hybrid attention](bf16-output/)
 
 [QK feature tiles in Tensor Core windows](qk-feature-tiles/)
+
+[Mask only the partial QK tile in Tensor Core windows](qk-tail-peel/README.md)
