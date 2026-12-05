@@ -1,0 +1,9 @@
+m,n,k,method,incremental_peak_bytes
+1,4353,4099,padded,16384
+1,4353,4099,compact,512
+16,4353,4099,padded,16384
+16,4353,4099,compact,512
+17,4353,4099,padded,32768
+17,4353,4099,compact,1536
+16,4864,4096,padded,131072
+16,4864,4096,compact,131072

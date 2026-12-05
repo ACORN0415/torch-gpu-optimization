@@ -25,3 +25,5 @@ for phase in 1 2 3; do
     --out "results/local/linear-tail-wave/run-$phase"
 done
 ```
+
+[Compact workspace without tail tile padding](compact-workspace/)
