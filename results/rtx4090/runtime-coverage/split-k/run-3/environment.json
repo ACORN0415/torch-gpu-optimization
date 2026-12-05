@@ -1,0 +1,10 @@
+{
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 3,
+  "profile": null,
+  "reduced_precision_reduction": false,
+  "wave_size": 128,
+  "commit": "0f9513f322268ffae884bf53748f8187cba5f8dc"
+}

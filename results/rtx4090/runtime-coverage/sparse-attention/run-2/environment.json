@@ -1,0 +1,52 @@
+{
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 4096,
+  "columns": 4096,
+  "nnz": 30720,
+  "max_degree": 16,
+  "value_width": 64,
+  "value_dtype": "fp32",
+  "output_comparison": null,
+  "workspace_comparison": null,
+  "merge_comparison": null,
+  "value_bytes": 1048576,
+  "phase": 2,
+  "matrix": "mixed-density",
+  "requested_clustered_windows": null,
+  "window_plan": null,
+  "original_csr_upload_us": null,
+  "profile": null,
+  "profile_clock": null,
+  "attention_tiles": {},
+  "compact_slots": {},
+  "attention_online_tiles": {},
+  "attention_qk_tiles": {},
+  "attention_packs": {},
+  "attention_splits": {},
+  "bands": [
+    [
+      4,
+      0,
+      2048
+    ],
+    [
+      8,
+      2048,
+      1024
+    ],
+    [
+      16,
+      3072,
+      1024
+    ]
+  ],
+  "active_rows": 4096,
+  "row_plan_bytes": 16384,
+  "empty_plan_bytes": 0,
+  "bucket_prepare_us": 340.49153327941895,
+  "commit": "0f9513f322268ffae884bf53748f8187cba5f8dc"
+}

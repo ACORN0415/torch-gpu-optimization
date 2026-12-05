@@ -334,3 +334,5 @@ The [RTX 3080 Granite prefill tile study](results/rtx3080/granite-moe/prefill-ti
 - [FP16 and BF16 Split-K linear on RTX 3080](results/rtx3080/linear-splitk/) compares small-batch GEMM against PyTorch.
 
 - [Prepared batched residual RMSNorm on RTX 3080](results/rtx3080/residual-rms-norm/) compares the Granite rounding contract with eager and compiled PyTorch.
+
+[RTX 4090 linear and sparse validation](results/rtx4090/runtime-coverage/) includes biased MLP, Split-K, dense INT8, residual RMSNorm, CSR SpMM, SDDMM, and sparse attention.

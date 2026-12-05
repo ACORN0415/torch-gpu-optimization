@@ -76,3 +76,5 @@ bash run.sh "$out"
 ```
 
 [RTX 4090 follow-up](coverage/README.md) covers matched vLLM output combination, grouped GEMM scheduling, fused Linear/GELU and torchao comparisons.
+
+[RTX 4090 linear and sparse validation](runtime-coverage/README.md) adds biased MLP, Split-K, dense INT8, residual RMSNorm, SpMM, SDDMM and sparse attention measurements.

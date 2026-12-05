@@ -1,0 +1,58 @@
+{
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "dtype": "bfloat16",
+  "width": 64,
+  "rows": 4096,
+  "columns": 4096,
+  "nnz": 65536,
+  "max_degree": 16,
+  "value_width": 64,
+  "value_dtype": "bf16",
+  "output_comparison": null,
+  "workspace_comparison": null,
+  "merge_comparison": null,
+  "value_bytes": 524288,
+  "phase": 1,
+  "matrix": "variable-keys",
+  "requested_clustered_windows": null,
+  "window_plan": {
+    "windows": 192,
+    "covered_edges": 49152,
+    "key_tile": 128,
+    "minimum": 128,
+    "adaptive": false,
+    "compact_requested": false,
+    "key_dtype": "torch.int32",
+    "groups": [
+      [
+        128,
+        192
+      ]
+    ],
+    "bytes": 234244,
+    "prepare_us": 3186.7511570453644
+  },
+  "original_csr_upload_us": 40.85898399353027,
+  "profile": null,
+  "profile_clock": null,
+  "attention_tiles": {},
+  "compact_slots": {},
+  "attention_online_tiles": {},
+  "attention_qk_tiles": {},
+  "attention_packs": {},
+  "attention_splits": {},
+  "bands": [
+    [
+      16,
+      0,
+      4096
+    ]
+  ],
+  "active_rows": 4096,
+  "row_plan_bytes": 16384,
+  "empty_plan_bytes": 0,
+  "bucket_prepare_us": 277.92155742645264,
+  "commit": "0f9513f322268ffae884bf53748f8187cba5f8dc"
+}

@@ -328,3 +328,5 @@ bash granite_validate.sh results/local/granite-input results/local/granite-valid
 
 - [RTX 3080 FP32 CSR SpMM](results/rtx3080/sparse-spmm/)에서 행별 처리와 긴 행 분할을 PyTorch CUDA CSR과 비교했습니다.
 - [RTX 3080 FP32 SDDMM](results/rtx3080/sparse-sddmm/)에서 샘플 내적 융합, CSR 오프셋 직접 사용, 타일별 인덱스 방식의 속도와 메모리를 비교했습니다.
+
+[RTX 4090 선형·희소 연산 검증](results/rtx4090/runtime-coverage/)에서는 bias를 포함한 MLP, Split-K, dense INT8, residual RMSNorm, CSR SpMM, SDDMM, 희소 어텐션을 실측했습니다.
