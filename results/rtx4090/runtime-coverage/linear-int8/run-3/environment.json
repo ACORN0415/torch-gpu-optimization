@@ -1,0 +1,35 @@
+{
+  "device": "NVIDIA GeForce RTX 4090",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "phase": 3,
+  "reduced_precision_bf16": false,
+  "tiles": [
+    [
+      16,
+      64,
+      64
+    ],
+    [
+      32,
+      64,
+      64
+    ],
+    [
+      32,
+      128,
+      64
+    ],
+    [
+      64,
+      64,
+      64
+    ],
+    [
+      64,
+      128,
+      64
+    ]
+  ],
+  "source_commit": "0f9513f322268ffae884bf53748f8187cba5f8dc"
+}
