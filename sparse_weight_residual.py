@@ -9,9 +9,11 @@ import triton.language as tl
 def _add_residual(offsets, columns, values, x, out, N: tl.constexpr,
                   X0: tl.constexpr, X1: tl.constexpr, O0: tl.constexpr,
                   O1: tl.constexpr, BK: tl.constexpr, BN: tl.constexpr,
-                  PACKED: tl.constexpr):
+                  PACKED: tl.constexpr, NARROW: tl.constexpr):
     row = tl.program_id(0)
     channels = tl.program_id(1) * BN + tl.arange(0, BN)
+    offset_dtype: tl.constexpr = tl.int32 if NARROW else tl.int64
+    channel_ids = channels.to(offset_dtype)
     start = tl.load(offsets + row).to(tl.int64)
     stop = tl.load(offsets + row + 1).to(tl.int64)
     lane = tl.arange(0, BK)
@@ -26,12 +28,27 @@ def _add_residual(offsets, columns, values, x, out, N: tl.constexpr,
         else:
             cols = tl.load(columns + entries, valid, 0).to(tl.int32)
             weights = tl.load(values + entries, valid, 0).to(tl.float32)
-        rhs = tl.load(x + cols[:, None].to(tl.int64) * X0 + channels[None, :].to(tl.int64) * X1,
+        if NARROW:
+            rhs_address = x + (cols[:, None] * X0 + channel_ids[None, :] * X1)
+        else:
+            rhs_address = x + cols[:, None].to(tl.int64) * X0 + channel_ids[None, :] * X1
+        rhs = tl.load(rhs_address,
                       valid[:, None] & (channels[None, :] < N), 0).to(tl.float32)
         accum += weights[:, None] * rhs
-    address = out + row.to(tl.int64) * O0 + channels.to(tl.int64) * O1
+    if NARROW:
+        address = out + (row * O0 + channel_ids * O1)
+    else:
+        address = out + row.to(tl.int64) * O0 + channel_ids * O1
     base = tl.load(address, channels < N, 0).to(tl.float32)
     tl.store(address, base + tl.sum(accum, axis=0), channels < N)
+
+
+def _fits_narrow_offsets(tensor, padded_channels):
+    row_stride, channel_stride = tensor.stride()
+    limit = torch.iinfo(torch.int32).max
+    last = max(0, tensor.shape[0] - 1) * row_stride + (padded_channels - 1) * channel_stride
+    return (padded_channels <= limit + 1 and 0 <= row_stride <= limit
+            and 0 <= channel_stride <= limit and last <= limit)
 
 
 class PreparedResidual:
@@ -58,7 +75,7 @@ class PreparedResidual:
     def nbytes(self):
         return self.offsets.nbytes + self.columns.nbytes + (0 if self.values is None else self.values.nbytes)
 
-    def _add_to_fresh_output(self, x, out, *, tile=(16, 32, 4)):
+    def _add_to_fresh_output(self, x, out, *, tile=(16, 32, 4), narrow=False):
         """Update a fresh FP16 product with no internal overlap or aliases."""
         if (x.ndim != 2 or x.shape[0] != self.shape[1] or out.shape != (self.shape[0], x.shape[1])
                 or any(t.dtype != torch.float16 or t.device != self.offsets.device for t in (x, out))
@@ -70,9 +87,12 @@ class PreparedResidual:
                     or warps not in (1, 2, 4, 8)):
                 raise ValueError("Unsupported residual tile")
             bn = min(max_bn, triton.next_power_of_2(x.shape[1]))
+            padded_channels = triton.cdiv(x.shape[1], bn) * bn
+            narrow = (narrow and _fits_narrow_offsets(x, padded_channels)
+                      and _fits_narrow_offsets(out, padded_channels))
             with torch.cuda.device(x.device):
                 _add_residual[(self.shape[0], triton.cdiv(x.shape[1], bn))](
                     self.offsets, self.columns, self.values, x, out, x.shape[1],
-                    *x.stride(), *out.stride(), bk, bn, self.values is None, num_warps=warps,
+                    *x.stride(), *out.stride(), bk, bn, self.values is None, narrow, num_warps=warps,
                 )
         return out
