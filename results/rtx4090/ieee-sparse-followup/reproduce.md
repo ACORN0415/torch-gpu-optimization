@@ -93,3 +93,24 @@ for method in fused-ieee packed-ieee; do
   "$nsys" stats --report cuda_gpu_kern_sum --format csv --output "$profile" "$profile.nsys-rep"
 done
 ```
+
+## Matched CUTLASS SIMT
+
+Use `main` revision `ec9d6d9` or the PR head for the matching benchmark and the revised SM86 selector.
+
+```bash
+git clone --branch v3.8.0 https://github.com/NVIDIA/cutlass.git "$out/cutlass-3.8"
+test "$(git -C "$out/cutlass-3.8" rev-parse HEAD)" = afa1772203677c5118fcd82537a9c8fefbcc7008
+mkdir -p "$out/cutlass-ieee"
+lib="$out/cutlass-ieee/partials.so"
+/usr/local/cuda/bin/nvcc -std=c++17 -O3 -arch=sm_89 --shared -Xcompiler=-fPIC \
+  -I"$out/cutlass-3.8/include" src/torch_gpu_optimization/linear/native/cutlass_ieee_partials.cu -o "$lib"
+module=torch_gpu_optimization.linear.benchmarks.linear_ieee_cutlass_bench
+"$p" -m "$module" --library "$lib" --out "$out/cutlass-ieee/train.csv"
+"$p" -m "$module" --library "$lib" --shapes 1x8192x4096 4x3073x2049 7x4096x3073 12x6145x3073 \
+  16x8192x2048 24x4096x4096 64x2048x2048 --order-seed 203 --out "$out/cutlass-ieee/heldout.csv"
+"$p" -m "$module" --library "$lib" --shapes 8x4096x4096 32x4096x4096 \
+  --order-seed 719 --out "$out/cutlass-ieee/repeat.csv"
+"$p" -m "$module" --library "$lib" --shapes 3x37x1 9x1024x1040 --dtypes bf16 --seeds 1 --rounds 3 \
+  --out "$out/cutlass-ieee/edge.csv"
+```

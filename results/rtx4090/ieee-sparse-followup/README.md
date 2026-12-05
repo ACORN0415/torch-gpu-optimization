@@ -17,6 +17,12 @@ The shipped selector uses the tiled packed kernel on SM89. The forced comparison
 
 The table takes the median of three seed medians per session. Graph timing excludes packing. The primary median pack time was 237.17 µs, the packed workspace used 128 KiB of resident split scratch, and retaining the original weights adds a 32 MiB low-precision copy. PyTorch uses its own FP32 reduction order. On the same BF16 shape, the forced single-row kernel took 14.84 µs versus 32.38 µs for the forced tiled producer with the same reducer. The single-row producer won 12 of 162 matched shape, precision and seed cases across the sweep. [Primary](ieee-packed.csv) · [Repeat](ieee-repeat.csv) · [Forced schedules](ieee-schedules.csv) · [Nsight summaries](profile/) · [RTX 3080 results](../../rtx3080/linear-ieee/packed-weights/)
 
+## Matched CUTLASS SIMT
+
+After `main` advanced to `ec9d6d9`, the matched comparison ran from merge revision `e3f8986`. CUTLASS v3.8.0 was compiled for SM89 with CUDA 12.6.20. Both FP32 producers used the same packed low-precision weights, explicit split intervals, scratch layout and Triton reducer. All 104 conditions passed the sampled FP64 checks and matched bit for bit in outputs, changed-input replay and exposed partials. [Base](cutlass-ieee/train.csv) · [Held-out](cutlass-ieee/heldout.csv) · [Repeat](cutlass-ieee/repeat.csv) · [Edge cases](cutlass-ieee/edge.csv) · [GPU telemetry](cutlass-ieee/telemetry.csv)
+
+The shipped SM89 Triton path led CUTLASS in 24 of 48 base cases and in none of the 42 held-out or 12 repeat cases. At BF16 M=32, N=K=4096, its base median was 63.42 µs versus 41.37 µs for CUTLASS. Forcing Triton's 128-column, K32, four-warp tile gave 37.63 µs in that shape and 37.59 µs in the repeated session. At the held-out BF16 M=12, N=6145, K=3073 shape, CUTLASS led the fastest forced Triton tile, 31.30 versus 35.19 µs. [RTX 3080 comparison](../../rtx3080/linear-ieee/cutlass-simt/)
+
 ## Hybrid SDDMM
 
 On bcsstk17 at width 128, the per-segment encoding shrank destination metadata from 241,496 to 91,182 bytes versus int32 and from 128,296 bytes versus group-u16. Both input dtypes passed the FP64 reference, exact cross-layout comparisons and changed-input Graph replay. These are medians across three seed medians for the one-grid launcher. [FP16](destinations-fp16.csv) · [BF16](destinations-bf16.csv)

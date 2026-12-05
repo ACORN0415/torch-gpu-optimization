@@ -1,12 +1,12 @@
 # RTX 4090 benchmark
 
+[RTX 4090 IEEE linear and sparse follow-up](ieee-sparse-followup/) covers packed IEEE weights, hybrid SDDMM, and native SpMM comparisons.
+
 Quantized expert forward benchmarks are documented in the [INT8 report](../rtx4090-int8/README.md) and [packed INT4 report](int4/README.md).
 
 One GeForce RTX 4090 (Ada, compute capability 8.9, 24 GiB) on Linux, measured on 2026-12-04. The reference source revision is `a53f8b0a0c2a5f62bd8f7567a8c60cf4da656006`. The runtime stack is Python 3.10.12, NVIDIA driver 560.28.03, PyTorch 2.14.1+cu126, and Triton 3.8.0. The GPU also served desktop and CUDA workloads during the run. [GPU telemetry](gpu-telemetry.csv) reports device-wide samples every two seconds. [Command status](status.csv) lists the exit codes. Compare implementations within each workload first. The archived RTX 3080 measurements are from a separate host and driver, and some archived MoE CSVs aggregate more process runs.
 
 The inputs are synthetic. Wall timings and CUDA Graph timings measure different execution paths. Peak allocated bytes refer to the PyTorch allocator as reported by each harness, so they do not include other processes' VRAM. The tile search compares the project kernels on this CUDA 12.6 environment using `--project-only`. The vLLM 0.34.0 / CUDA 13.2 setup used for the archived vLLM comparison was outside this run.
-
-[RTX 4090 IEEE linear and sparse follow-up](ieee-sparse-followup/) covers packed IEEE weights, hybrid SDDMM, and native SpMM comparisons.
 
 ## Histogram and grouped GEMM
 
