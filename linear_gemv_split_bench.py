@@ -21,6 +21,7 @@ CONFIGS = {f"r{r}-b{b}-s{s}-w{w}": (r, b, s, w) for r, b, s, w in (
     (4, 256, 8, 2), (8, 512, 16, 4), (4, 512, 1, 4),
 )}
 SPLITS = (4, 16, 64, 128)
+HOLDOUT_CASES = ((67, 131077), (193, 65543), (513, 8209), (4033, 4097))
 CASES = ((63, 131075), (64, 131072), (191, 65539), (512, 8192), (4096, 4096))
 
 
@@ -50,15 +51,19 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--profile", choices=("torch", *CONFIGS, *(f"k{s}" for s in SPLITS)))
+    parser.add_argument("--holdout", action="store_true")
     parser.add_argument("--profile-case", type=int, choices=range(len(CASES)), default=0)
     args = parser.parse_args()
+    cases = HOLDOUT_CASES if args.holdout else CASES
+    if args.profile and args.profile_case >= len(cases):
+        parser.error("Profile case index is outside the selected shapes")
     args.out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(8551 + args.phase)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     check_edges()
     env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
-               phase=args.phase, profile=args.profile, profile_case=args.profile_case if args.profile else None,
+               phase=args.phase, holdout=args.holdout, profile=args.profile, profile_case=args.profile_case if args.profile else None,
                reduced_precision_reduction=False,
                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
@@ -70,15 +75,19 @@ def main():
         quality = csv.writer(quality_file, lineterminator="\n")
         quality.writerow(("n", "k", "dtype", "method", "max_abs"))
         for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
-            for n, k in ((CASES[args.profile_case],) if args.profile else CASES):
+            for n, k in ((cases[args.profile_case],) if args.profile else cases):
                 a, w = inputs((1, n, k), dtype)
                 methods = {"torch": lambda: torch.nn.functional.linear(a, w)}
                 methods.update({f"k{s}": lambda s=s: linear_splitk(a, w, splits=s) for s in SPLITS})
+                configs = CONFIGS
+                if args.holdout and not args.profile:
+                    selected = "r2-b512-s16-w4" if k >= 65536 else "r4-b512-s1-w4"
+                    configs = {selected: CONFIGS[selected]}
                 methods.update({
                     name: lambda r=r, b=b, s=s, warps=warps: linear_gemv_split(
                         a, w, splits=s, rows_per_cta=r, block_k=b, num_warps=warps,
                     )
-                    for name, (r, b, s, warps) in CONFIGS.items()
+                    for name, (r, b, s, warps) in configs.items()
                 })
                 expected = (a.double() @ w.double().T).to(dtype)
                 tol = 0.002 if dtype == torch.float16 else 0.008
