@@ -64,12 +64,20 @@ def linear_int8(a, w, scale_a, scale_w, bias, *, tile=(32, 64, 64), integer_outp
 
 
 @triton.jit
-def _quantize_vector(x):
-    peak = tl.max(tl.abs(x), 0)
-    scale = tl.where(peak == 0, 1.0, tl.maximum(peak * (1.0 / 127.0), 1.1754943508222875e-38))
+def _int8_scale(peak):
+    return tl.where(peak == 0, 1.0, tl.maximum(peak * (1.0 / 127.0), 1.1754943508222875e-38))
+
+
+@triton.jit
+def _round_and_clamp_int8(x, scale):
     rounded = tl.extra.cuda.libdevice.rint(tl.div_rn(x, scale))
-    qx = tl.minimum(tl.maximum(rounded, -127.0), 127.0).to(tl.int8)
-    return qx, scale
+    return tl.minimum(tl.maximum(rounded, -127.0), 127.0).to(tl.int8)
+
+
+@triton.jit
+def _quantize_vector(x):
+    scale = _int8_scale(tl.max(tl.abs(x), 0))
+    return _round_and_clamp_int8(x, scale), scale
 
 
 @triton.jit

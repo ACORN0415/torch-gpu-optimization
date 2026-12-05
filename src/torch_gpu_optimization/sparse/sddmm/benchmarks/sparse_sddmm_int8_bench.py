@@ -29,7 +29,7 @@ DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16}
 @triton.jit
 def _int8_experiment_tiles(a, b, sa, sb, blocks, panel_cols, mapping, map_offsets, out, tile,
                           M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
-                          BK: tl.constexpr, MAP_KIND: tl.constexpr):
+                          BK: tl.constexpr, MAP_KIND: tl.constexpr, A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
     lane = tl.arange(0, 16)
     row = tl.load(blocks + tile * 2).to(tl.int64) * 16 + lane
     if panel_cols is None:
@@ -41,8 +41,8 @@ def _int8_experiment_tiles(a, b, sa, sb, blocks, panel_cols, mapping, map_offset
     acc = tl.full((16, 16), 0, accum_type)
     for block in range(tl.cdiv(K, BK)):
         k = block * BK + feature
-        x = tl.load(a + row[:, None] * K + k[None, :], (row[:, None] < M) & (k[None, :] < K), 0)
-        y = tl.load(b + col[:, None] * K + k[None, :], (col[:, None] < N) & (k[None, :] < K), 0)
+        x = tl.load(a + row[:, None] * A_PITCH + k[None, :], (row[:, None] < M) & (k[None, :] < K), 0)
+        y = tl.load(b + col[:, None] * B_PITCH + k[None, :], (col[:, None] < N) & (k[None, :] < K), 0)
         acc = tl.dot(x, tl.trans(y), acc, out_dtype=accum_type)
     if sa is not None:
         scale_a = tl.load(sa + row, row < M, 0)
@@ -58,24 +58,24 @@ def _int8_experiment_hybrid(a, b, sa, sb, blocks, panel_cols, mapping, map_offse
                            row_bases, destination_bases, segment_destinations,
                            M: tl.constexpr, N: tl.constexpr, K: tl.constexpr, BK: tl.constexpr,
                            E: tl.constexpr, F: tl.constexpr, SUFFIX: tl.constexpr,
-                           MAP_KIND: tl.constexpr, GAPPED: tl.constexpr):
+                           MAP_KIND: tl.constexpr, GAPPED: tl.constexpr, A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
     pid = tl.program_id(0)
     if pid < tile_count:
         _int8_experiment_tiles(a, b, sa, sb, blocks, panel_cols, mapping, map_offsets, out,
-                               pid.to(tl.int64), M, N, K, BK, MAP_KIND)
+                               pid.to(tl.int64), M, N, K, BK, MAP_KIND, A_PITCH, B_PITCH)
     elif pid - tile_count < flat_programs:
         _sampled_dot(a, b, rows, cols, out, nnz_flat, K, E, F, destinations, row_bases=row_bases,
-                     ROW_GROUP=E, SUFFIX=SUFFIX, edge_indices=edge_indices,
+                     ROW_GROUP=E, SUFFIX=SUFFIX, edge_indices=edge_indices, A_PITCH=A_PITCH, B_PITCH=B_PITCH,
                      program_offset=tile_count, destination_bases=destination_bases, scale_a=sa, scale_b=sb)
     elif segments is not None:
-        _sampled_dot_row_segments(a, b, cols, segments, out, K, E, F, SUFFIX, K, K, destinations,
+        _sampled_dot_row_segments(a, b, cols, segments, out, K, E, F, SUFFIX, A_PITCH, B_PITCH, destinations,
                                   GAPPED=GAPPED, program_offset=tile_count + flat_programs,
                                   destination_bases=destination_bases, destination_origin=nnz_flat,
                                   segment_destinations=segment_destinations, scale_a=sa, scale_b=sb)
 
 
 def bind_experiment(a, b, scales, plan, out, block_k):
-    """Bind a fused launch for the benchmark's panel-local contiguous inputs."""
+    """Bind a fused launch for panel-local features with unit inner strides."""
     sa, sb = scales
     if plan.mapping.dtype == torch.int64:
         map_kind = 3
@@ -101,7 +101,8 @@ def bind_experiment(a, b, scales, plan, out, block_k):
         plan.tail_rows, plan.tail_cols, nnz_flat, flat_programs, plan.tail_segments, plan.tail_flat_edges,
         plan.destinations if plan.destinations.numel() else None, plan.tail_row_bases,
         plan.tail_destination_bases, plan.tail_segment_destinations,
-        *plan.shape, width, block_k, TAIL_EDGES, features, suffix, map_kind, gapped, num_warps=4,
+        *plan.shape, width, block_k, TAIL_EDGES, features, suffix, map_kind, gapped, a.stride(0), b.stride(0),
+        num_warps=4,
     )
 
 
