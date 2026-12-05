@@ -22,6 +22,8 @@ SM86의 패킹 저정밀 경로는 출력 폭이 큰 경우 더 넓은 타일을
 
 BF16 배치 32, N=K=4,096의 Nsight Systems 캡처에서 부분합 생성 시간 중앙값은 Triton 고정 타일 **170.924µs**, 새 선택 규칙 **90.760µs**, CUTLASS **108.459µs**였습니다. 각 경로의 Graph 호출 32개를 캡처했고, 모두 같은 합산 커널을 사용했습니다. [쌍별 결과](summary.csv) · [별도 검증 원본](heldout.csv) · [Nsight 커널 요약](profile/) · [GPU 정확도](correctness.txt)
 
+[경계 크기 비교와 프로파일](edge-geometry/README.ko.md)
+
 ## 재현
 
 [영문 재현 명령](README.md#reproduce)에 CUTLASS 버전, GPU 빌드, 기본·미사용 형상·반복 측정과 Nsight 인수가 있습니다.

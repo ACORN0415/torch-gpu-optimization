@@ -1,0 +1,117 @@
+{
+  "source_commit": "f92edb64bffc8dc20a40b8359724e7df2cfcd859",
+  "source_sha256": {
+    "src/torch_gpu_optimization/linear/benchmarks/linear_ieee_cutlass_bench.py": "68f403d980ad6d5d9efb3fd2d60c3fbb01575acb961d2c53dbc3e43467c39f8b",
+    "src/torch_gpu_optimization/linear/linear_ieee.py": "f2b20aa0de968e2baaa85aa2970c2bc7259dbf63cba2f0299288d07ed1dbcab0",
+    "src/torch_gpu_optimization/linear/native/cutlass_ieee_partials.cu": "e9ee3e9706469481dc8e825d907c560be717c260a9fcd9d3bac1d84c43c50d2b"
+  },
+  "cutlass_commit": "afa1772203677c5118fcd82537a9c8fefbcc7008",
+  "library_sha256": "849a8acb99751393538c96013441e56e29e04d9de3012e63c89a346897097887",
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "compute_capability": [
+    8,
+    6
+  ],
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "shapes": [
+    [
+      10,
+      4098,
+      3075
+    ],
+    [
+      14,
+      4127,
+      3073
+    ],
+    [
+      15,
+      4097,
+      3077
+    ],
+    [
+      10,
+      5121,
+      2817
+    ],
+    [
+      14,
+      6146,
+      3075
+    ],
+    [
+      15,
+      6175,
+      3169
+    ],
+    [
+      10,
+      8194,
+      4097
+    ],
+    [
+      14,
+      8319,
+      3585
+    ],
+    [
+      15,
+      6017,
+      3009
+    ],
+    [
+      10,
+      6145,
+      2049
+    ],
+    [
+      14,
+      4097,
+      4097
+    ],
+    [
+      15,
+      4097,
+      1537
+    ],
+    [
+      10,
+      6144,
+      3075
+    ],
+    [
+      14,
+      6146,
+      3072
+    ],
+    [
+      15,
+      6144,
+      3072
+    ],
+    [
+      14,
+      6176,
+      3075
+    ]
+  ],
+  "dtypes": [
+    "fp16",
+    "bf16"
+  ],
+  "seeds": [
+    5,
+    7,
+    11
+  ],
+  "rounds": 9,
+  "calls": 16,
+  "split_k": 512,
+  "order_seed": 293,
+  "methods": [
+    "cutlass-simt",
+    "triton-32x16-w4",
+    "triton-policy"
+  ]
+}

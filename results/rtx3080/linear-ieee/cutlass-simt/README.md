@@ -22,6 +22,8 @@ Compared with the fixed packed Triton 32-column, K16, four-warp tile, the new po
 
 At BF16 batch 32 and N=K=4,096, 32 Nsight Systems Graph calls per method gave median producer times of **170.924, 90.760 and 108.459 µs** for the fixed Triton tile, new policy and CUTLASS respectively. The reducer was the same kernel for all three. [Paired results](summary.csv) · [Held-out measurements](heldout.csv) · [Nsight kernel summaries](profile/) · [GPU correctness](correctness.txt)
 
+[Boundary-shape comparison and profiles](edge-geometry/README.md)
+
 ## Reproduce
 
 From the repository root with the [source environment](../../../../README.md#repository-layout) and a CUDA toolkit:
