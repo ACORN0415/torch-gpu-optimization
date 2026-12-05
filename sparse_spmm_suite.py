@@ -14,7 +14,10 @@ import subprocess
 import sys
 from time import monotonic
 
-from sparse_spmm_k_bucket_bench import AVAILABLE_METHODS, FIXTURES
+import torch
+
+from sparse_spmm_cusparse import CUSPARSE_METHODS, cusparse_version
+from sparse_spmm_k_bucket_bench import AVAILABLE_METHODS, EXTRA_FIXTURES, FIXTURES
 
 
 DEFAULT_METHODS = (
@@ -28,7 +31,7 @@ SYNTHETIC = ("shared32", "mixed-k")
 
 def suite_jobs(manifest):
     shapes = tuple(tuple(shape) for shape in manifest["synthetic_shapes"])
-    targets = [(case, matrix, shape) for case, matrix in enumerate(FIXTURES)
+    targets = [(case, matrix, shape) for case, matrix in enumerate((*FIXTURES, *EXTRA_FIXTURES))
                if matrix in manifest["fixtures"]
                for shape in (shapes if matrix in SYNTHETIC else (None,))]
     return list(itertools.product(targets, manifest["widths"], manifest["dtypes"], manifest["seeds"]))
@@ -84,6 +87,8 @@ def load_trial(path, methods, matrix, width, dtype, seed, shape):
             raise ValueError(f"Timing median disagrees with raw samples in {path}")
         metadata = [float(row[key]) for key in
                     ("max_abs_error", "work_order_prep_ms", "k_bucket_prep_ms")]
+        if "library_prep_ms" in row:
+            metadata.append(float(row["library_prep_ms"]))
         if any(not math.isfinite(v) or v < 0 for v in metadata):
             raise ValueError(f"Invalid error or preparation measurements in {path}")
         if not 0 <= int(row["work_order_bytes"]) <= int(row["bytes"]):
@@ -111,6 +116,8 @@ def write_summary(destination, trials):
                       median_work_order_bytes=median(int(row["work_order_bytes"]) for row in rows),
                       median_work_order_prep_ms=median(float(row["work_order_prep_ms"]) for row in rows),
                       max_abs_error=max(float(row["max_abs_error"]) for row in rows))
+        if "library_prep_ms" in rows[0]:
+            record["median_library_prep_ms"] = median(float(row["library_prep_ms"]) for row in rows)
         summary.append(record)
         family = "prepared" if "-prepared-" in method else "gather" if "-gather-" in method else method
         for cohort in ("overall", family):
@@ -132,7 +139,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrix-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--fixtures", nargs="+", choices=FIXTURES, default=FIXTURES)
+    parser.add_argument("--fixtures", nargs="+", choices=(*FIXTURES, *EXTRA_FIXTURES), default=FIXTURES)
     parser.add_argument("--widths", type=int, nargs="+", default=(64, 67, 128))
     parser.add_argument("--dtypes", nargs="+", choices=("fp16", "bf16"), default=("fp16",))
     parser.add_argument("--seeds", type=int, nargs="+", default=(1, 2, 3))
@@ -156,6 +163,9 @@ def main():
     files = ("sparse_spmm_suite.py", "sparse_spmm_k_bucket_bench.py", "sparse_spmm_hybrid.py",
              "sparse_spmm_balance.py", "sparse_spmm.py", "sparse_spmm_packed.py",
              "sparse_spmm_locality_bench.py", "linear_gemv_reducer_bench.py", "sparse_weight_residual_tune.py")
+    use_cusparse = any(method in CUSPARSE_METHODS for method in methods)
+    if use_cusparse:
+        files += ("sparse_spmm_cusparse.py",)
     source_hashes = {name: digest(workspace / name) for name in files}
     manifest = dict(source_commit=revision,
                     source_sha256=source_hashes,
@@ -165,6 +175,9 @@ def main():
                                    for name in fixtures if name not in SYNTHETIC},
                     fixtures=list(fixtures), widths=list(widths), dtypes=list(dtypes), seeds=list(seeds),
                     synthetic_shapes=[list(shape) for shape in shapes], methods=list(methods))
+    if use_cusparse:
+        manifest["cusparse_version"] = cusparse_version()
+        manifest["torch_version"] = str(torch.__version__)
     manifest_path = output / "manifest.json"
     raw = output / "raw"
     logs = output / "logs"
