@@ -51,3 +51,5 @@ done
 Run Nsight Systems with `--trace=cuda --cuda-graph-trace=node --capture-range=cudaProfilerApi --capture-range-end=stop` and add `--profile` to trace the selected implementation.
 
 [Focused correctness checks](correctness.txt)
+
+[Vectorized CPU construction of Tensor Core tile plans](vectorized-planner/)

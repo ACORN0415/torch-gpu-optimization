@@ -1,0 +1,15 @@
+planner,round,wall_ms
+baseline,0,842.8931
+vectorized,0,487.8697
+vectorized,1,480.2439
+baseline,1,834.0586
+baseline,2,838.6723
+vectorized,2,479.8506
+vectorized,3,479.5607
+baseline,3,865.7811
+baseline,4,844.8563
+vectorized,4,480.5469
+vectorized,5,487.2863
+baseline,5,862.2375
+baseline,6,838.758
+vectorized,6,496.4903

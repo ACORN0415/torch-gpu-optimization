@@ -1,0 +1,21 @@
+{
+  "matrix": "ca-GrQc.txt.gz",
+  "phase": 3,
+  "rows": 26197,
+  "columns": 26197,
+  "nnz": 28980,
+  "windows": 24,
+  "plan_bytes": 135984,
+  "python_numpy": "2.2.6",
+  "source": "7a85dac0b4fcebd4b91e0dba20279d16662c4363",
+  "peak_traced_bytes": {
+    "baseline": 1210491,
+    "vectorized": 615621
+  },
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "width": 64,
+  "selected": {
+    "baseline": "packed-4",
+    "vectorized": "packed-4"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "matrix": "cage12.tar.gz",
+  "phase": 2,
+  "rows": 130228,
+  "columns": 130228,
+  "nnz": 2032536,
+  "windows": 3,
+  "plan_bytes": 524812,
+  "python_numpy": "2.2.6",
+  "source": "7a85dac0b4fcebd4b91e0dba20279d16662c4363",
+  "peak_traced_bytes": {
+    "baseline": 71243643,
+    "vectorized": 20638804
+  }
+}

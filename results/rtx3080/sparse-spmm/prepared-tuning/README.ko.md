@@ -28,3 +28,5 @@ RTX 3080, 드라이버 610.88, PyTorch 2.14.1+cu126, Triton 3.8.0, 벤치마크 
 Nsight에서 bcsstk17의 선택된 하이브리드와 p2p-Gnutella31의 선택된 독립 묶음 경로는 호출당 커널 하나를 실행했습니다. 32회 커널 중앙값은 각각 16.66µs와 24.35µs였습니다. [프로파일](profile/)
 
 [사용 예와 재현 명령](README.md) · [정확도 검사](correctness.txt)
+
+[Tensor Core 타일의 CPU 계획 생성 벡터화](vectorized-planner/README.ko.md)
