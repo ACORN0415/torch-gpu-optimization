@@ -58,6 +58,16 @@ def make_builders(offsets, cols, shape, **kwargs):
     return {"direct": direct, "post": post}
 
 
+def make_grouping_builders(offsets, cols, shape, **kwargs):
+    def sorted_tiles():
+        return make_hybrid_plan(offsets, cols, shape, compact_mapping=True, **kwargs)
+
+    def bucketed_tiles():
+        return make_hybrid_plan(offsets, cols, shape, compact_mapping=True, bucket_tiles=True, **kwargs)
+
+    return {"sort": sorted_tiles, "bucket": bucketed_tiles}
+
+
 def validate():
     check_edges()
     for size in (35, 131):
@@ -70,8 +80,12 @@ def validate():
                                             minimum=32, tail_order=tail, col_order=permutation)
                     direct, post = methods["direct"](), methods["post"]()
                     assert_same_plan(direct, post)
+                    methods = make_grouping_builders(offsets, cols + 2, (size, size + 3),
+                                                     minimum=32, tail_order=tail, col_order=permutation)
+                    bucket = methods["bucket"]()
+                    assert_same_plan(bucket, direct)
                     groups = make_row_pairs(direct, max_tiles=4).cuda()
-                    d, p = direct.to("cuda"), post.to("cuda")
+                    d, p = bucket.to("cuda"), post.to("cuda")
                     a = torch.randn(size, 73, device="cuda", dtype=torch.float16)
                     b = torch.randn(size + 3, 73, device="cuda", dtype=torch.float16)
                     fn = lambda: sampled_dot_hybrid(a, b, d, pairs=groups)
@@ -92,12 +106,24 @@ def validate():
         direct, post = methods["direct"](), methods["post"]()
         assert_same_plan(direct, post)
         assert direct.mapping.shape[1] == width
-    print("Passed direct/post byte-for-byte plan equality and changed-input CUDA Graph output parity.")
+    # Too many possible tiles for two CSR entries: input must take the sorted fallback.
+    offsets = torch.cat((torch.tensor([0], dtype=torch.int32),
+                         torch.ones(1023, dtype=torch.int32), torch.tensor([2], dtype=torch.int32)))
+    cols = torch.tensor([0, 1023], dtype=torch.int32)
+    methods = make_grouping_builders(offsets, cols, (1024, 1024), minimum=1)
+    assert_same_plan(methods["bucket"](), methods["sort"]())
+    diagonal = torch.arange(16, dtype=torch.int32)
+    methods = make_grouping_builders(torch.arange(17, dtype=torch.int32), diagonal, (16, 16))
+    bucket = methods["bucket"]()
+    assert bucket.blocks.numel() == 0 and bucket.tail_rows.numel() == 16
+    assert_same_plan(bucket, methods["sort"]())
+    print("Passed exact direct, post-transform and bucketed plan checks and changed-input CUDA Graph parity.")
 
 
 def profile(method, size, seed):
     offsets, cols = make_mask(size, "band", seed)
-    plan = make_builders(offsets, cols, (size, size))[method]()
+    build = make_grouping_builders if method in ("sort", "bucket") else make_builders
+    plan = build(offsets, cols, (size, size))[method]()
     groups = make_row_pairs(plan, max_tiles=4).cuda()
     plan = plan.to("cuda")
     a, b = (torch.randn(size, 128, device="cuda", dtype=torch.bfloat16) for _ in range(2))
@@ -118,7 +144,8 @@ def main():
     parser.add_argument("--size", type=int, default=8192)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out")
-    parser.add_argument("--profile", choices=("direct", "post"))
+    parser.add_argument("--profile", choices=("direct", "post", "sort", "bucket"))
+    parser.add_argument("--grouping", action="store_true")
     parser.add_argument("--validate", action="store_true")
     args = parser.parse_args()
     if sum((args.out is not None, args.profile is not None, args.validate)) != 1:
@@ -136,14 +163,17 @@ def main():
         reversed_columns = pattern == "reversed-band"
         offsets, cols = make_mask(args.size, "band" if reversed_columns else pattern, args.seed)
         order = torch.arange(args.size - 1, -1, -1, dtype=torch.int32) if reversed_columns else None
-        methods = make_builders(offsets, cols, (args.size, args.size), col_order=order)
-        direct, post = methods["direct"](), methods["post"]()
-        assert_same_plan(direct, post)
-        del direct, post
+        builders = make_grouping_builders if args.grouping else make_builders
+        methods = builders(offsets, cols, (args.size, args.size), col_order=order)
+        actual, expected = (fn() for fn in methods.values())
+        assert_same_plan(actual, expected)
+        del actual, expected
         samples = median_plan_costs(methods, args.seed)
         for name, fn in methods.items():
             plan_bytes, peak = traced_peak(fn)
+            tile_grid = ((args.size + 15) // 16) ** 2
             rows.append(dict(size=args.size, seed=args.seed, pattern=pattern, method=name, nnz=cols.numel(),
+                             tile_grid=tile_grid, used_buckets=(name == "bucket" and 0 < tile_grid <= cols.numel()),
                              plan_bytes=plan_bytes, traced_peak_bytes=peak,
                              build_us=statistics.median(samples[name]),
                              rounds_us=" ".join(f"{v:.3f}" for v in samples[name])))

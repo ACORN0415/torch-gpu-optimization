@@ -31,15 +31,17 @@ class TilePlan(NamedTuple):
 
 
 def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
-                     col_order=None, tail_order="tile", compact_mapping=False):
+                     col_order=None, tail_order="tile", compact_mapping=False, bucket_tiles=False):
     """Partition a CPU CSR pattern into dense 16×16 tiles and sampled edges.
 
     Tail execution follows first-seen tile order or original CSR order.
     Both schedules store every sample at its original CSR destination.
     With compact_mapping, build affine row bases directly where possible.
+    With bucket_tiles, count tile IDs directly if there are no more possible
+    tile IDs than CSR entries. Larger tile grids use the sorted grouping.
     """
-    if tail_order not in ("tile", "csr") or type(compact_mapping) is not bool:
-        raise ValueError("Expected tail_order='tile' or 'csr' and a boolean compact_mapping")
+    if tail_order not in ("tile", "csr") or type(compact_mapping) is not bool or type(bucket_tiles) is not bool:
+        raise ValueError("Expected a valid tail order and boolean planner options")
     m, n = shape
     if (min(m, n) < 0 or max(m, n) > np.iinfo(np.int32).max or not 1 <= minimum <= 256 or offsets.shape != (m + 1,)
             or cols.ndim != 1 or offsets.device.type != "cpu" or cols.device.type != "cpu"
@@ -72,17 +74,28 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
     logical_cols = indices if col_inverse is None else col_inverse[indices]
     col_tiles = (n + 15) // 16
     keys = (logical_rows.astype(np.int64) // 16) * col_tiles + logical_cols // 16
-    tiles, first, groups, counts = np.unique(keys, return_index=True, return_inverse=True, return_counts=True)
+    tile_grid_size = ((m + 15) // 16) * col_tiles
+    use_buckets = bucket_tiles and 0 < tile_grid_size <= len(keys)
+    if use_buckets:
+        tiles = None
+        groups = keys
+        counts = np.bincount(keys, minlength=tile_grid_size)
+    else:
+        tiles, first, groups, counts = np.unique(keys, return_index=True, return_inverse=True, return_counts=True)
     dense = np.flatnonzero(counts >= minimum)
     empty = torch.empty(0, dtype=torch.int32)
     if not dense.size:
         return TilePlan((m, n), len(indices), empty.view(0, 2), empty.view(0, 256),
                         torch.from_numpy(rows), cols.contiguous().clone(), empty, empty, empty)
 
-    # Preserve the previous planner's first-seen tile and within-tile edge order.
+    # Preserve first-seen tile order, including the optional tile-ordered tail.
+    if use_buckets:
+        first = np.full(tile_grid_size, len(keys), dtype=np.int32)
+        np.minimum.at(first, keys, np.arange(len(keys), dtype=np.int32))
     dense = dense[np.argsort(first[dense])]
-    blocks = np.column_stack((tiles[dense] // col_tiles, tiles[dense] % col_tiles)).astype(np.int32)
-    slots = np.full(len(tiles), -1, dtype=np.int32)
+    dense_keys = dense if use_buckets else tiles[dense]
+    blocks = np.column_stack((dense_keys // col_tiles, dense_keys % col_tiles)).astype(np.int32)
+    slots = np.full(len(counts), -1, dtype=np.int32)
     slots[dense] = np.arange(len(dense), dtype=np.int32)
     edge_slots = slots[groups]
     destinations = np.flatnonzero(edge_slots >= 0).astype(np.int32)
@@ -95,7 +108,7 @@ def make_hybrid_plan(offsets, cols, shape, *, minimum=128, row_order=None,
 
     # The grouping workspace can be large compared with the compact map.
     column_order = col_order.resolve_neg().numpy() if col_order is not None else None
-    del keys, tiles, first, groups, counts, dense, slots, edge_slots
+    del keys, tiles, first, groups, counts, dense, dense_keys, slots, edge_slots
     del logical_rows, logical_cols, row_inverse, col_inverse
     mapping, map_offsets = _mapping_from_edges(
         tile_ids, lanes, destinations, tile_counts,
