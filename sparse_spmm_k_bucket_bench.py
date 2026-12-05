@@ -13,6 +13,7 @@ import torch
 
 from linear_deep_odd_cutlass_bench import profile
 from linear_gemv_reducer_bench import repeat, timed_replay
+from sparse_spmm_balance import make_spmm_work_order
 from sparse_spmm_hybrid import bucket_spmm_tile_k, group_empty_spmm_rows, hybrid_spmm, make_spmm_tiles, prepare_spmm_weights
 from sparse_spmm_locality_bench import load_matrix
 from sparse_weight_residual_tune import capture
@@ -24,22 +25,28 @@ METHODS = {
     for layout in ("fixed", "bucket") for source in ("gather", "prepared")
     for warps, channels in ((2, 64), (4, 32), (4, 64))
 }
+BALANCE_METHODS = {
+    f"bucket-{source}-{strategy}-w{warps}-n64": ("bucket", source, warps, 64, strategy)
+    for strategy in ("heavy-first", "interleave")
+    for source, warps in (("gather", 4), ("prepared", 2))
+}
+AVAILABLE_METHODS = tuple(sorted(set(METHODS).union(BALANCE_METHODS, ("csr",))))
 CALLS = 16
 
 
-def fixture(name, matrix_dir):
+def fixture(name, matrix_dir, synthetic_shape=(8192, 8192)):
     if name not in ("shared32", "mixed-k"):
         offsets, columns, _, shape = load_matrix(matrix_dir / name)
         return offsets, columns, shape
-    m, n = 8192, 8192
+    m, n = synthetic_shape
     arrays = []
     degrees = []
-    for group in range(m // 16):
+    for group in range((m + 15) // 16):
         neighborhood = 32 if name == "shared32" else (16, 32, 64, 32)[group % 4]
         degree = 3 * neighborhood // 4
         base = (group * 67) % (n - 16 * degree)
         local = np.arange(degree, dtype=np.int32)
-        for row in range(16):
+        for row in range(min(16, m - group * 16)):
             cols = (local + row) % neighborhood if group % 8 else local + row * degree
             arrays.append(np.sort(cols) + base)
             degrees.append(degree)
@@ -55,21 +62,30 @@ def main():
     parser.add_argument("--case", type=int, choices=range(len(FIXTURES)))
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--width", type=int, default=64)
+    parser.add_argument("--dtype", choices=("fp16", "bf16"), default="fp16")
+    parser.add_argument("--synthetic-shape", type=int, nargs=2, default=(8192, 8192), metavar=("ROWS", "COLS"))
+    parser.add_argument("--methods", nargs="+", choices=AVAILABLE_METHODS)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--profile", choices=sorted(set(METHODS).union(("csr",))))
+    parser.add_argument("--profile", choices=AVAILABLE_METHODS)
     args = parser.parse_args()
     if (args.out is None) == (args.profile is None) or (args.profile and args.case is None):
         parser.error("select --out or --case with --profile")
     if args.width < 1:
         parser.error("select a positive output width")
+    if args.synthetic_shape[0] < 1 or args.synthetic_shape[1] < 769:
+        parser.error("synthetic shapes require at least one row and 769 columns")
+    if args.profile and args.methods:
+        parser.error("select --methods for timing runs")
     torch.manual_seed(args.seed)
     torch.set_num_threads(2)
     rng = random.Random(args.seed)
+    requested = (args.profile,) if args.profile else args.methods or tuple(METHODS) + ("csr",)
+    dtype = torch.float16 if args.dtype == "fp16" else torch.bfloat16
     cases = range(len(FIXTURES)) if args.case is None else (args.case,)
     rows = []
     for case in cases:
         name = FIXTURES[case]
-        offsets, cols, shape = fixture(name, args.matrix_dir)
+        offsets, cols, shape = fixture(name, args.matrix_dir, args.synthetic_shape)
         start = perf_counter_ns()
         fixed = group_empty_spmm_rows(offsets, make_spmm_tiles(
             offsets, cols, minimum=0.125, cluster=case >= 2, compact=True))
@@ -77,31 +93,45 @@ def main():
         start = perf_counter_ns()
         bucket = bucket_spmm_tile_k(fixed)
         bucket_extra_ms = (perf_counter_ns() - start) / 1e6
+        schedules = {}
+        for strategy in dict.fromkeys(BALANCE_METHODS[name][-1] for name in requested if name in BALANCE_METHODS):
+            started = perf_counter_ns()
+            order = make_spmm_work_order(offsets, bucket, strategy=strategy).to("cuda")
+            schedules[strategy] = (order, (perf_counter_ns() - started) / 1e6)
         width_counts = (bucket.count16, bucket.count32, len(fixed.bases) - bucket.count16 - bucket.count32)
         csr = fixed._replace(bases=fixed.bases[:0], neighbors=fixed.neighbors[:0], mapping=fixed.mapping[:0],
                              tile_rows=fixed.tile_rows[:0], residual=torch.arange(shape[0], dtype=torch.int32),
                              empty_rows=fixed.empty_rows[:0]).to("cuda")
         offsets, cols = offsets.cuda(), cols.cuda()
-        values = torch.randn(len(cols), device="cuda", dtype=torch.float16)
-        dense = torch.randn((shape[1], args.width), device="cuda", dtype=torch.float16)
+        values = torch.randn(len(cols), device="cuda", dtype=dtype)
+        dense = torch.randn((shape[1], args.width), device="cuda", dtype=dtype)
         fixed, bucket = fixed.to("cuda"), bucket.to("cuda")
         plans = {("fixed", "gather"): fixed, ("bucket", "gather"): bucket}
         plans.update({(layout, "prepared"): prepare_spmm_weights(offsets, values, candidate)
                       for (layout, _), candidate in tuple(plans.items())})
         target = torch.empty((shape[0], args.width), device="cuda", dtype=torch.float32)
         run = partial(hybrid_spmm, offsets, cols, values, dense, out=target, small_tail=True)
-        functions = {
-            method: partial(run, plans[layout, source], num_warps=warps, block_n=channels)
-            for method, (layout, source, warps, channels) in METHODS.items()
-        }
-        functions["csr"] = partial(run, csr, num_warps=2)
+        functions, metadata = {}, {}
+        for method in requested:
+            if method == "csr":
+                functions[method] = partial(run, csr, num_warps=2)
+                metadata[method] = ("csr", csr, None, 0)
+                continue
+            if method in BALANCE_METHODS:
+                layout, source, warps, channels, strategy = BALANCE_METHODS[method]
+                order, order_ms = schedules[strategy]
+            else:
+                layout, source, warps, channels = METHODS[method]
+                order, order_ms = None, 0
+            plan = plans[layout, source]
+            functions[method] = partial(run, plan, num_warps=warps, block_n=channels, work_order=order)
+            metadata[method] = (layout, plan, order, order_ms)
         if args.profile:
             chosen = functions[args.profile]
             chosen()
             torch.cuda.synchronize()
             profile(chosen, True)
             return
-
         matrix = torch.sparse_csr_tensor(offsets, cols, values.double(), size=shape, check_invariants=True)
         reference = (matrix @ dense.double()).float()
         graphs, max_errors = {}, {}
@@ -124,14 +154,15 @@ def main():
             for method in names:
                 events[method].append(timed_replay(graphs[method], CALLS))
         for method, samples in events.items():
-            layout, source, _, _ = METHODS.get(method, ("csr", "gather", 2, 64))
-            plan = plans[layout, source] if method in METHODS else csr
+            layout, plan, order, order_ms = metadata[method]
             tensors = plan.tiles if layout == "bucket" else plan
             counts = width_counts if layout == "bucket" else (0, 0, len(tensors.bases))
-            rows.append(dict(matrix=name, width=args.width, seed=args.seed, rows=shape[0], cols=shape[1],
+            order_bytes = order.nbytes if order is not None else 0
+            rows.append(dict(matrix=name, width=args.width, dtype=args.dtype, seed=args.seed, rows=shape[0], cols=shape[1],
                              nnz=values.numel(), method=method, tiles16=counts[0], tiles32=counts[1],
                              tiles64=counts[2], residual=len(tensors.residual), empty=len(tensors.empty_rows),
-                             bytes=sum(t.nbytes for t in tensors), k_bucket_prep_ms=bucket_extra_ms,
+                             bytes=sum(t.nbytes for t in tensors) + order_bytes, work_order_bytes=order_bytes,
+                             work_order_prep_ms=order_ms, k_bucket_prep_ms=bucket_extra_ms,
                              fixed_prep_ms=fixed_ms, max_abs_error=max_errors[method],
                              graph_us=median(samples), rounds_us=" ".join(f"{v:.5f}" for v in samples)))
     with args.out.open("w", newline="") as stream:
