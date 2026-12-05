@@ -133,6 +133,8 @@ def pack_linear_ieee_weight(weight, *, align_columns=False):
     if not align_columns or not (n and k) or n % 128 == 0:
         return weight.mT.contiguous().mT
     pitch = triton.cdiv(n, 128) * 128
+    if weight.stride() == (1, pitch) and weight.data_ptr() % 16 == 0:
+        return weight
     return weight.new_empty((k, pitch))[:, :n].mT.copy_(weight)
 
 

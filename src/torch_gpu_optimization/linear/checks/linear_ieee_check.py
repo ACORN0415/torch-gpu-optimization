@@ -58,6 +58,7 @@ def check_aligned_weights():
         pitch = 4224
         assert aligned.shape == weight.shape
         assert aligned.stride() == (1, pitch)
+        assert pack_linear_ieee_weight(aligned, align_columns=True) is aligned
         assert aligned.untyped_storage().nbytes() == k * pitch * weight.element_size()
         # Arbitrary pitch padding must not contribute to an output or a partial.
         aligned.as_strided((k, pitch), (pitch, 1))[:, n:].fill_(float("nan"))
@@ -77,9 +78,13 @@ def check_aligned_weights():
     # Exercise a full K16 tail and the optimized path with negative-zero products.
     a = -torch.full((9, 2064), torch.finfo(torch.float32).tiny, device=device)
     weight = torch.zeros((4097, 2064), device=device, dtype=torch.bfloat16)
-    weight[:, -1] = torch.finfo(torch.bfloat16).tiny
+    tiny = torch.finfo(torch.bfloat16).tiny
+    weight[:, 511::512] = tiny
+    weight[:, -1] = tiny
     aligned = pack_linear_ieee_weight(weight, align_columns=True)
-    equal_bits(linear_ieee(a, pack_linear_ieee_weight(weight)), linear_ieee(a, aligned))
+    reference = linear_ieee(a, pack_linear_ieee_weight(weight))
+    equal_bits(reference, torch.full_like(reference, -0.0))
+    equal_bits(reference, linear_ieee(a, aligned))
 
 
 def check_edges():

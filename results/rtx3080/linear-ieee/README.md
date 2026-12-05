@@ -15,6 +15,8 @@ Both PyTorch paths disable TF32. Their FP32 reduction order can differ from the 
 
 The benchmarks check a sample of output columns against independently accumulated FP64 and compare the full fused and copy-then-IEEE output bit for bit. They check the first row against evaluating that row alone and repeat the check after changing activations during Graph replay. The focused GPU check also changes the low-precision weight input during replay and validates pitched inputs, empty shapes, and flattened CUDA grids. An independent SM86/SM89 offline compile and disassembly found FP32 FFMA and no Tensor Core MMA for the fixed partial kernel. The output digest column provides a runtime comparison for a separate RTX 4090 run.
 
+The optional aligned layout and its SM86 interior-tile benchmark are documented in the [aligned packed weight results](aligned-interior/README.md).
+
 ## RTX 3080 results
 
 The six shapes, two weight types and three seeds produced 36 original conditions. A separate run repeated 18 conditions at 4,096×4,096 weights. The fused path beat the copy-then-IEEE path in all 54 cases on both clocks. Median paired Graph time fell **27.69%** in the main suite and **26.20%** in the repeat. Median synchronized eager time fell **25.12%** and **28.83%**, respectively. Both PyTorch cuBLAS paths were faster than fused IEEE in every tested condition.
