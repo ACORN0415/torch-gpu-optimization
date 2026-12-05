@@ -1,0 +1,31 @@
+{
+  "source_commit": "bb37d743aed2220f95d00553c7bd19e57111b860",
+  "source_sha256": {
+    "src/torch_gpu_optimization/sparse/weights/benchmarks/sparse_weight_residual_delta_bench.py": "6d8bd96307354f696a39957f7572a8ee15e5f2c2fa02416a6129afcbb913ff17",
+    "src/torch_gpu_optimization/sparse/weights/benchmarks/sparse_weight_residual_column_codec.py": "4c8ac31b4ab0399b0d96d6ad85416dd88a90600ee048fc36fbd69c56f438c6d0",
+    "src/torch_gpu_optimization/sparse/weights/benchmarks/sparse_weight_residual_row_codec.py": "74aa346e85928ed3ed032fa86c27d97fde4877e51a4e0ea35a0a3c0348476191",
+    "src/torch_gpu_optimization/sparse/weights/sparse_weight_residual.py": "003a3a9b104016ad2ee20737fa01df1a063392413188e39750c7ff7b8d9a355e"
+  },
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "triton": "3.8.0",
+  "cusparselt_backend": "SparseSemiStructuredTensorCUSPARSELT",
+  "rows": 4096,
+  "k": 4096,
+  "density": 0.4,
+  "widths": [
+    4,
+    8,
+    16,
+    32
+  ],
+  "seeds": [
+    47,
+    53,
+    79
+  ],
+  "calls": 24,
+  "rounds": 9,
+  "setup_rounds": 5,
+  "compare_rows": true
+}

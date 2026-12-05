@@ -53,3 +53,5 @@ nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop --trace=cu
 | 4096² | 128 | (16, 32, 4) | 237.24 | 233.94 | 2/3 |
 
 재현된 가장 큰 개선은 4096², RHS 너비 8, 타일 (16, 8, 4)에서 전체 Graph 시간이 7.0% 줄어든 경우입니다. 이 형태의 Nsight Systems 캡처에서 32회 호출의 잔차 커널 중앙값은 35.65 → 29.84 µs였으며 cuSPARSELt 커널은 약 46 µs로 유지됐습니다. RHS 8 캡처는 위 명령에서 타일 옵션을 `--profile-width 8 --profile-tile 16 32 4`로 바꿔 실행합니다. RHS 128, 타일 (8, 64, 2)의 잔차 커널 중앙값은 161.64와 160.83 µs였으며 전체 Graph 시간은 실질적으로 같았습니다. 1024², RHS 너비 32, 타일 (16, 32, 2)에서는 세 시드 모두 패킹이 더 느렸습니다. 기본값은 분리 배열입니다.
+
+[잔여 열 인덱스 압축 후속 실험](../column-delta/README.ko.md)에서 저장량과 GPU 디코딩 비용을 비교했습니다.

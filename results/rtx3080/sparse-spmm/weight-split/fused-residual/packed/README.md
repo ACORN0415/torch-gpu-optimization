@@ -53,3 +53,5 @@ Medians across three independent processes, in µs.
 | 4096² | 128 | (16, 32, 4) | 237.24 | 233.94 | 2/3 |
 
 The strongest repeatable result is 4096² RHS 8 at tile (16, 8, 4), with total graph time down 7.0%. Nsight Systems at that shape shows residual-kernel median 35.65 → 29.84 µs over 32 calls, while the cuSPARSELt kernel stays near 46 µs. The RHS-8 captures use the same commands above with `--profile-width 8 --profile-tile 16 32 4` replacing the tile option. At RHS 128 and tile (8, 64, 2), residual medians are 161.64 and 160.83 µs and total graph time is effectively unchanged. At 1024² RHS 32 and tile (16, 32, 2), packing is slower in every seed. The separate arrays remain the default.
+
+[The residual column compression study](../column-delta/README.md) measures two exact layouts with smaller metadata and slower Graph execution.
