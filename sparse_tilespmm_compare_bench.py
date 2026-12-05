@@ -19,6 +19,7 @@ import torch
 from grouped_gemm_schedule_bench import sample
 from sparse_spmm_hybrid import group_empty_spmm_rows, hybrid_spmm, make_spmm_tiles, prepare_spmm_weights
 from sparse_spmm_locality_bench import load_matrix
+from sparse_spmm_packed import PackedSpMMRows, make_packed_spmm_rows, packed_csr_spmm
 from tools.configure_tilespmm_benchmark import PIN
 
 
@@ -28,6 +29,15 @@ NATIVE_FIELDS = (
     "tilespmm_ms", "tilespmm_tflops", "cusparse_prepare_ms", "cusparse_ms", "cusparse_tflops",
 )
 TRITON_METHODS = ("triton-compact", "triton-prepared", "triton-csr")
+PACKED_OPTIONS = {
+    "triton-pack4-r4": (4, 4, 1),
+    "triton-pack4-r8": (4, 8, 2),
+    "triton-pack4-r8-w1": (4, 8, 1),
+    "triton-pack8-r4": (8, 4, 2),
+    "triton-pack16-r2": (16, 2, 1),
+    "triton-pack16-r4": (16, 4, 1),
+}
+PACKED_CONTROL = "triton-pack-control-w1"
 
 
 def inputs_like_tilespmm(nnz, columns, width):
@@ -65,6 +75,45 @@ def run_native(executable, mtx, shape, nnz, width, out, profile):
 
 
 @torch.inference_mode()
+def check_packed_spmm():
+    degrees = torch.tensor([0, 1, 4, 5, 17, 2, 0, 19, 9], dtype=torch.int32)
+    offsets = torch.cat((torch.zeros(1, dtype=torch.int32), degrees.cumsum(0, dtype=torch.int32)))
+    cols = torch.cat([torch.arange(length, dtype=torch.int32) for length in degrees.tolist()])
+    cpu = sparse.csr_matrix((((np.arange(cols.numel()) + 2) % 7 - 3).astype(np.float64),
+                             cols.numpy(), offsets.numpy()), shape=(degrees.numel(), 19))
+    offsets_dev, cols_dev = offsets.cuda(), cols.cuda()
+    backing = torch.arange(19 * 44, device="cuda").reshape(19, 44).remainder(5) - 2
+    for dtype in (torch.float16, torch.bfloat16, torch.float32):
+        values = torch.from_numpy(cpu.data).cuda().to(dtype)
+        dense = backing.to(dtype)[:, :37]
+        expected = torch.from_numpy(cpu @ dense.cpu().double().numpy()).to(device="cuda", dtype=dtype)
+        for limit in (2, 4, 8, 16):
+            plan = make_packed_spmm_rows(offsets, max_short=limit).to("cuda")
+            run = partial(packed_csr_spmm, offsets_dev, cols_dev, values, dense, plan,
+                          rows_per_cta=4, block_n=32, output_dtype=dtype)
+            torch.testing.assert_close(run(), expected, atol=0, rtol=0)
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                output = run()
+            dense.neg_()
+            output.fill_(float("nan"))
+            graph.replay()
+            torch.testing.assert_close(output, -expected, atol=0, rtol=0)
+            dense.neg_()
+        try:
+            packed_csr_spmm(offsets_dev, cols_dev[:-1], values[:-1], dense, plan)
+        except ValueError as error:
+            assert "packed row plan" in str(error)
+        else:
+            raise AssertionError("Expected truncated CSR arrays to be rejected")
+        empty_offsets = torch.zeros(4, dtype=torch.int32)
+        plan = make_packed_spmm_rows(empty_offsets).to("cuda")
+        empty = packed_csr_spmm(empty_offsets.cuda(), cols_dev[:0], values[:0], dense, plan)
+        torch.testing.assert_close(empty, torch.zeros_like(empty), atol=0, rtol=0)
+    print("Packed CSR: short/long/empty rows, odd width, pitched features and changed-input replay passed")
+
+
+@torch.inference_mode()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", type=Path, required=True)
@@ -72,8 +121,11 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--width", type=int, choices=(32, 64, 128), default=64)
     parser.add_argument("--phase", type=int, default=1)
-    parser.add_argument("--profile", choices=("native", *TRITON_METHODS))
+    parser.add_argument("--profile", choices=("native", *TRITON_METHODS, *PACKED_OPTIONS, PACKED_CONTROL))
+    parser.add_argument("--packed-sweep", action="store_true")
     args = parser.parse_args()
+    if args.profile in (*PACKED_OPTIONS, PACKED_CONTROL) and not args.packed_sweep:
+        parser.error("the selected profile requires --packed-sweep")
     torch.set_num_threads(2)
     args.out.mkdir(parents=True, exist_ok=True)
     offsets, columns, _, shape = load_matrix(args.matrix)
@@ -113,6 +165,22 @@ def main():
                   block_n=min(64, args.width))
     methods = dict(zip(TRITON_METHODS, (partial(run, plan), partial(run, packed), partial(run, pure_csr)),
                        strict=True))
+    packed_rows = {}
+    packed_plan_ms = {}
+    if args.packed_sweep:
+        stream = partial(packed_csr_spmm, offsets_dev, columns_dev, values, dense,
+                         block_n=min(64, args.width))
+        for name, (limit, row_tile, warps) in PACKED_OPTIONS.items():
+            if limit not in packed_rows:
+                torch.cuda.synchronize()
+                plan_started = perf_counter()
+                packed_rows[limit] = make_packed_spmm_rows(offsets, max_short=limit).to("cuda")
+                torch.cuda.synchronize()
+                packed_plan_ms[limit] = (perf_counter() - plan_started) * 1000
+            methods[name] = partial(stream, packed_rows[limit], rows_per_cta=row_tile, num_warps=warps)
+        control = PackedSpMMRows(torch.cat((pure_csr.residual, pure_csr.empty_rows)),
+                                 0, pure_csr.residual.numel(), 16, columns.numel())
+        methods[PACKED_CONTROL] = partial(stream, control, rows_per_cta=2, num_warps=1)
     # Integer products sum exactly for these fixtures even in FP32; use CPU
     # FP64 sparse multiplication as an independently accumulated reference.
     csr = csr.astype(np.float64)
@@ -145,7 +213,10 @@ def main():
                 native_matrix_checked=native is not None, libc=platform.libc_ver(), tiled_rows=(
                     shape[0] - plan.residual.numel() - plan.empty_rows.numel()),
                 plan_bytes=sum(x.numel() * x.element_size() for x in plan),
-                plan_ms=plan_ms, cold_pack_ms=pack_ms)
+                plan_ms=plan_ms, cold_pack_ms=pack_ms,
+                packed_plan_ms=packed_plan_ms,
+                packed_short_rows={limit: row_plan.short_count for limit, row_plan in packed_rows.items()},
+                packed_plan_bytes=4 * shape[0] if packed_rows else 0)
     (args.out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
     if args.profile:
         graph = graphs[args.profile]
