@@ -94,6 +94,16 @@ def main():
             run = partial(sampled_csr_attention_hybrid, q, k, values, window,
                           qk_tile=tile, single_launch=one_grid)
             check_replay(run, q, k, values, offsets_cpu.cuda(), cols_cpu.cuda())
+    lengths = torch.tensor([0] + [24] * 15 + [3], dtype=torch.int32)
+    masked_offsets = torch.cat((lengths.new_zeros(1), lengths.cumsum(0, dtype=torch.int32)))
+    masked_cols = torch.cat((torch.arange(24, dtype=torch.int32).repeat(15), cols_cpu[-3:]))
+    masked = make_attention_window_plan(masked_offsets, masked_cols, (17, 32)).to("cuda")
+    assert masked.starts.numel() == 1 and (masked.columns == -1).any()
+    for tile in (16, 32, 64):
+        for one_grid in (False, True):
+            run = partial(sampled_csr_attention_hybrid, q, k, values, masked,
+                          qk_tile=tile, single_launch=one_grid, peel_qk=True)
+            check_replay(run, q, k, values, masked_offsets.cuda(), masked_cols.cuda())
     row_plan = make_row_buckets(offsets_cpu).to("cuda")
     invalid_q = torch.empty((33, 17), device="cuda", dtype=q.dtype).T
     wrong_device = window._replace(buckets=window.buckets._replace(row_ids=window.buckets.row_ids.cpu()))
@@ -107,7 +117,7 @@ def main():
         except ValueError:
             continue
         raise AssertionError("Incompatible attention input was accepted")
-    print("42 pitched attention and Graph cases passed, plus 7 invalid input checks")
+    print("48 pitched attention and Graph cases passed, plus 7 invalid input checks")
 
 
 if __name__ == "__main__":

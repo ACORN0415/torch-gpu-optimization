@@ -25,12 +25,13 @@ from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tun
 MODES = ("separate", "packed-copy", "packed-direct")
 
 
-def mixed_fixture(size):
+def mixed_fixture(size, window_keys=32):
     """Alternate dense 16-row windows and irregular SIMT rows."""
     lengths, columns = [], []
     for row in range(size):
         if row // 16 % 2 == 0:
-            keys = torch.arange(32, dtype=torch.int32) + ((row // 16) * 32) % (size - 31)
+            keys = (torch.arange(window_keys, dtype=torch.int32)
+                    + ((row // 16) * window_keys) % (size - window_keys + 1))
         else:
             keys = ((row * 5 + torch.arange(row % 7, dtype=torch.int32) * 17) % size).unique()
         lengths.append(keys.numel())
