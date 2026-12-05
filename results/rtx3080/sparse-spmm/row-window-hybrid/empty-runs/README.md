@@ -48,3 +48,11 @@ To rerun the binding stage, use `--blocks 2048` and `--matrices tail runs ca-GrQ
 The same checks passed on 108 more trials across ca-GrQc, ca-HepTh and wiki-Vote at widths 65, 79, 96, 129, 137 and 256. On ca-GrQc, the combined-run CUDA Graph improved the paired medians at width 65 by 11.6% for both input dtypes and at width 79 by 12.1% for FP16 and 11.5% for BF16. Each of those four comparisons won all three seeds. At width 96 the effects were smaller. At wider outputs the results depended on the matrix and dtype. For example, ca-HepTh at width 79 improved by 24.5% in the FP16 replay sweep, while the BF16 result was 11.9% slower. Nsight Systems on FP16 captured 71.89 → 63.13 µs for this pair and 47.42 → 42.05 µs for ca-GrQc at width 137. Wiki-Vote at width 256 changed direction between the two replay sweeps. [Paired width comparisons](paired-edges.csv) · [FP16 raw data](edges-fp16.csv) · [BF16 raw data](edges-bf16.csv) · [Nsight summaries](profile/)
 
 To reproduce the extension, use the main benchmark command with `--matrices ca-GrQc.txt.gz ca-HepTh.txt.gz wiki-Vote.txt.gz --widths 65 79 96 129 137 256 --blocks 2048`.
+
+## Compact interval descriptors
+
+`make_empty_run_fill_plan(..., compact_bounds=True)` stores each start/end pair in int32 when the flattened output length fits signed int32. Larger outputs use int64. The partition and its eligibility stay the same, and the device widens endpoints before address arithmetic. The descriptor array uses eight fewer bytes per tile. This also reduces extra resident fill-plan bytes by 22–30% in the measured cases, while the ordinary plan and scattered row IDs keep the same representation.
+
+The compact path passed 24 GPU trials with poisoned output and changed-input replay. At the 2,048-element tile size, ca-HepTh at width 128 reduced extra fill metadata from 132,988 to 93,252 bytes. On width 79, the shorter descriptors often cost GPU time. For ca-HepTh FP16 the paired replay was 15.8% slower; the single-seed Nsight sample measured 66.39 → 71.22 µs. The default uses the wide descriptors. [FP16 data](descriptors-fp16.csv) · [BF16 data](descriptors-bf16.csv) · [Nsight summaries](descriptor-profile/)
+
+To reproduce the descriptor comparison, use the main benchmark command with `--matrices ca-GrQc.txt.gz ca-HepTh.txt.gz --widths 79 128 --blocks 2048 --compare-compact-bounds`.

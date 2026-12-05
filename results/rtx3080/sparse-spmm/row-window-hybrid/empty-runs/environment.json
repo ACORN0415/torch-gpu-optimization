@@ -115,5 +115,34 @@
     "output_dtype": "fp32",
     "rounds": 9,
     "calls": 16
+  },
+  "descriptor_extension": {
+    "base_commit": "3b0190933779a5c6f1bc5946772c144fe60282b8",
+    "source_sha256": {
+      "src/torch_gpu_optimization/sparse/spmm/sparse_spmm.py": "982068fc824ef910f98aebf2a90520e95c6972892c5e0ad707cf7fd786d9ecc7",
+      "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_hybrid.py": "db757b4f073161ab2b9eefc54c557fd80d556707c2ccef66b5fc9e8c278623fb",
+      "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_empty_runs.py": "68a285676e9d2088d5722c6a09929a1e2ece5d81dd839580ccfc74ef0422e5cc",
+      "src/torch_gpu_optimization/sparse/spmm/sparse_spmm_empty_runs_bench.py": "709767bd71300012c5247c9c9eb1ded9551bd9f950de6a3cbf40526e6955dc5c"
+    },
+    "fixtures": [
+      "ca-GrQc.txt.gz",
+      "ca-HepTh.txt.gz"
+    ],
+    "widths": [
+      79,
+      128
+    ],
+    "block_elements": 2048,
+    "dtype": [
+      "fp16",
+      "bf16"
+    ],
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "rounds": 9,
+    "calls": 16
   }
 }

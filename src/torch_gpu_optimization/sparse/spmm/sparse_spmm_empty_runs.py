@@ -10,7 +10,9 @@ import triton.language as tl
 
 from torch_gpu_optimization.linear.linear_splitk import _storage_alias
 from torch_gpu_optimization.sparse.spmm.sparse_spmm import _fill_empty_run_tile
-from torch_gpu_optimization.sparse.spmm.sparse_spmm_hybrid import KBucketedSpMM, PackedResidualSpMM, SpMMTiles, hybrid_spmm
+from torch_gpu_optimization.sparse.spmm.sparse_spmm_hybrid import (
+    KBucketedSpMM, PackedResidualSpMM, SpMMTiles, bind_hybrid_spmm, hybrid_spmm,
+)
 
 
 class EmptyRunFillPlan(NamedTuple):
@@ -44,19 +46,23 @@ def _with_empty_rows(plan, rows):
     return plan._replace(empty_rows=rows)
 
 
-def make_empty_run_fill_plan(offsets, plan, width, *, min_run_rows=8, block_elems=2048):
+def make_empty_run_fill_plan(offsets, plan, width, *, min_run_rows=8, block_elems=2048,
+                             compact_bounds=False):
     """Build width-specific fill tiles for complete runs of empty output rows.
 
     Run discovery uses the existing plan's empty rows, which must have been
     grouped beforehand. Bounds use flattened output element offsets. Each
     tile is contained in one aligned block of block_elems elements. Use the
     original plan when the run metadata would exceed the removed row IDs.
+    Compact bounds use int32 for outputs with an int32-sized element count
+    and preserve the default tile partition.
     """
     empty = _tiles(plan).empty_rows
     if (offsets.ndim != 1 or offsets.dtype != torch.int32 or offsets.device.type != "cpu"
             or not offsets.numel() or empty.ndim != 1 or empty.dtype != torch.int32 or empty.device.type != "cpu"):
         raise ValueError("Expected CPU int32 CSR offsets and grouped empty-row IDs")
     if (type(width) is not int or width < 0 or type(min_run_rows) is not int or min_run_rows < 2
+            or type(compact_bounds) is not bool
             or type(block_elems) is not int or block_elems not in (1024, 2048, 4096)
             or width * (offsets.numel() - 1) > np.iinfo(np.int64).max - block_elems):
         raise ValueError("Invalid width, empty-run size or fill tile size")
@@ -91,6 +97,8 @@ def make_empty_run_fill_plan(offsets, plan, width, *, min_run_rows=8, block_elem
     tile_base = (task + np.repeat(begin_block, counts)) * block_elems
     bounds = np.column_stack((np.maximum(tile_base, np.repeat(left, counts)),
                               np.minimum(tile_base + block_elems, np.repeat(right, counts))))
+    if compact_bounds and width * (offsets.numel() - 1) <= np.iinfo(np.int32).max:
+        bounds = bounds.astype(np.int32)
     scattered = rows[~np.repeat(select, lengths)].astype(np.int32)
     return EmptyRunFillPlan(torch.from_numpy(scattered), torch.from_numpy(bounds), len(rows),
                             run_rows, len(left), width, block_elems)
@@ -103,7 +111,8 @@ def _fill_empty_runs(bounds, out, BLOCK: tl.constexpr, BOUNDARY_ALIGNMENT: tl.co
 
 def bind_empty_run_hybrid_spmm(offsets, columns, values, dense, plan, empty_runs, *, num_warps=4, residual_warps=None,
                           block_n=64, small_tail=False, output_alignment=1, bias=None, relu=False,
-                          output_dtype=torch.float32, out=None, work_order=None, fuse_run_fill=False):
+                          output_dtype=torch.float32, out=None, work_order=None, fuse_run_fill=False,
+                          prebind_launch=False):
     """Bind a reusable SpMM call for fixed buffers and an empty-run plan.
 
     The unchanged hybrid kernel handles active rows and scattered empty rows.
@@ -113,18 +122,28 @@ def bind_empty_run_hybrid_spmm(offsets, columns, values, dense, plan, empty_runs
     original hybrid plan. Keep buffer shapes and storage addresses fixed.
     Dense features may change in place. If the CSR values change, rebuild
     prepared weights, rebind the call and recapture any CUDA Graph that uses them.
+    With prebind_launch, supply out and use the combined hybrid launch.
+    This validates and binds its Triton arguments once. The callable uses the
+    bound device's current stream. Synchronize reuse of out across streams.
     """
     if not isinstance(empty_runs, EmptyRunFillPlan) or type(fuse_run_fill) is not bool:
         raise ValueError("Expected an empty-run SpMM plan and a boolean fuse_run_fill flag")
+    if (type(prebind_launch) is not bool
+            or (prebind_launch and (not isinstance(out, torch.Tensor) or residual_warps is not None))):
+        raise ValueError("Prebinding requires a combined launch with a preallocated output")
     options = dict(num_warps=num_warps, residual_warps=residual_warps, block_n=block_n, small_tail=small_tail,
                    output_alignment=output_alignment, bias=bias, relu=relu, output_dtype=output_dtype,
                    out=out, work_order=work_order)
+    if prebind_launch:
+        del options["residual_warps"]
     operands = offsets, columns, values, dense
     if (not empty_runs.bounds.numel() or dense.ndim != 2 or not dense.shape[1]
             or dense.shape[1] != empty_runs.width or bias is not None or relu is not False
             or work_order is not None or type(output_alignment) is not int
             or output_alignment not in (1, 16, 32) or dense.shape[1] % output_alignment
             or (out is not None and not out.is_contiguous())):
+        if prebind_launch:
+            return bind_hybrid_spmm(*operands, plan, **options)
         return lambda: hybrid_spmm(*operands, plan, **options)
 
     tiles = _tiles(plan)
@@ -132,7 +151,7 @@ def bind_empty_run_hybrid_spmm(offsets, columns, values, dense, plan, empty_runs
     if (empty_runs.empty_rows != tiles.empty_rows.numel()
             or scattered.shape != (empty_runs.empty_rows - empty_runs.run_rows,)
             or bounds.ndim != 2 or bounds.shape[1] != 2 or empty_runs.block_elems not in (1024, 2048, 4096)
-            or scattered.dtype != torch.int32 or bounds.dtype != torch.int64
+            or scattered.dtype != torch.int32 or bounds.dtype not in (torch.int32, torch.int64)
             or any(t.device != dense.device or not t.is_contiguous() for t in (scattered, bounds))):
         raise ValueError("Expected matching contiguous CUDA empty-run plan metadata")
     if out is not None and any(_storage_alias(out, t) for t in (tiles.empty_rows, bounds)):
@@ -148,7 +167,24 @@ def bind_empty_run_hybrid_spmm(offsets, columns, values, dense, plan, empty_runs
         if (tiles.bases.numel() + tiles.residual.numel() + triton.cdiv(scattered.numel(), 16)
                 + triton.cdiv(bounds.shape[0], channels) < (1 << 31)):
             options["_empty_run_fill"] = (bounds, empty_runs.block_elems, bound_alignment)
+            if prebind_launch:
+                return hybrid_spmm(*operands, hybrid_plan, _bind_launch=True, **options)
             return lambda: hybrid_spmm(*operands, hybrid_plan, **options)
+    if prebind_launch:
+        compute = bind_hybrid_spmm(*operands, hybrid_plan, **options)
+        if not out.numel():
+            return compute
+        fill = partial(_fill_empty_runs[(bounds.shape[0],)], bounds, out, empty_runs.block_elems,
+                       bound_alignment, num_warps=4)
+        device = out.device
+
+        def compute_and_fill_fixed():
+            result = compute()
+            with torch.cuda.device(device):
+                fill()
+            return result
+
+        return compute_and_fill_fixed
     if not regular_work and residual_warps is None:
         options["residual_warps"] = 4  # The fill kernel owns the entire output.
     compute = partial(hybrid_spmm, *operands, hybrid_plan, **options)

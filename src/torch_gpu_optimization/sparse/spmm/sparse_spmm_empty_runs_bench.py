@@ -63,6 +63,7 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=(1, 2, 3))
     parser.add_argument("--min-run", type=int, default=8)
     parser.add_argument("--blocks", type=int, nargs="+", choices=(1024, 2048, 4096), default=(2048, 4096))
+    parser.add_argument("--compare-compact-bounds", action="store_true")
     parser.add_argument("--input-dtype", choices=("fp16", "bf16"), default="fp16")
     parser.add_argument("--output-dtype", choices=("fp32", "fp16", "bf16"), default="fp32")
     parser.add_argument("--rounds", type=int, default=9)
@@ -92,14 +93,20 @@ def main():
             torch.cuda.synchronize()
             fill_plans = {}
             for block in args.blocks:
-                start = perf_counter_ns()
-                host_fill = make_empty_run_fill_plan(offsets_cpu, cpu_plan, width, min_run_rows=args.min_run,
-                                                      block_elems=block)
-                candidate = host_fill.to("cuda")
-                torch.cuda.synchronize()
-                prep_ms = (perf_counter_ns() - start) / 1e6
-                span = (int(host_fill.bounds[0, 0]), int(host_fill.bounds[-1, 1])) if host_fill.run_count == 1 else None
-                fill_plans[block] = (candidate, prep_ms, span)
+                for compact in ((False, True) if args.compare_compact_bounds else (False,)):
+                    start = perf_counter_ns()
+                    host_fill = make_empty_run_fill_plan(
+                        offsets_cpu, cpu_plan, width, min_run_rows=args.min_run, block_elems=block,
+                        compact_bounds=compact,
+                    )
+                    if compact and host_fill.bounds.dtype != torch.int32:
+                        continue
+                    candidate = host_fill.to("cuda")
+                    torch.cuda.synchronize()
+                    prep_ms = (perf_counter_ns() - start) / 1e6
+                    span = (int(host_fill.bounds[0, 0]), int(host_fill.bounds[-1, 1])) if host_fill.run_count == 1 else None
+                    suffix = f"{block}-int32" if compact else str(block)
+                    fill_plans[suffix] = (candidate, prep_ms, span)
             for seed in args.seeds:
                 torch.manual_seed(seed)
                 values = torch.randn(cols.numel(), device="cuda", dtype=input_dtype)
@@ -116,18 +123,19 @@ def main():
                     label = f"{launch}-grouped"
                     methods[label] = partial(hybrid_spmm, *inputs, **settings)
                     metadata[label] = (0, 0, 0, 0, empty_count * 4, 0, 0.0)
-                    for block, (candidate, prep_ms, span) in fill_plans.items():
-                        label = f"{launch}-run-{block}"
+                    for suffix, (candidate, prep_ms, span) in fill_plans.items():
+                        block = candidate.block_elems
+                        label = f"{launch}-run-{suffix}"
                         methods[label] = partial(empty_run_hybrid_spmm, *inputs, candidate, **settings)
                         bytes_read = candidate.scattered_rows.nbytes + candidate.bounds.nbytes
                         metadata[label] = (block, candidate.run_count, candidate.run_rows, candidate.bounds.shape[0],
                                            bytes_read, bytes_read if candidate.bounds.numel() else 0, prep_ms)
                         if launch == "fused":
-                            grid_label = f"fused-grid-{block}"
+                            grid_label = f"fused-grid-{suffix}"
                             methods[grid_label] = partial(empty_run_hybrid_spmm, *inputs, candidate,
                                                           fuse_run_fill=True, **settings)
                             metadata[grid_label] = metadata[label]
-                            bound_label = f"fused-bound-grid-{block}"
+                            bound_label = f"fused-bound-grid-{suffix}"
                             started = perf_counter_ns()
                             methods[bound_label] = bind_empty_run_hybrid_spmm(
                                 *inputs, candidate, fuse_run_fill=True, **settings,

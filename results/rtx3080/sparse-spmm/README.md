@@ -74,3 +74,5 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 [Selective long CSR rows with wider K or multiple CTAs](row-window-hybrid/long-rows/)
 
 [Contiguous empty-run filling with a combined grid](row-window-hybrid/empty-runs/)
+
+[Fixed-buffer launch binding and lower host submission overhead](row-window-hybrid/launch-binding/)

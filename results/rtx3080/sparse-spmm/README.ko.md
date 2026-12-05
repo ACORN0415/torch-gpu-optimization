@@ -21,3 +21,5 @@
 [긴 CSR 행의 K 타일 확대와 다중 CTA 분할](row-window-hybrid/long-rows/README.ko.md)
 
 [연속 빈 행을 통합 그리드에서 초기화](row-window-hybrid/empty-runs/README.ko.md)
+
+[고정 버퍼 실행 바인딩과 호스트 제출 시간 단축](row-window-hybrid/launch-binding/README.ko.md)

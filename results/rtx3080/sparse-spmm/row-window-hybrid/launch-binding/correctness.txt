@@ -1,0 +1,2 @@
+24 FP16/BF16 fixed-launch cases passed exact FP64, stride guards and alternate-stream graph replay
+48 FP16/BF16 case-method pairs passed exact FP64 reference, guard and changed-input graph checks

@@ -29,3 +29,9 @@ Nsight Systems에서 ca-HepTh 폭 67의 단일 커널은 66.97 → 60.00 µs였�
 ## 출력 폭 추가 검증
 
 ca-GrQc, ca-HepTh, wiki-Vote의 출력 폭 65·79·96·129·137·256에서 108건을 추가 실행했고, 결과 일치 및 입력 변경 후 재생 검증을 모두 통과했습니다. ca-GrQc 폭 65의 CUDA Graph 지연시간은 FP16·BF16 모두 시드별 개선율의 중앙값이 11.6%였습니다. 폭 79에서는 FP16 12.1%, BF16 11.5%였고 네 조건 모두 시드 세 개에서 개선됐습니다. 폭 96의 차이는 작았습니다. ca-HepTh 폭 79는 FP16에서 24.5% 개선됐고 BF16에서는 11.9% 느려져 자료형에 따라 방향이 달랐습니다. FP16 Nsight 커널 중앙값은 ca-HepTh 폭 79에서 71.89 → 63.13 µs, ca-GrQc 폭 137에서 47.42 → 42.05 µs였습니다. wiki-Vote 폭 256도 재생 실험의 자료형에 따라 결과 방향이 달랐습니다. [시드 짝비교](paired-edges.csv) · [FP16 원본](edges-fp16.csv) · [BF16 원본](edges-bf16.csv) · [Nsight 요약](profile/)
+
+## int32 구간 경계
+
+`make_empty_run_fill_plan(..., compact_bounds=True)`는 출력의 전체 원소 수가 signed int32 범위 안이면 시작·끝 위치를 int32로 저장하고, 더 큰 출력에는 int64를 사용합니다. 기존 구간 분할은 그대로 사용하고, GPU 주소를 계산하기 전에 경계를 int64로 넓힙니다. 타일당 8바이트가 줄어들며, 측정한 조건에서 추가 상주 메타데이터는 22~30% 줄었습니다.
+
+출력 NaN 초기화와 입력 변경 그래프 재생을 포함한 GPU 실험 24건이 통과했습니다. ca-HepTh 폭 128에서는 추가 채우기 메타데이터가 132,988 → 93,252바이트였습니다. 폭 79에서는 GPU 시간이 늘어난 조건이 있었고, ca-HepTh FP16 시드 짝비교는 15.8% 느렸습니다. 같은 조건의 Nsight 샘플은 66.39 → 71.22 µs였습니다. 기본 경로는 int64 경계를 사용합니다. [FP16 데이터](descriptors-fp16.csv) · [BF16 데이터](descriptors-bf16.csv) · [Nsight 요약](descriptor-profile/)

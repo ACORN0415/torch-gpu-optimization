@@ -1,5 +1,6 @@
 """Experimental Tensor Core tiles for locally overlapping CSR rows."""
 
+from functools import partial
 from typing import NamedTuple
 
 import numpy as np
@@ -432,7 +433,8 @@ def _hybrid_spmm(offsets, cols, values, dense, out, bases, neighbors, mapping,
 
 
 def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_warps=None, block_n=64, small_tail=False, output_alignment=1, bias=None, relu=False,
-                output_dtype=torch.float32, out=None, work_order=None, long_row_block_k=0, long_row_min_degree=128, _empty_run_fill=None):
+                output_dtype=torch.float32, out=None, work_order=None, long_row_block_k=0, long_row_min_degree=128,
+                _empty_run_fill=None, _bind_launch=False):
     """Multiply finite low-precision operands with FP32 output.
 
     Supply the unmodified plan prepared from these CSR indices. Columns
@@ -458,6 +460,8 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
     Different reduction tile sizes can change floating-point rounding.
     Optional out has the requested output alignment and does not alias inputs.
     """
+    if _bind_launch and (out is None or residual_warps is not None):
+        raise ValueError("Binding requires a combined launch with a preallocated output")
     packed_residual = plan if isinstance(plan, PackedResidualSpMM) else None
     if packed_residual is not None:
         plan = packed_residual.tiles
@@ -549,19 +553,29 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
                     plan.mapping, plan.residual)
         layout = (rows, width, plan.tile_rows if plan.tile_rows.numel() else None,
                   plan.mapping.dtype == torch.int8, plan.mapping.dtype == values.dtype)
-        with torch.cuda.device(dense.device):
-            if residual_warps is None:
-                tasks = windows + residual + fill
-                if _empty_run_fill is not None:
-                    bounds, block, alignment = _empty_run_fill
-                    packing.update(run_bounds=bounds, regular_tasks=tasks, run_tasks=bounds.shape[0],
-                                   RUN_BLOCK=block, RUN_ALIGNMENT=alignment)
-                    tasks += triton.cdiv(bounds.shape[0], channels)
+        if residual_warps is None:
+            tasks = windows + residual + fill
+            if _empty_run_fill is not None:
+                bounds, block, alignment = _empty_run_fill
+                packing.update(run_bounds=bounds, regular_tasks=tasks, run_tasks=bounds.shape[0],
+                               RUN_BLOCK=block, RUN_ALIGNMENT=alignment)
+                tasks += triton.cdiv(bounds.shape[0], channels)
+            if _bind_launch:
+                if not tasks:
+                    return lambda: result
+                launch = _hybrid_spmm[(tasks, channels)]
+                args = (*operands, windows, *layout)
+                options = dict(empty_rows=empty_rows, empty_count=empty, residual_count=residual, BLOCK_N=block_n,
+                               DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu,
+                               work_order=work_order, num_warps=num_warps, **packing)
+                return _bind_hybrid_launch(launch, args, options, result)
+            with torch.cuda.device(dense.device):
                 _hybrid_spmm[(tasks, channels)](
                     *operands, windows, *layout, empty_rows=empty_rows,
                     empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, work_order=work_order, num_warps=num_warps, **packing,
                 )
-            else:
+        else:
+            with torch.cuda.device(dense.device):
                 if windows:
                     _hybrid_spmm[(windows, channels)](
                         *operands, windows, *layout, ONLY_TILES=True, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, num_warps=num_warps, **packing,
@@ -571,4 +585,39 @@ def hybrid_spmm(offsets, columns, values, dense, plan, *, num_warps=4, residual_
                         *operands, 0, *layout, ONLY_RESIDUAL=True, empty_rows=empty_rows,
                         empty_count=empty, residual_count=residual, BLOCK_N=block_n, DENSE_STRIDE=dense.stride(0), TAIL_N=tail_n, OUT_STRIDE=out_stride, bias=bias, RELU=relu, num_warps=residual_warps, **packing,
                     )
-    return result
+    return (lambda: result) if _bind_launch else result
+
+
+def _bind_hybrid_launch(launch, args, options, result):
+    launch_fixed = partial(launch, *args, **options)
+    device = result.device
+
+    def run():
+        with torch.cuda.device(device):
+            launch_fixed()
+        return result
+
+    return run
+
+
+def bind_hybrid_spmm(offsets, columns, values, dense, plan, *, out, num_warps=4, block_n=64, small_tail=False,
+                     output_alignment=1, bias=None, relu=False, output_dtype=torch.float32, work_order=None,
+                     long_row_block_k=0, long_row_min_degree=128):
+    """Validate and bind one combined hybrid SpMM launch to fixed buffers.
+
+    Binding does not launch or compile the kernel. The zero-argument callable
+    runs on the bound device's current PyTorch stream and returns the same out.
+    Warm the callable before CUDA Graph capture. Keep the callable and buffers
+    alive through graph replay, and keep tensor shape, stride, dtype, device
+    and storage fixed. Dense features and an attached bias may change in place.
+    With gathered weights, values may also change in place. Keep CSR indices,
+    schedule and prepared weights fixed. Rebind and recapture after replacing
+    them. Synchronize uses of the shared output across streams.
+    """
+    if not isinstance(out, torch.Tensor):
+        raise ValueError("Binding hybrid SpMM requires a preallocated output tensor")
+    return hybrid_spmm(offsets, columns, values, dense, plan, out=out, num_warps=num_warps,
+                       block_n=block_n, small_tail=small_tail, output_alignment=output_alignment,
+                       bias=bias, relu=relu, output_dtype=output_dtype, work_order=work_order,
+                       long_row_block_k=long_row_block_k, long_row_min_degree=long_row_min_degree,
+                       _bind_launch=True)
