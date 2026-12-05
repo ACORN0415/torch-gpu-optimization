@@ -10,10 +10,10 @@ import torch
 import triton
 
 from grouped_gemm_schedule_bench import capture, sample
-from linear_splitk import _partial, linear_splitk, linear_tail_splitk, prepare_linear
+from linear_splitk import _compact_tail_span, _partial, linear_splitk, linear_tail_splitk, prepare_linear
 
 SPLITS = (1, 2, 4, 8, 16)
-TAIL_METHODS = {f"tail{s}": s for s in (2, 4, 8)}
+TAIL_METHODS = {f"{layout}{s}": s for layout in ("tail", "compact") for s in (2, 4, 8)}
 SINGLE_TILES = {
     f"n{n}-d{k}": (n, k) for n, k in ((16, 32), (16, 64), (32, 32), (32, 64), (64, 64))
 }
@@ -87,6 +87,7 @@ def main():
     parser.add_argument("--phase", type=int, default=0)
     parser.add_argument("--profile", choices=("torch", *(f"k{s}" for s in SPLITS), *TAIL_METHODS, *SINGLE_TILES, *BUFFER_METHODS))
     parser.add_argument("--tail-wave", action="store_true")
+    parser.add_argument("--tail-profile-case", type=int, choices=range(7), default=2)
     parser.add_argument("--single-tiles", action="store_true")
     parser.add_argument("--reuse-output", action="store_true")
     args = parser.parse_args()
@@ -103,7 +104,8 @@ def main():
         parser.error("Choose the tail sweep or the tile/output sweep")
     shapes = ((16, 64 * (wave_size // 2), 4096), (16, 64 * wave_size, 4096),
               (16, 64 * wave_size + 1, 4099), (16, 64 * (wave_size + 8), 4096),
-              (16, 64 * (wave_size + 24), 4096), (17, 64 * wave_size + 1, 4099)) if tail_sweep else SHAPES
+              (16, 64 * (wave_size + 24), 4096), (17, 64 * wave_size + 1, 4099),
+              (1, 64 * wave_size + 1, 4099)) if tail_sweep else SHAPES
     env = dict(gpu=torch.cuda.get_device_name(), torch=str(torch.__version__), triton=triton.__version__,
                phase=args.phase, profile=args.profile, reduced_precision_reduction=False, wave_size=wave_size,
                commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
@@ -116,13 +118,17 @@ def main():
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(("m", "n", "k", "dtype", "clock", "method", "repeat", "us", "workspace_bytes"))
         for dtype in ((torch.float16,) if args.profile else (torch.float16, torch.bfloat16)):
-            for m, n, k in ((shapes[3 if tail_sweep else 2],) if args.profile else shapes):
+            for m, n, k in ((shapes[args.tail_profile_case if tail_sweep else 2],) if args.profile else shapes):
                 a, w = inputs((m, n, k), dtype)
                 methods = {"torch": lambda: torch.nn.functional.linear(a, w)}
                 methods.update({f"k{s}": lambda s=s: linear_splitk(a, w, splits=s) for s in SPLITS})
                 if tail_sweep:
-                    methods.update({name: lambda s=s: linear_tail_splitk(a, w, splits=s, wave_size=wave_size)
-                                    for name, s in TAIL_METHODS.items()})
+                    methods.update({
+                        name: lambda s=s, compact=name.startswith("compact"): linear_tail_splitk(
+                            a, w, splits=s, wave_size=wave_size, compact_workspace=compact,
+                        )
+                        for name, s in TAIL_METHODS.items()
+                    })
                 if args.single_tiles or args.reuse_output or args.profile in (*SINGLE_TILES, *BUFFER_METHODS):
                     for name, (tile_n, tile_k) in SINGLE_TILES.items():
                         methods[name] = lambda n=tile_n, k=tile_k: linear_splitk(a, w, tile_n=n, tile_k=k)
@@ -175,8 +181,12 @@ def main():
                             elapsed = sample(run, clock, 12, start, end)
                             workspace = int(name[1:]) * m * n * 4 if name.startswith("k") and name != "k1" else 0
                             if name in TAIL_METHODS:
-                                residue = (triton.cdiv(m, 16) * triton.cdiv(n, 64)) % wave_size
-                                workspace = TAIL_METHODS[name] * residue * 16 * 64 * 4
+                                tiles = triton.cdiv(m, 16) * triton.cdiv(n, 64)
+                                residue = tiles % wave_size
+                                span = residue * 16 * 64
+                                if residue and name.startswith("compact"):
+                                    span = _compact_tail_span(m, n, tiles - residue, 64)
+                                workspace = TAIL_METHODS[name] * span * 4
                             writer.writerow((m, n, k, str(dtype), clock, name, repeat + 1, round(elapsed, 4), workspace))
                 file.flush()
                 print(m, n, k, dtype, "passed", flush=True)

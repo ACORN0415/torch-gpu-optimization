@@ -60,8 +60,25 @@ def _reduce(partial, out, size, SPLITS: tl.constexpr, BLOCK: tl.constexpr):
 
 
 @triton.jit
-def _tail_partial(a, w, out, workspace, m, n, k, prefix, tail,
-                  BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, SPLITS: tl.constexpr):
+def _compact_tail_offset(tile, prefix, m, n, row_lane, col_lane, BM: tl.constexpr, BN: tl.constexpr):
+    n_tiles = tl.cdiv(n, BN)
+    first_row = prefix // n_tiles * BM
+    first_col = prefix % n_tiles * BN
+    row_base = tile // n_tiles * BM
+    col_base = tile % n_tiles * BN
+    row_span = tl.minimum(BM, m - row_base)
+    col_span = tl.minimum(BN, n - col_base)
+    preceding_rows = (row_base - first_row).to(tl.int64)
+    preceding_cols = col_base - tl.where(row_base == first_row, first_col, 0)
+    tile_base = preceding_rows * n - tl.minimum(preceding_rows, BM) * first_col
+    tile_base += preceding_cols.to(tl.int64) * row_span
+    return tile_base + row_lane * col_span + col_lane
+
+
+@triton.jit
+def _tail_partial(a, w, out, workspace, m, n, k, prefix, tail, span,
+                  BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, SPLITS: tl.constexpr,
+                  COMPACT: tl.constexpr):
     job = tl.program_id(0)
     full = job < prefix
     local = tl.maximum(job - prefix, 0)
@@ -80,14 +97,17 @@ def _tail_partial(a, w, out, workspace, m, n, k, prefix, tail,
     if full:
         tl.store(out + rows[:, None].to(tl.int64) * n + cols[None, :], result, valid)
     else:
-        lanes = tl.arange(0, BM)[:, None] * BN + tl.arange(0, BN)[None, :]
-        slot = split.to(tl.int64) * tail + tail_tile
-        tl.store(workspace + slot * (BM * BN) + lanes, result, valid)
+        row_lane, col_lane = tl.arange(0, BM)[:, None], tl.arange(0, BN)[None, :]
+        if COMPACT:
+            offset = _compact_tail_offset(tile, prefix, m, n, row_lane, col_lane, BM, BN)
+        else:
+            offset = tail_tile.to(tl.int64) * (BM * BN) + row_lane * BN + col_lane
+        tl.store(workspace + split.to(tl.int64) * span + offset, result, valid)
 
 
 @triton.jit
-def _tail_reduce(workspace, out, m, n, prefix, tail,
-                 BM: tl.constexpr, BN: tl.constexpr, SPLITS: tl.constexpr):
+def _tail_reduce(workspace, out, m, n, prefix, span,
+                 BM: tl.constexpr, BN: tl.constexpr, SPLITS: tl.constexpr, COMPACT: tl.constexpr):
     local = tl.program_id(0)
     tile = prefix + local
     n_tiles = tl.cdiv(n, BN)
@@ -95,8 +115,12 @@ def _tail_reduce(workspace, out, m, n, prefix, tail,
     row = tile // n_tiles * BM + lanes // BN
     col = tile % n_tiles * BN + lanes % BN
     valid = (row < m) & (col < n)
-    slots = tl.arange(0, SPLITS).to(tl.int64) * tail + local
-    partial = tl.load(workspace + slots[:, None] * (BM * BN) + lanes[None, :], valid[None, :], 0)
+    if COMPACT:
+        offset = _compact_tail_offset(tile, prefix, m, n, lanes // BN, lanes % BN, BM, BN)
+    else:
+        offset = local.to(tl.int64) * (BM * BN) + lanes
+    splits = tl.arange(0, SPLITS).to(tl.int64)
+    partial = tl.load(workspace + splits[:, None] * span + offset[None, :], valid[None, :], 0)
     tl.store(out + row.to(tl.int64) * n + col, tl.sum(partial, axis=0), valid)
 
 
@@ -150,8 +174,20 @@ def linear_splitk(a, weight, *, splits=1, tile_n=64, tile_k=32, out=None):
     return output
 
 
-def linear_tail_splitk(a, weight, *, splits=4, tile_n=64, tile_k=32, wave_size=None, out=None):
-    """Split K only for output tiles in the final partial wave."""
+def _compact_tail_span(m, n, prefix, tile_n):
+    row, col = divmod(prefix, triton.cdiv(n, tile_n))
+    remaining_rows = m - row * 16
+    return remaining_rows * n - min(remaining_rows, 16) * col * tile_n
+
+
+def linear_tail_splitk(a, weight, *, splits=4, tile_n=64, tile_k=32, wave_size=None,
+                       compact_workspace=False, out=None):
+    """Split K only for output tiles in the final partial wave.
+
+    compact_workspace stores valid output elements without tile padding.
+    """
+    if type(compact_workspace) is not bool:
+        raise ValueError("Expected a boolean compact_workspace option")
     if type(splits) is not int or splits not in (1, 2, 4, 8, 16):
         raise ValueError("Expected a split count of 1, 2, 4, 8 or 16")
     m, n, k, output = _validate(a, weight, tile_n, tile_k, out)
@@ -171,11 +207,15 @@ def linear_tail_splitk(a, weight, *, splits=4, tile_n=64, tile_k=32, wave_size=N
             _partial[(tiles, 1)](a, weight, output, m, n, k, 16, tile_n, tile_k, 1, num_warps=4)
         return output
     with torch.cuda.device(a.device):
-        workspace = a.new_empty((splits, tail, 16, tile_n), dtype=torch.float32)
+        span = _compact_tail_span(m, n, prefix, tile_n) if compact_workspace else tail * 16 * tile_n
+        workspace = a.new_empty((splits, span), dtype=torch.float32)
         _tail_partial[(prefix + tail * splits,)](
-            a, weight, output, workspace, m, n, k, prefix, tail, 16, tile_n, tile_k, splits, num_warps=4,
+            a, weight, output, workspace, m, n, k, prefix, tail, span,
+            16, tile_n, tile_k, splits, compact_workspace, num_warps=4,
         )
-        _tail_reduce[(tail,)](workspace, output, m, n, prefix, tail, 16, tile_n, splits, num_warps=4)
+        _tail_reduce[(tail,)](
+            workspace, output, m, n, prefix, span, 16, tile_n, splits, compact_workspace, num_warps=4,
+        )
     return output
 
 
