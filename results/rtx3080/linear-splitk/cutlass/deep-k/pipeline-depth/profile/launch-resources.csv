@@ -1,0 +1,11 @@
+trace,kernel,grid_x,grid_y,grid_z,block_x,registers_per_thread,dynamic_shared_bytes,calls,median_us
+holdout-case-0-stage-2,_partial,5,32,1,128,48,6144,32,25.746
+holdout-case-0-stage-2,_reduce,2,1,1,128,64,2048,32,2.0805
+holdout-case-0-stage-3,_partial,5,32,1,128,48,12288,32,25.026
+holdout-case-0-stage-3,_reduce,2,1,1,128,64,2048,32,2.08
+holdout-case-1-stage-2,_partial,5,31,1,128,64,6144,32,26.226
+holdout-case-1-stage-2,_reduce,2,1,1,128,66,2048,32,2.112
+holdout-case-1-stage-3,_partial,5,31,1,128,56,10240,32,27.1215
+holdout-case-1-stage-3,_reduce,2,1,1,128,66,2048,32,2.144
+holdout-case-1-stage-5,_partial,5,31,1,128,56,18432,32,27.76
+holdout-case-1-stage-5,_reduce,2,1,1,128,66,2048,32,2.08

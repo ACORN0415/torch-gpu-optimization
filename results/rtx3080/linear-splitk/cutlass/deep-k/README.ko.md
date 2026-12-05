@@ -35,3 +35,5 @@
 [홀수 행 간격에서 가중치 준비형 Split-K](odd-packed/README.ko.md)
 
 [FP16·BF16 부분합 생성 워프 수 비교](producer-warps/README.ko.md)
+
+[부분합 파이프라인 깊이와 K 정렬 비교](pipeline-depth/README.ko.md)

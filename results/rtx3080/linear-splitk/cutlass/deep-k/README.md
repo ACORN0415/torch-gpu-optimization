@@ -52,3 +52,5 @@ nsys stats --report cuda_gpu_kern_sum --format csv /tmp/deep-k-profile.nsys-rep
 [Prepared Split-K and weight packing for odd strides](odd-packed/)
 
 [Producer warp count in FP16 and BF16](producer-warps/)
+
+[Producer pipeline depth and paired K alignment study](pipeline-depth/)
