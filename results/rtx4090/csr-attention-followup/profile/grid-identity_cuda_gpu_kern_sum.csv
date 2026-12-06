@@ -1,0 +1,2 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+100.0,3849381,128,30073.3,29984.0,28352,38016,923.4,_attention_window_mixed
