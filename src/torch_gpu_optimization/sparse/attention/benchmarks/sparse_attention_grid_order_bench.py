@@ -127,7 +127,7 @@ def main():
                         help='Use all requested degrees in the same synthetic mask')
     parser.add_argument('--widths', type=int, nargs='+', default=[17, 33])
     parser.add_argument('--value-widths', type=int, nargs='+', default=[32])
-    parser.add_argument('--warps', type=int, choices=(2, 4), nargs='+', default=[2, 4])
+    parser.add_argument('--warps', choices=('2', '4', 'auto'), nargs='+', default=['2', '4'])
     parser.add_argument('--paired-warps', action='store_true',
                         help='Compare the requested warp counts in the same shuffled timing rounds')
     parser.add_argument('--seeds', type=int, nargs='+', default=[57, 83])
@@ -151,6 +151,7 @@ def main():
         parser.error('Paired short-row QK tiles must be distinct and require --out')
     if args.paired_warps and (args.profile or len(set(args.warps)) != len(args.warps)):
         parser.error('Paired warp counts must be distinct and require --out')
+    args.warps = [int(warps) if warps != 'auto' else warps for warps in args.warps]
     if not args.matrices and not args.synthetic:
         parser.error('Choose at least one matrix or synthetic fixture')
     if any(not 1 <= width <= 128 for width in (*args.widths, *args.value_widths)):

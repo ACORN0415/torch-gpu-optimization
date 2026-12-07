@@ -1,0 +1,13 @@
+matrix,schedule,placement,selected_warps,auto_vs_2_pct,auto_vs_explicit_pct
+bcsstk17.tar.gz,auto,identity,2,-0.083,-0.083
+bcsstk17.tar.gz,auto,interleave-256,2,-0.4,-0.4
+bcsstk17.tar.gz,online,identity,4,57.359,-3.007
+bcsstk17.tar.gz,online,interleave-256,4,57.389,1.06
+p2p-Gnutella31.txt.gz,auto,identity,2,-0.494,-0.494
+p2p-Gnutella31.txt.gz,auto,interleave-256,2,-0.007,-0.007
+p2p-Gnutella31.txt.gz,online,identity,2,-0.029,-0.029
+p2p-Gnutella31.txt.gz,online,interleave-256,2,0.322,0.322
+wiki-Vote.txt.gz,auto,identity,2,-0.068,-0.068
+wiki-Vote.txt.gz,auto,interleave-256,2,5.284,5.284
+wiki-Vote.txt.gz,online,identity,4,44.076,-0.079
+wiki-Vote.txt.gz,online,interleave-256,4,50.839,-0.296

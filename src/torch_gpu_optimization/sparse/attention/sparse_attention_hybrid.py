@@ -253,6 +253,8 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     of 32,768 elements when the padded degree is at least 512. Above the
     limit it keeps the existing two-pass fallback. "online" streams rows
     longer than 32 edges. "whole" uses the whole-row schedule and fallback.
+    remainder_warps="auto" selects four warps on SM86 for a mixed online
+    launch with both window and short-row QK tiles of 32 and two elsewhere.
     heavy_first_degree moves residual bands at or above that padded degree
     to the front of an eligible single mixed grid by default. heavy_placement
     may place those bands after the Tensor Core windows or interleave them
@@ -269,8 +271,10 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         raise ValueError("Expected compatible CUDA BF16 query/key/value layouts and a matching window plan")
     if type(single_launch) is not bool or (single_launch and not fuse_remainder_fill):
         raise ValueError("Single-launch hybrid attention requires selective fill")
-    if type(remainder_warps) is not int or remainder_warps not in (2, 4):
-        raise ValueError("Expected two or four remainder warps")
+    auto_warps = type(remainder_warps) is str and remainder_warps == "auto"
+    if not auto_warps and (type(remainder_warps) is not int or remainder_warps not in (2, 4)):
+        raise ValueError("Expected two, four or auto remainder warps")
+    warp_count = 2 if auto_warps else remainder_warps
     if output_dtype not in (torch.float32, torch.bfloat16):
         raise ValueError("Expected FP32 or BF16 attention output")
     if type(qk_tile) is not int or qk_tile not in (16, 32, 64):
@@ -308,6 +312,9 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     if single_launch and windows and (needs_remainder or len(plan.tile_groups) > 1):
         padded_elements = online_edges * max(feature_tile, full_value_tile) if online else whole_elements
         if padded_elements <= 32768:
+            if (auto_warps and online and qk_tile == short_feature_tile == 32
+                    and torch.cuda.get_device_capability(q.device) == (8, 6)):
+                warp_count = 4
             limit = min(32, 32768 // (4 * max(short_feature_tile, value_tile)))
             tiles, row_ends, grid_ends = [], [], []
             grid = heavy_start = 0
@@ -340,7 +347,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     heavy_count, heavy_start if heavy_count else 0,
                     short_feature_tile if short_feature_tile != feature_tile else None,
                     placement, interleave_shift,
-                    num_warps=remainder_warps,
+                    num_warps=warp_count,
                 )
             return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
@@ -349,7 +356,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         reserved = covered_rows if fuse_remainder_fill else 0
         result = sampled_csr_attention(
             q, k, v, plan.offsets, plan.remaining, plan.buckets,
-            num_warps=remainder_warps, rows_per_cta=4, pack_degree=32, block_v=64,
+            num_warps=warp_count, rows_per_cta=4, pack_degree=32, block_v=64,
             empty_rows=empty_rows, _reserved_rows=reserved, output_dtype=output_dtype,
             block_qk=16 if online else None, online_edges=online_edges or None,
             short_qk_tile=short_qk_tile,
