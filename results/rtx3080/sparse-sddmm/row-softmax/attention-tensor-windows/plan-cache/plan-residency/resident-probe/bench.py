@@ -26,6 +26,7 @@ BASELINE = "csr-online"
 MODES = (BASELINE, "hybrid-mixed", "hybrid-split")
 KEY_MODES = ("mixed-up-to-64", "mixed-up-to-32", "cap-64", "cap-32")
 PROBE_CALLS = 4
+PROBE_ROUNDS = 3
 STEADY_CALLS = 32
 
 
@@ -39,7 +40,51 @@ def sample_graphs(graphs, calls, rounds, rng):
     return samples
 
 
-def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, paired_warps, paired_window_values):
+def separate_probe(runs, seed):
+    graphs = {name: capture(partial(repeat, run, PROBE_CALLS))[0] for name, run in runs.items()}
+    return sample_graphs(graphs, PROBE_CALLS, PROBE_ROUNDS, random.Random(seed))
+
+
+def combined_probe(runs, seed, *, profile=False):
+    order = list(runs)
+    random.Random(seed).shuffle(order)
+    events = {name: (torch.cuda.Event(enable_timing=True, external=True),
+                     torch.cuda.Event(enable_timing=True, external=True)) for name in order}
+
+    def timed_sequence():
+        for name in order:
+            before, after = events[name]
+            before.record()
+            repeat(runs[name], PROBE_CALLS)
+            after.record()
+
+    graph, _ = capture(timed_sequence)
+    if profile:
+        torch.cuda.synchronize()
+        torch.cuda.profiler.start()
+        try:
+            graph.replay()
+            events[order[-1]][1].synchronize()
+        finally:
+            torch.cuda.profiler.stop()
+        return None
+    samples = {name: [] for name in runs}
+    for _ in range(PROBE_ROUNDS):
+        round_times = {name: 0.0 for name in order}
+        for _ in range(2):
+            graph.replay()
+            events[order[-1]][1].synchronize()
+            for name, (before, after) in events.items():
+                round_times[name] += before.elapsed_time(after)
+        for name in order:
+            samples[name].append(round_times[name] * 1000 / (2 * PROBE_CALLS))
+    if any(value <= 0 for timings in samples.values() for value in timings):
+        raise RuntimeError("The captured probe did not record a positive interval")
+    return samples
+
+
+def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, paired_warps, paired_window_values,
+              compare_probes=False):
     offsets, columns, _, shape = load_matrix(path)
     cpu = make_attention_window_plan(offsets, columns, shape, minimum=128, key_tile=128,
                                      adaptive_keys=True, compact_keys=True)
@@ -89,7 +134,7 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
                 paired_runs[label] = partial(run, **{argument: warps})
                 paired_plans[label] = plans[name]
         runs, plans = paired_runs, paired_plans
-    if profile and profile not in runs:
+    if profile and profile != "combined-probe" and profile not in runs:
         raise ValueError(f"{path.name} has no eligible Tensor Core windows for {profile}")
     top = offsets.diff().topk(min(shape[0], 8)).indices
     selected, lengths, keys = choose_rows(offsets, columns, seed, required_rows=top)
@@ -103,6 +148,9 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
         torch.testing.assert_close(out, expected, **tolerance)
     torch.cuda.synchronize()
 
+    if profile == "combined-probe":
+        combined_probe(runs, seed, profile=True)
+        return []
     if profile:
         graph, _ = capture(partial(repeat, runs[profile], STEADY_CALLS))
         torch.cuda.synchronize()
@@ -114,18 +162,31 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
             torch.cuda.profiler.stop()
         return []
 
-    setup_start = perf_counter()
+    combined = {}
     if steady_only:
         probe, chosen, probe_us = {name: [] for name in runs}, "", 0.0
     elif len(runs) > 1:
-        probe_graphs = {name: capture(partial(repeat, run, PROBE_CALLS))[0] for name, run in runs.items()}
-        probe = sample_graphs(probe_graphs, PROBE_CALLS, 3, random.Random(seed))
-        chosen = min(probe, key=lambda name: median(probe[name]))
-        del probe_graphs
-        probe_us = (perf_counter() - setup_start) * 1e6
+        if compare_probes:
+            strategies = (separate_probe, combined_probe)
+            if seed % 4 < 2:
+                strategies = strategies[::-1]
+            results = {}
+            for measure in strategies:
+                setup_start = perf_counter()
+                samples = measure(runs, seed)
+                winner = min(samples, key=lambda name: median(samples[name]))
+                results[measure] = samples, winner, (perf_counter() - setup_start) * 1e6
+            probe, chosen, probe_us = results[separate_probe]
+            combined, combined_chosen, combined_us = results[combined_probe]
+        else:
+            setup_start = perf_counter()
+            probe = separate_probe(runs, seed)
+            chosen = min(probe, key=lambda name: median(probe[name]))
+            probe_us = (perf_counter() - setup_start) * 1e6
     else:
         chosen = next(iter(runs))
         probe, probe_us = {chosen: []}, 0.0
+        combined, combined_chosen, combined_us = probe, chosen, 0.0
 
     # The evaluation uses separate captures, changed inputs and separate timing rounds.
     graphs = {name: capture(partial(repeat, run, STEADY_CALLS))[0] for name, run in runs.items()}
@@ -155,6 +216,9 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
                          if plans[name] else "",
                          candidate_plan_bytes=plans[name].nbytes if plans[name] else 0)
                     if compare_key_tiles or paired_warps else {}),
+                 **(dict(combined_chosen=combined_chosen, combined_probe_wall_us=round(combined_us, 3),
+                         combined_probe_samples_us=" ".join(f"{value:.5f}" for value in combined[name]))
+                    if compare_probes else {}),
                  value_width=value_width)
             for name in runs]
 
@@ -166,6 +230,8 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=(57, 83, 109))
     parser.add_argument("--value-widths", type=int, nargs="+", default=(67,))
     parser.add_argument("--steady-only", action="store_true", help="Skip the short calibration probe")
+    parser.add_argument("--compare-probes", action="store_true",
+                        help="Compare separate captures with a combined probe graph")
     parser.add_argument("--compare-key-tiles", action="store_true",
                         help="Compare limits on mixed and prepared window key tiles")
     parser.add_argument("--paired-warps", action="store_true", help="Time two and four warps in common rounds")
@@ -177,6 +243,8 @@ def main():
     args = parser.parse_args()
     if any(not 1 <= width <= 128 for width in args.value_widths):
         parser.error("Value widths must be between 1 and 128")
+    if args.compare_probes and (args.steady_only or args.profile):
+        parser.error("Comparing probes requires a timing run with probes enabled")
     if args.profile and (len(args.matrices) != 1 or len(args.seeds) != 1 or len(args.value_widths) != 1):
         parser.error("Profiling requires one matrix, one seed and one value width")
     modes = MODES
@@ -188,12 +256,14 @@ def main():
         modes += tuple(f"{mode}-split-v" for mode in modes if mode != BASELINE)
     if args.paired_warps:
         modes = tuple(f"{mode}-w{warps}" for mode in modes for warps in (2, 4))
+    modes += ("combined-probe",)
     if args.profile and args.profile not in modes:
         parser.error("Available profiles: " + ", ".join(modes))
     torch.set_num_threads(2)
     rows = [row for path in args.matrices for width in args.value_widths for seed in args.seeds
             for row in benchmark(path, seed, width, args.profile, args.steady_only,
-                                 args.compare_key_tiles, args.paired_warps, args.paired_window_values)]
+                                 args.compare_key_tiles, args.paired_warps, args.paired_window_values,
+                                 args.compare_probes)]
     if args.out:
         with args.out.open("w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
