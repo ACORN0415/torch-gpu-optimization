@@ -1,0 +1,18 @@
+{
+  "matrix": "bcsstk17.tar.gz",
+  "rows": 10974,
+  "columns": 10974,
+  "edges": 428650,
+  "phase": 3,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "profile": null,
+  "commit": "555978b58d6321e4ad6cc8e57cf82853adf57b8d",
+  "cache_miss_us": 30891.935995896347,
+  "plan_bytes": 649836,
+  "selected_edges": 351436,
+  "qk_width": 33,
+  "value_width": 67,
+  "remainder_schedule": "online",
+  "short_qk_tile": 32
+}

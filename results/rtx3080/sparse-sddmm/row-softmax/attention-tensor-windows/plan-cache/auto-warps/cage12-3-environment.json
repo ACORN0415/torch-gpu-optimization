@@ -1,0 +1,18 @@
+{
+  "matrix": "cage12.tar.gz",
+  "rows": 130228,
+  "columns": 130228,
+  "edges": 2032536,
+  "phase": 3,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "profile": null,
+  "commit": "555978b58d6321e4ad6cc8e57cf82853adf57b8d",
+  "cache_miss_us": 103833.1849995302,
+  "plan_bytes": 9248612,
+  "selected_edges": 185275,
+  "qk_width": 33,
+  "value_width": 67,
+  "remainder_schedule": "online",
+  "short_qk_tile": 32
+}
