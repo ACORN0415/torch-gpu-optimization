@@ -33,39 +33,72 @@ class AttentionWindowPlan(NamedTuple):
         non_blocking follows Tensor.to semantics. Synchronize before reading
         a non-blocking device-to-host result or consuming it on another stream.
         """
-        tensors = self._tensors()
         if packed:
-            if torch.device(device).type != "cuda" or any(t.device.type != "cpu" for t in tensors):
+            if torch.device(device).type != "cuda":
                 raise ValueError("Packed upload requires a CPU plan and CUDA destination")
-            starts, total = [], 0
-            for tensor in tensors:
-                offset = triton.cdiv(total, 128) * 128
-                starts.append(offset)
-                total = offset + tensor.numel() * tensor.element_size()
-            staged = torch.empty(total, dtype=torch.uint8, device="cpu")
-            host_bytes = staged.numpy()
-            end = 0
-            for offset, tensor in zip(starts, tensors, strict=True):
-                raw = tensor.numpy().reshape(-1).view(np.uint8)
-                host_bytes[end:offset] = 0
-                end = offset + raw.size
-                host_bytes[offset:end] = raw
-            uploaded = staged.to(device, non_blocking=non_blocking)
-            moved = []
-            for offset, tensor in zip(starts, tensors, strict=True):
-                size = tensor.numel() * tensor.element_size()
-                moved.append(uploaded.narrow(0, offset, size).view(tensor.dtype).reshape(tensor.shape))
-        else:
-            moved = [tensor.to(device, non_blocking=non_blocking) for tensor in tensors]
-        starts, columns, masks, offsets, remaining, row_ids, empty_rows = moved
+            return self.prepare_upload().to(device, non_blocking=non_blocking)
+        starts, columns, masks, offsets, remaining, row_ids, empty_rows = (
+            t.to(device, non_blocking=non_blocking) for t in self._tensors()
+        )
         return AttentionWindowPlan(
             self.shape, self.covered_edges, self.tile_groups, starts, columns, masks,
             offsets, remaining, self.buckets._replace(row_ids=row_ids), empty_rows,
         )
 
+    def prepare_upload(self, *, pin_memory=False):
+        """Pack a CPU plan once for repeated, independent CUDA uploads.
+
+        Pinned storage is optional and remains allocated for the lifetime of
+        the returned snapshot. The original plan is not retained.
+        """
+        tensors = self._tensors()
+        if any(t.device.type != "cpu" for t in tensors):
+            raise ValueError("Packed upload requires a CPU plan")
+        layout, total = [], 0
+        for tensor in tensors:
+            start = triton.cdiv(total, 128) * 128
+            size = tensor.numel() * tensor.element_size()
+            layout.append((start, size, tensor.dtype, tensor.shape))
+            total = start + size
+        staged = torch.empty(total, dtype=torch.uint8, device="cpu", pin_memory=pin_memory)
+        host_bytes = staged.numpy()
+        end = 0
+        for (start, size, _, _), tensor in zip(layout, tensors, strict=True):
+            host_bytes[end:start] = 0
+            end = start + size
+            host_bytes[start:end] = tensor.numpy().reshape(-1).view(np.uint8)
+        return PackedAttentionWindowUpload(staged, tuple(layout), self.shape, self.covered_edges,
+                                           self.tile_groups, self.buckets[:3], self.buckets.bands)
+
     @property
     def nbytes(self):
         return sum(t.numel() * t.element_size() for t in self._tensors())
+
+
+class PackedAttentionWindowUpload(NamedTuple):
+    """CPU snapshot with read-only storage and an aligned byte layout."""
+
+    storage: torch.Tensor
+    layout: tuple
+    shape: tuple
+    covered_edges: int
+    tile_groups: tuple
+    bucket_counts: tuple
+    bands: tuple
+
+    def to(self, device, *, non_blocking=False):
+        """Copy the snapshot to CUDA and return independent device tensors."""
+        if torch.device(device).type != "cuda":
+            raise ValueError("Packed upload requires a CUDA destination")
+        uploaded = self.storage.to(device, non_blocking=non_blocking)
+        starts, columns, masks, offsets, remaining, row_ids, empty_rows = (
+            uploaded.narrow(0, start, size).view(dtype).reshape(shape)
+            for start, size, dtype, shape in self.layout
+        )
+        return AttentionWindowPlan(
+            self.shape, self.covered_edges, self.tile_groups, starts, columns, masks,
+            offsets, remaining, RowBuckets(*self.bucket_counts, row_ids, self.bands), empty_rows,
+        )
 
 
 def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile=32, adaptive_keys=False, compact_keys=False):

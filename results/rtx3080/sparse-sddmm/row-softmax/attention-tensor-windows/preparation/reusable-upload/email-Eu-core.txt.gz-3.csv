@@ -1,0 +1,5 @@
+matrix,phase,method,plan_bytes,packed_bytes,prepare_us,upload_us
+email-Eu-core.txt.gz,3,separate,109920,110204,0,165.575
+email-Eu-core.txt.gz,3,repack,109920,110204,0,152.654
+email-Eu-core.txt.gz,3,prepared,109920,110204,139.567,76.237
+email-Eu-core.txt.gz,3,pinned,109920,110204,69.372,68.309
