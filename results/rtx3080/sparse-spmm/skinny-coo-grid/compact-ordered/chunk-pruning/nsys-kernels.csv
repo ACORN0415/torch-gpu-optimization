@@ -1,0 +1,5 @@
+matrix,method,kernel,grid_x,grid_y,threads,registers,shared_bytes,launches,median_us
+uniform-95,retain128,_compact_spmm,10656,1,128,37,32,32,24.3045
+uniform-95,prune128,_compact_spmm,4096,1,128,37,32,32,10.4325
+wiki-Vote.txt.gz,retain128,_compact_spmm,1516,1,128,37,32,32,4.48
+wiki-Vote.txt.gz,prune128,_compact_spmm,1313,1,128,37,32,32,4.48
