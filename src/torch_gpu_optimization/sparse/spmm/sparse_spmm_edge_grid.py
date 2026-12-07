@@ -38,6 +38,41 @@ def _empty_grid(degrees, block, compress):
     return np.column_stack((occupied, masks[occupied]))
 
 
+def _edge_grid_ordinals(bounds, degrees, block):
+    nnz = int(bounds[-1])
+    chunk_edges = np.arange(0, nnz, block, dtype=np.int32)
+    active_rows = np.flatnonzero(degrees).astype(np.int32)
+    if active_rows.size == nnz:
+        # Every edge is its own run, so the ordinals restart at each chunk.
+        ordinals = np.tile(np.arange(block, dtype=np.uint8), chunk_edges.size)[:nnz]
+        return ordinals, active_rows, chunk_edges, np.empty(0, dtype=np.int32)
+
+    row_starts = bounds[active_rows]
+    chunk_rows = np.searchsorted(row_starts, chunk_edges, side="right") - 1
+    crosses = row_starts[chunk_rows] != chunk_edges
+    crossing_edges = chunk_edges[crosses]
+    crossing_rows = active_rows[chunk_rows[crosses]]
+
+    # Every run starts at a nonempty row or at a chunk boundary inside a row.
+    if crossing_edges.size:
+        cut_positions = np.arange(crossing_edges.size) + np.searchsorted(row_starts, crossing_edges)
+        run_starts = np.empty(active_rows.size + crossing_edges.size, dtype=np.int32)
+        run_rows = np.empty_like(run_starts)
+        row_heads = np.ones(run_starts.size, dtype=np.bool_)
+        row_heads[cut_positions] = False
+        run_starts[row_heads], run_rows[row_heads] = row_starts, active_rows
+        run_starts[cut_positions], run_rows[cut_positions] = crossing_edges, crossing_rows
+    else:
+        run_starts, run_rows = row_starts, active_rows
+
+    chunk_starts = np.searchsorted(run_starts, chunk_edges).astype(np.int32)
+    runs_per_chunk = np.diff(chunk_starts, append=np.int32(run_rows.size))
+    run_ordinals = np.arange(run_rows.size, dtype=np.int32) - np.repeat(chunk_starts, runs_per_chunk)
+    ordinals = np.repeat(run_ordinals.astype(np.uint8), np.diff(run_starts, append=np.int32(nnz)))
+    split = np.unique(crossing_rows)
+    return ordinals, run_rows, chunk_starts, split
+
+
 def make_edge_grid_spmm_rows(offsets, *, block=128, compress_empty_rows=False):
     """Prepare row ordinals for fixed CPU CSR offsets.
 
@@ -55,21 +90,8 @@ def make_edge_grid_spmm_rows(offsets, *, block=128, compress_empty_rows=False):
     if bounds[0] != 0 or np.any(bounds[1:] < bounds[:-1]):
         raise ValueError("Expected nondecreasing CSR offsets starting at zero")
     degrees = np.diff(bounds)
-    nnz = int(bounds[-1])
-    chunk_edges = np.arange(0, nnz, block)
-    edge_rows = np.repeat(np.arange(len(degrees), dtype=np.int32), degrees)
-    heads = np.ones(nnz, dtype=np.bool_)
-    heads[1:] = edge_rows[1:] != edge_rows[:-1]
-    heads[chunk_edges] = True
-    run_ids = np.cumsum(heads, dtype=np.int32) - 1
-    chunk_starts = run_ids[chunk_edges]
-    chunk_sizes = np.diff(chunk_edges, append=nnz)
-    ordinals = run_ids - np.repeat(chunk_starts, chunk_sizes)
-    cut_edges = chunk_edges[1:]
-    cut_rows = edge_rows[cut_edges]
-    split = np.unique(cut_rows[bounds[cut_rows] != cut_edges])
     empty = _empty_grid(degrees, block, compress_empty_rows)
-    arrays = ordinals.astype(np.uint8), edge_rows[heads], chunk_starts, split, empty
+    arrays = (*_edge_grid_ordinals(bounds, degrees, block), empty)
     return EdgeGridRows(*(torch.from_numpy(array) for array in arrays), len(degrees), block)
 
 
