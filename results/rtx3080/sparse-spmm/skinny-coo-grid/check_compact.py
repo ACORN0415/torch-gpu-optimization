@@ -11,8 +11,9 @@ from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tun
 
 
 def check_mutating_graph_inputs():
-    offsets = torch.tensor([0, 2, 3, 3], dtype=torch.int32)
-    plan = make_edge_grid_spmm_rows(offsets).to("cuda")
+    offsets = torch.tensor([0, 2, *([3] * 130)], dtype=torch.int32)
+    plan = make_edge_grid_spmm_rows(offsets, compress_empty_rows=True).to("cuda")
+    assert plan.empty_rows.ndim == 2
     gpu_offsets = offsets.cuda()
     columns = torch.tensor([0, 2, 1], device="cuda", dtype=torch.int32)
     values = torch.tensor([1.0, 5.0, 7.0], device="cuda")
@@ -23,7 +24,9 @@ def check_mutating_graph_inputs():
     dense.mul_(0.5)
     graph.replay()
     products = values[:, None] * dense[columns.long()]
-    expected = torch.stack((products[:2].sum(0), products[2], torch.zeros_like(products[2])))
+    expected = torch.zeros_like(output)
+    expected[0] = products[:2].sum(0)
+    expected[1] = products[2]
     torch.testing.assert_close(output, expected, atol=0, rtol=0)
 
 
@@ -39,14 +42,14 @@ def main():
     }
     generator = torch.Generator(device="cuda").manual_seed(249)
     tests = 0
-    for (label, degrees), width, block in product(cases.items(), (1, 3, 4), (128, 256)):
+    for (label, degrees), width, block, compress in product(cases.items(), (1, 3, 4), (128, 256), (False, True)):
         counts = torch.tensor([0, *degrees], dtype=torch.int32)
         offsets = counts.cumsum(dim=0, dtype=torch.int32)
         nnz = int(offsets[-1])
         cols = (torch.arange(nnz, device="cuda", dtype=torch.int32) % 1024).contiguous()
         dense = torch.randn((1024, width), device="cuda", dtype=torch.float16, generator=generator)
         values = torch.randn((nnz,), device="cuda", dtype=torch.float16, generator=generator).mul_(0.125)
-        plan = make_edge_grid_spmm_rows(offsets, block=block).to("cuda")
+        plan = make_edge_grid_spmm_rows(offsets, block=block, compress_empty_rows=compress).to("cuda")
         expected = torch.zeros((len(degrees), width), dtype=torch.float64, device="cuda")
         degree_tensor = counts[1:].cuda()
         expected[:] = torch.segment_reduce(values.double()[:, None] * dense[cols.long()].double(),
