@@ -1,0 +1,5 @@
+matrix,mode,kernel,launches,graphs,min_grid_x,max_grid_x,min_block_x,max_block_x,min_registers,max_registers,min_shared_bytes,max_shared_bytes
+bcsstk17,inline,_merge_attention_partials,128,1,7872,7872,128,128,27,27,2048,2048
+bcsstk17,inline,_packed_attention,128,1,18302,18302,128,128,128,128,512,512
+bcsstk17,cache,_merge_attention_partials,128,1,7872,7872,128,128,27,27,2048,2048
+bcsstk17,cache,_packed_attention,128,1,18302,18302,128,128,128,128,512,512

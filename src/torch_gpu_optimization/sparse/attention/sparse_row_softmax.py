@@ -1,6 +1,7 @@
 """CSR row probabilities with optional fused sampled dot products."""
 
 from ctypes import c_float
+from functools import lru_cache
 from typing import NamedTuple
 import math
 
@@ -484,6 +485,30 @@ def _validate_attention_output(out, shape, device, dtype, tensors):
         raise ValueError("Expected a non-aliasing contiguous attention output matching the requested device, shape and dtype")
 
 
+@lru_cache(maxsize=128)
+def _packed_grid_layout(bands, rows_per_cta, pack_limit, split_tile, split_cutoff, band_slots):
+    tiles, row_ends, grid_ends = [], [], []
+    parts, merge_rows, merge_grid = [], [], []
+    grid = first_row = first_slot = 0
+    for tile, begin, count in bands:
+        if split_tile and tile > split_cutoff:
+            if not parts:
+                first_row, first_slot = begin, grid
+            part_count = tile // split_tile
+            grid += part_count * count if band_slots is None else band_slots[len(parts)]
+            parts.append(part_count)
+            merge_rows.append(begin + count)
+            merge_grid.append(grid)
+        else:
+            packed = rows_per_cta if tile <= pack_limit else 1
+            grid += triton.cdiv(count, packed)
+        tiles.append(tile)
+        row_ends.append(begin + count)
+        grid_ends.append(grid)
+    return (grid, tuple(tiles), tuple(row_ends), tuple(grid_ends),
+            first_row, first_slot, tuple(parts), tuple(merge_rows), tuple(merge_grid))
+
+
 def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None, num_warps=4, block_v=None, split_degree=None,
                           rows_per_cta=1, pack_degree=16, block_qk=None, online_edges=None, parallel_edges=False,
                           split_above=None, edge_slots=None, output_dtype=torch.float32, aligned_workspace=False, merge_warps=4,
@@ -620,25 +645,10 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     if online_tile:
         pack_limit = min(pack_limit, online_tile)
     if online_tile or (plan.bands and plan.bands[0][0] <= pack_limit):
-        tiles, row_ends, grid_ends = [], [], []
-        grid = 0
-        parts, merge_rows, merge_grid = [], [], []
-        first_row = first_slot = 0
-        for tile, begin, count in plan.bands:
-            packed = rows_per_cta if tile <= pack_limit else 1
-            if parallel_edges and online_tile and tile > parallel_cutoff:
-                if not parts:
-                    first_row, first_slot = begin, grid
-                parts.append(tile // online_tile)
-                grid += (parts[-1] * count if edge_slots is None
-                         else edge_slots.band_slots[len(parts) - 1])
-                merge_rows.append(begin + count)
-                merge_grid.append(grid)
-            else:
-                grid += triton.cdiv(count, packed)
-            tiles.append(tile)
-            row_ends.append(begin + count)
-            grid_ends.append(grid)
+        grid, tiles, row_ends, grid_ends, first_row, first_slot, parts, merge_rows, merge_grid = _packed_grid_layout(
+            plan.bands, rows_per_cta, pack_limit, online_tile if parallel_edges else 0, parallel_cutoff,
+            edge_slots.band_slots if edge_slots is not None else None,
+        )
         if edge_slots is not None and parts and (
             edge_slots.slot_rows.numel() != grid - first_slot
             or edge_slots.row_slots.numel() != active_count - first_row + 1
@@ -650,8 +660,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         work = out.new_empty((slot_count, (work_stride or width) + 2), dtype=torch.float32) if parts else None
         with torch.cuda.device(a.device):
             _packed_attention[(grid + zero_tiles,)](
-                a, b, values, offsets, cols, out, plan.row_ids, tuple(row_ends), tuple(grid_ends),
-                tuple(tiles), rows_per_cta, pack_limit, a.shape[1], feature_tile, width, value_tile,
+                a, b, values, offsets, cols, out, plan.row_ids, row_ends, grid_ends,
+                tiles, rows_per_cta, pack_limit, a.shape[1], feature_tile, width, value_tile,
                 a.shape[1]**-0.5, empty_rows if zero_tiles else None, empty_count, grid,
                 online_tile, full_value_tile if online_tile else 0, work, first_slot, parallel_cutoff,
                 edge_slots.slot_rows if work is not None and edge_slots is not None else None,
@@ -662,8 +672,8 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
             )
             if parts:
                 _merge_attention_partials[(active_count - first_row,)](
-                    work, plan.row_ids, out, tuple(merge_rows), tuple(merge_grid),
-                    first_row, first_slot, tuple(parts), width, full_value_tile, work_stride, stats_offset,
+                    work, plan.row_ids, out, merge_rows, merge_grid,
+                    first_row, first_slot, parts, width, full_value_tile, work_stride, stats_offset,
                     edge_slots.row_slots if edge_slots is not None else None, num_warps=merge_warps,
                 )
         return out
