@@ -64,32 +64,38 @@ def benchmark(plan, sample, width, value_width, seed, warps, schedule, args):
 
     identity = partial(sampled_csr_attention_hybrid, q, k, v, plan, single_launch=True,
                        remainder_warps=warps, remainder_schedule=schedule,
-                       qk_tile=args.qk_tile, short_qk_tile=args.short_qk_tile)
-    expected = identity()
-    assert torch.isfinite(expected).all().item()
+                       qk_tile=args.qk_tile)
+    tiles = args.paired_short_qk_tiles or (args.short_qk_tile,)
+    labels = [args.profile] if args.profile else args.modes
     oracle = reference(q[selected], k, v, lengths, cols)[1]
-    torch.testing.assert_close(expected[selected], oracle, atol=4e-5, rtol=5e-5)
     graphs, outputs, peaks = {}, {}, {}
-    for label in ([args.profile] if args.profile else args.modes):
-        cutoff, placement = ORDERS[label]
-        run = partial(identity, heavy_first_degree=cutoff, heavy_placement=placement)
-        torch.testing.assert_close(run().view(torch.int32), expected.view(torch.int32), atol=0, rtol=0)
-        peaks[label] = peak_bytes(run)
-        graphs[label], outputs[label] = capture(partial(repeat, run, 32))
+    for tile in tiles:
+        expected = identity(short_qk_tile=tile)
+        assert torch.isfinite(expected).all().item()
+        torch.testing.assert_close(expected[selected], oracle, atol=4e-5, rtol=5e-5)
+        for label in labels:
+            cutoff, placement = ORDERS[label]
+            run = partial(identity, short_qk_tile=tile, heavy_first_degree=cutoff, heavy_placement=placement)
+            torch.testing.assert_close(run().view(torch.int32), expected.view(torch.int32), atol=0, rtol=0)
+            key = (tile, label)
+            peaks[key] = peak_bytes(run)
+            graphs[key], outputs[key] = capture(partial(repeat, run, 32))
     if args.profile:
-        profile_graph(graphs[args.profile])
+        profile_graph(graphs[tiles[0], args.profile])
         return
 
     q.neg_()
     v.mul_(0.5)
-    expected = identity()
-    assert torch.isfinite(expected).all().item()
     oracle = reference(q[selected], k, v, lengths, cols)[1]
-    torch.testing.assert_close(expected[selected], oracle, atol=4e-5, rtol=5e-5)
-    for label, graph in graphs.items():
-        outputs[label].fill_(float('nan'))
-        graph.replay()
-        torch.testing.assert_close(outputs[label].view(torch.int32), expected.view(torch.int32), atol=0, rtol=0)
+    for tile in tiles:
+        expected = identity(short_qk_tile=tile)
+        assert torch.isfinite(expected).all().item()
+        torch.testing.assert_close(expected[selected], oracle, atol=4e-5, rtol=5e-5)
+        for label in labels:
+            key = (tile, label)
+            outputs[key].fill_(float('nan'))
+            graphs[key].replay()
+            torch.testing.assert_close(outputs[key].view(torch.int32), expected.view(torch.int32), atol=0, rtol=0)
     names = list(graphs)
     rng = random.Random(seed)
     timings = {name: [] for name in names}
@@ -97,14 +103,14 @@ def benchmark(plan, sample, width, value_width, seed, warps, schedule, args):
         rng.shuffle(names)
         for name in names:
             timings[name].append(timed_replay(graphs[name], 32))
-    for name, values in timings.items():
+    for (tile, label), values in timings.items():
         yield dict(width=width, value_width=value_width, warps=warps, seed=seed, schedule=schedule,
-                   data=args.data, pitched=args.pitched, qk_tile=args.qk_tile, short_qk_tile=args.short_qk_tile,
+                   data=args.data, pitched=args.pitched, qk_tile=args.qk_tile, short_qk_tile=tile,
                    window_count=plan.starts.numel(),
                    window_edges=plan.covered_edges, max_remainder_degree=plan.buckets.max_degree,
                    remainder_edges=plan.remaining.numel(), empty_rows=plan.empty_rows.numel(),
                    bands=' '.join(f'{tile}:{count}' for tile, _, count in plan.buckets.bands),
-                   mode=name, peak_bytes=peaks[name], graph_us=median(values),
+                   mode=label, peak_bytes=peaks[tile, label], graph_us=median(values),
                    samples_us=' '.join(f'{time:.5f}' for time in values))
 
 
@@ -125,14 +131,20 @@ def main():
     parser.add_argument('--data', choices=('random', 'equal', 'zero', 'peaked'), default='random')
     parser.add_argument('--pitched', action='store_true')
     parser.add_argument('--qk-tile', type=int, choices=(16, 32, 64), default=32)
-    parser.add_argument('--short-qk-tile', type=int, choices=(16, 32, 64),
-                        help='QK tile for non-streaming SIMT rows when online attention is active')
+    short_tiles = parser.add_mutually_exclusive_group()
+    short_tiles.add_argument('--short-qk-tile', type=int, choices=(16, 32, 64),
+                             help='QK tile for non-streaming SIMT rows when online attention is active')
+    short_tiles.add_argument('--paired-short-qk-tiles', type=int, choices=(16, 32, 64), nargs='+',
+                             help='Compare tiles and placements in the same shuffled timing rounds')
     dest = parser.add_mutually_exclusive_group(required=True)
     dest.add_argument('--out', type=Path)
     dest.add_argument('--profile', choices=tuple(ORDERS))
     parser.add_argument('--modes', choices=tuple(ORDERS), nargs='+',
                         default=['identity', 'heavy-128', 'heavy-256'])
     args = parser.parse_args()
+    if args.paired_short_qk_tiles and (args.profile or len(set(args.paired_short_qk_tiles))
+                                       != len(args.paired_short_qk_tiles)):
+        parser.error('Paired short-row QK tiles must be distinct and require --out')
     if not args.matrices and not args.synthetic:
         parser.error('Choose at least one matrix or synthetic fixture')
     if any(not 1 <= width <= 128 for width in (*args.widths, *args.value_widths)):
@@ -166,7 +178,7 @@ def main():
             records.extend(dict(matrix=name, **row) for row in rows)
             if rows:
                 print(name, width, value_width, seed, warps, schedule,
-                      {row['mode']: round(row['graph_us'], 3) for row in rows}, flush=True)
+                      {(row['short_qk_tile'], row['mode']): round(row['graph_us'], 3) for row in rows}, flush=True)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with args.out.open('w', newline='') as stream:
