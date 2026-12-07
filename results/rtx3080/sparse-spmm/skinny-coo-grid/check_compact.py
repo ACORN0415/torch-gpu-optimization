@@ -42,14 +42,16 @@ def main():
     }
     generator = torch.Generator(device="cuda").manual_seed(249)
     tests = 0
-    for (label, degrees), width, block, compress in product(cases.items(), (1, 3, 4), (128, 256), (False, True)):
+    cases_and_options = product(cases.items(), (1, 3, 4), (128, 256), (False, True), (False, True))
+    for (label, degrees), width, block, compress, skip_split_edges in cases_and_options:
         counts = torch.tensor([0, *degrees], dtype=torch.int32)
         offsets = counts.cumsum(dim=0, dtype=torch.int32)
         nnz = int(offsets[-1])
         cols = (torch.arange(nnz, device="cuda", dtype=torch.int32) % 1024).contiguous()
         dense = torch.randn((1024, width), device="cuda", dtype=torch.float16, generator=generator)
         values = torch.randn((nnz,), device="cuda", dtype=torch.float16, generator=generator).mul_(0.125)
-        plan = make_edge_grid_spmm_rows(offsets, block=block, compress_empty_rows=compress).to("cuda")
+        plan = make_edge_grid_spmm_rows(offsets, block=block, compress_empty_rows=compress,
+                                        skip_split_edges=skip_split_edges).to("cuda")
         expected = torch.zeros((len(degrees), width), dtype=torch.float64, device="cuda")
         degree_tensor = counts[1:].cuda()
         expected[:] = torch.segment_reduce(values.double()[:, None] * dense[cols.long()].double(),

@@ -38,7 +38,7 @@ def _empty_grid(degrees, block, compress):
     return np.column_stack((occupied, masks[occupied]))
 
 
-def _edge_grid_ordinals(bounds, degrees, block):
+def _edge_grid_ordinals(bounds, degrees, block, skip_split_edges):
     nnz = int(bounds[-1])
     chunk_edges = np.arange(0, nnz, block, dtype=np.int32)
     active_rows = np.flatnonzero(degrees).astype(np.int32)
@@ -70,14 +70,21 @@ def _edge_grid_ordinals(bounds, degrees, block):
     run_ordinals = np.arange(run_rows.size, dtype=np.int32) - np.repeat(chunk_starts, runs_per_chunk)
     ordinals = np.repeat(run_ordinals.astype(np.uint8), np.diff(run_starts, append=np.int32(nnz)))
     split = np.unique(crossing_rows)
+    if skip_split_edges and split.size:
+        # A cut inside a row excludes the last run on its left and the first on its right.
+        upper = runs_per_chunk - np.append(crosses[1:], False)
+        limits = 2 * upper + crosses
+        chunk_starts = np.column_stack((chunk_starts, limits))
     return ordinals, run_rows, chunk_starts, split
 
 
-def make_edge_grid_spmm_rows(offsets, *, block=128, compress_empty_rows=False):
+def make_edge_grid_spmm_rows(offsets, *, block=128, compress_empty_rows=False, skip_split_edges=False):
     """Prepare row ordinals for fixed CPU CSR offsets.
 
     Request bitmaps for empty rows when reducing plan size matters. The plan
     uses a bitmap only when it stores fewer bytes than a list of row IDs.
+    skip_split_edges records chunk boundaries to avoid loading split rows
+    twice in the deterministic kernel.
     """
     if (offsets.device.type != "cpu" or offsets.dtype != torch.int32 or offsets.ndim != 1
             or not offsets.numel() or offsets.numel() - 1 > torch.iinfo(torch.int32).max):
@@ -86,12 +93,14 @@ def make_edge_grid_spmm_rows(offsets, *, block=128, compress_empty_rows=False):
         raise ValueError("Expected an edge chunk of 128 or 256")
     if type(compress_empty_rows) is not bool:
         raise ValueError("compress_empty_rows must be a boolean")
+    if type(skip_split_edges) is not bool:
+        raise ValueError("skip_split_edges must be a boolean")
     bounds = offsets.resolve_neg().numpy()
     if bounds[0] != 0 or np.any(bounds[1:] < bounds[:-1]):
         raise ValueError("Expected nondecreasing CSR offsets starting at zero")
     degrees = np.diff(bounds)
     empty = _empty_grid(degrees, block, compress_empty_rows)
-    arrays = (*_edge_grid_ordinals(bounds, degrees, block), empty)
+    arrays = (*_edge_grid_ordinals(bounds, degrees, block, skip_split_edges), empty)
     return EdgeGridRows(*(torch.from_numpy(array) for array in arrays), len(degrees), block)
 
 
@@ -102,23 +111,30 @@ def _join_segments(left_row, left_sum, right_row, right_sum):
 
 @triton.jit
 def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense, out,
-                   tile, feature, lane, nnz, WIDTH: tl.constexpr, BLOCK: tl.constexpr, ORDERED: tl.constexpr):
+                   tile, feature, lane, nnz, WIDTH: tl.constexpr, BLOCK: tl.constexpr, ORDERED: tl.constexpr,
+                   HAS_LIMITS: tl.constexpr):
     begin = tile.to(tl.int64) * BLOCK
     edge = begin + lane
     valid = edge < nnz
     run = tl.load(ordinals + edge, valid, 0).to(tl.int32)
+    chunk_start = tile.to(tl.int64) * 2 if HAS_LIMITS else tile
+    if ORDERED and HAS_LIMITS:
+        limits = tl.load(chunk_starts + chunk_start + 1)
+        valid = valid & (run >= (limits & 1)) & (run < (limits >> 1))
     following = tl.load(ordinals + edge + 1, edge + 1 < nnz, 0).to(tl.int32)
     column = tl.load(columns + edge, valid, 0).to(tl.int64)
     sparse = tl.load(values + edge, valid, 0).to(tl.float32)
     feature_value = tl.load(dense + column * WIDTH + feature, valid, 0).to(tl.float32)
     _, partial = tl.associative_scan((run, sparse * feature_value), 0, _join_segments)
     last = valid & ((lane == BLOCK - 1) | (edge + 1 == nnz) | (following != run))
-    row = tl.load(rows + tl.load(chunk_starts + tile) + run, last, 0).to(tl.int64)
+    row_base = tl.load(chunk_starts + chunk_start)
+    row = tl.load(rows + row_base + run, last, 0).to(tl.int64)
     if ORDERED:
-        start = tl.load(offsets + row, last, 0)
-        stop = tl.load(offsets + row + 1, last, 0)
-        complete = last & (start >= begin) & (stop <= begin + BLOCK)
-        tl.store(out + row * WIDTH + feature, partial, complete)
+        if not HAS_LIMITS:
+            start = tl.load(offsets + row, last, 0)
+            stop = tl.load(offsets + row + 1, last, 0)
+            last = last & (start >= begin) & (stop <= begin + BLOCK)
+        tl.store(out + row * WIDTH + feature, partial, last)
     else:
         tl.atomic_add(out + row * WIDTH + feature, partial, last, sem="relaxed")
 
@@ -144,14 +160,14 @@ def _complete_split_row(offsets, columns, values, dense, out, split_rows, index,
 def _compact_spmm(ordinals, rows, chunk_starts, split_rows, empty_rows, offsets, columns, values,
                   dense, out, nnz, edge_tiles, split_count, empty_count,
                   WIDTH: tl.constexpr, BLOCK: tl.constexpr, ORDERED: tl.constexpr,
-                  EMPTY_BITMAP: tl.constexpr):
+                  EMPTY_BITMAP: tl.constexpr, HAS_LIMITS: tl.constexpr):
     tile = tl.program_id(0)
     feature = tl.program_id(1)
     lane = tl.arange(0, BLOCK)
     if ORDERED:
         if tile < edge_tiles:
             _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense, out,
-                           tile, feature, lane, nnz, WIDTH, BLOCK, True)
+                           tile, feature, lane, nnz, WIDTH, BLOCK, True, HAS_LIMITS)
         elif tile < edge_tiles + split_count:
             _complete_split_row(offsets, columns, values, dense, out, split_rows, tile - edge_tiles,
                                 feature, lane, WIDTH, BLOCK)
@@ -170,11 +186,11 @@ def _compact_spmm(ordinals, rows, chunk_starts, split_rows, empty_rows, offsets,
             tl.store(out + row * WIDTH + feature, 0.0, valid)
     else:
         _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense, out,
-                       tile, feature, lane, nnz, WIDTH, BLOCK, False)
+                       tile, feature, lane, nnz, WIDTH, BLOCK, False, HAS_LIMITS)
 
 
 def _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, *, ordered):
-    edge_tiles = plan.chunk_starts.numel()
+    edge_tiles = plan.chunk_starts.shape[0]
     split_count = plan.split_rows.numel()
     bitmap = plan.empty_rows.ndim == 2
     empty_count = plan.empty_rows.shape[0]
@@ -189,7 +205,7 @@ def _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, *, ordere
         with torch.cuda.device(dense.device):
             _compact_spmm[(tiles, width)](*plan[:5], offsets, columns, values, dense, out, columns.numel(),
                                           edge_tiles, split_count, empty_count, width, block, ordered,
-                                          ordered and bitmap, num_warps=4)
+                                          ordered and bitmap, plan.chunk_starts.ndim == 2, num_warps=4)
     return out
 
 
@@ -213,10 +229,12 @@ def edge_grid_csr_spmm(offsets, columns, values, dense, plan, *, out=None):
     rows, width = offsets.numel() - 1, dense.shape[1]
     if (not isinstance(plan, EdgeGridRows) or plan.row_count != rows or plan.block not in (128, 256)
             or plan.ordinals.numel() != columns.numel()
-            or plan.chunk_starts.numel() != triton.cdiv(columns.numel(), plan.block)
+            or not (plan.chunk_starts.ndim == 1
+                    or (plan.chunk_starts.ndim == 2 and plan.chunk_starts.shape[1] == 2))
+            or plan.chunk_starts.shape[0] != triton.cdiv(columns.numel(), plan.block)
             or not (plan.empty_rows.ndim == 1
                     or (plan.empty_rows.ndim == 2 and plan.empty_rows.shape[1] == plan.block // 32 + 1))
-            or any(t.ndim != 1 for t in plan[:4])
+            or any(t.ndim != 1 for t in (plan.ordinals, plan.rows, plan.split_rows))
             or any(t.device != dense.device or not t.is_contiguous()
                    or t.is_neg() or t.dtype != dtype
                    for t, dtype in zip(plan[:5], (torch.uint8, *(torch.int32,) * 4), strict=True))):

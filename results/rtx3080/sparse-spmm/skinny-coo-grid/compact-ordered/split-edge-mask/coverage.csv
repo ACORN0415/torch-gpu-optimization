@@ -1,0 +1,15 @@
+matrix,block,edges,split_rows,skipped_edge_reads,extra_bytes
+uniform-95,128,839680,4096,839680,26240
+uniform-95,256,839680,3264,669120,13120
+wiki-Vote.txt.gz,128,103689,640,62892,3244
+wiki-Vote.txt.gz,256,103689,368,44469,1624
+ca-GrQc.txt.gz,128,28980,191,3532,908
+ca-GrQc.txt.gz,256,28980,99,1704,456
+ca-AstroPh.txt.gz,128,396160,2844,174128,12380
+ca-AstroPh.txt.gz,256,396160,1467,97472,6192
+p2p-Gnutella08.txt.gz,128,20777,143,1436,652
+p2p-Gnutella08.txt.gz,256,20777,69,676,328
+email-Eu-core.txt.gz,128,25571,188,12259,800
+email-Eu-core.txt.gz,256,25571,94,6363,400
+bcsstk17.tar.gz,128,428650,3215,145603,13396
+bcsstk17.tar.gz,256,428650,1604,72535,6700

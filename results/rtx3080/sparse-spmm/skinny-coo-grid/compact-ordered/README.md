@@ -6,6 +6,8 @@
 
 [Lower-memory CPU planning from CSR boundaries](boundary-planner/README.md)
 
+[Skip redundant split-row loads](split-edge-mask/README.md)
+
 `edge_grid_csr_spmm` is an opt-in path for fixed CSR offsets and one to four output features. Each nonzero stores a single byte giving its row's ordinal within that CTA's edge chunk. The plan maps local ordinals to global rows and records which rows cross chunk boundaries. The kernel stores complete rows directly, assigns crossing rows to dedicated CTAs and fills empty rows in that same launch. Each output address has one writer. The benchmark also measures a compact atomic variant to separate row-index compression from the change in accumulation.
 
 ```python
