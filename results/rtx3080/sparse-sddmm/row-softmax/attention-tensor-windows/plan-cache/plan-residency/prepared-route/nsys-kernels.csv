@@ -1,0 +1,2 @@
+fixture,choice,kernel,launches,distinct_graphs,min_grid_x,max_grid_x,min_block_x,max_block_x
+bcsstk14,hybrid-mixed-w4,_attention_window_mixed,128,1,200,200,128,128
