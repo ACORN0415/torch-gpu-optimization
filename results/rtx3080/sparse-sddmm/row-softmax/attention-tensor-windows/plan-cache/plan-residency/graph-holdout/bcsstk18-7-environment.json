@@ -1,0 +1,32 @@
+{
+  "matrix": "bcsstk18.tar.gz",
+  "rows": 11948,
+  "columns": 11948,
+  "edges": 149090,
+  "phase": 7,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "profile": null,
+  "commit": "ce0c6421269bc6b4eabb7860e329f8c279c2a0fd",
+  "cache_miss_us": 24241.39200593345,
+  "plan_bytes": 422004,
+  "selected_edges": 129149,
+  "qk_width": 33,
+  "value_width": 67,
+  "remainder_schedule": "online",
+  "short_qk_tile": 32,
+  "resident_setup": {
+    "resident-packed": {
+      "setup_us": 1799.5880043599755,
+      "allocated_bytes": 692736
+    },
+    "resident-packed-online": {
+      "setup_us": 666.3120002485812,
+      "allocated_bytes": 692736
+    },
+    "resident-auto": {
+      "setup_us": 3507.2030004812405,
+      "allocated_bytes": 422400
+    }
+  }
+}
