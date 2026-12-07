@@ -1,0 +1,10 @@
+layout,kernel,launches,grid_x,grid_y,grid_z,block_x,block_y,block_z,regs_per_thread,shared_bytes,median_kernel_us
+all-16,ampere_bf16_s1688gemm_bf16_64x128_sliced1x2_ldg8_f2f_nn,128,3,64,1,128,1,1,226,32768,20.129
+all-16,_attention_window_mixed,128,1280,1,1,64,1,1,168,24576,40.4025
+v-16,ampere_bf16_s1688gemm_bf16_64x128_sliced1x2_ldg8_f2f_nn,128,3,64,1,128,1,1,226,32768,20.288
+v-16,_attention_window_mixed,128,1280,1,1,64,1,1,218,24576,42.257
+matched-unaligned,ampere_bf16_s1688gemm_bf16_64x128_sliced1x2_ldg8_f2f_nn,128,3,64,1,128,1,1,226,32768,20.385
+matched-unaligned,_attention_window_mixed,128,1280,1,1,64,1,1,255,24576,61.539
+matched-copy,ampere_bf16_s1688gemm_bf16_64x128_sliced1x2_ldg8_f2f_nn,128,3,64,1,128,1,1,226,32768,20.417
+matched-copy,elementwise_kernel,128,1040,1,1,128,1,1,16,0,5.088
+matched-copy,_attention_window_mixed,128,1280,1,1,64,1,1,218,24576,41.9855
