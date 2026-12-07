@@ -1,0 +1,7 @@
+method,kernel,calls,median_us
+separate,_sampled_dot_csr,128,149.888
+separate,_row_probabilities,128,22.305
+separate,_csr_spmm,128,64.576
+inplace,_sampled_dot_csr,128,151.452
+inplace,_row_probabilities,128,22.306
+inplace,_csr_spmm,128,64.566

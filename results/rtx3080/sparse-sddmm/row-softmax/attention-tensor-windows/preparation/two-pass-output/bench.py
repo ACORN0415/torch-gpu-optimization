@@ -10,7 +10,10 @@ import torch
 import triton
 
 from torch_gpu_optimization.linear.benchmarks.linear_gemv_reducer_bench import repeat, timed_replay
-from torch_gpu_optimization.sparse.attention.sparse_row_softmax import make_row_buckets, sampled_csr_attention
+from torch_gpu_optimization.sparse.attention.sparse_row_softmax import (
+    csr_row_softmax, make_row_buckets, sampled_csr_attention, sampled_csr_softmax,
+)
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import sampled_dot_csr
 from torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_int8_bench import profile_graph
 from torch_gpu_optimization.sparse.sddmm.benchmarks.sparse_sddmm_producer_bench import peak_bytes
 from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench import load_matrix
@@ -43,9 +46,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrix", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--compare-softmax-storage", action="store_true",
+                        help="Compare separate and reused score storage with the caller output held fixed")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out", type=Path)
-    mode.add_argument("--profile", choices=("copy", "direct"))
+    mode.add_argument("--profile", choices=("copy", "direct", "separate", "inplace"))
     args = parser.parse_args()
     torch.set_num_threads(2)
     torch.manual_seed(args.seed)
@@ -56,6 +61,15 @@ def main():
     offsets, columns = offsets.cuda(), columns.cuda()
     q, k, v = (torch.randn((rows, width), device="cuda", dtype=torch.bfloat16) * 0.5
                for rows, width in ((shape[0], 79), (shape[1], 79), (shape[1], 67)))
+    compare_storage = args.compare_softmax_storage or args.profile in ("separate", "inplace")
+
+    def separate_probabilities():
+        return csr_row_softmax(sampled_dot_csr(q, k, offsets, columns), offsets, plan.max_degree,
+                               scale=q.shape[1] ** -0.5)
+
+    if compare_storage:
+        torch.testing.assert_close(sampled_csr_softmax(q, k, offsets, columns, plan.max_degree),
+                                   separate_probabilities(), atol=0, rtol=0)
 
     def attention(out=None, *, dtype):
         return sampled_csr_attention(q, k, v, offsets, columns, plan, rows_per_cta=4,
@@ -71,11 +85,15 @@ def main():
         def direct():
             return attention(target, dtype=dtype)
 
-        expected = old().clone()
+        def separate():
+            return csr_spmm(offsets, columns, separate_probabilities(), v, output_dtype=dtype, out=target)
+
+        baseline = separate if compare_storage else old
+        expected = baseline().clone()
         target.fill_(float("nan"))
         assert direct() is target
         torch.testing.assert_close(target, expected, atol=0, rtol=0)
-        methods = {"copy": old, "direct": direct}
+        methods = {"separate": separate, "inplace": direct} if compare_storage else {"copy": old, "direct": direct}
         peaks, reservations, graphs = {}, {}, {}
         order = random.Random(args.seed)
         for name in order.sample(list(methods), len(methods)):

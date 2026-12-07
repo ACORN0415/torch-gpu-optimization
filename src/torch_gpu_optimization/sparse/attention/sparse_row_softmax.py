@@ -311,6 +311,15 @@ def _row_tile(max_degree, nnz):
     return triton.next_power_of_2(max(1, max_degree))
 
 
+def _launch_row_softmax(logits, offsets, tile, scale, out):
+    if logits.numel():
+        with torch.cuda.device(logits.device):
+            _row_probabilities[(offsets.numel() - 1,)](
+                None, None, logits, offsets, None, out, tile, 1, 1, scale, False,
+            )
+    return out
+
+
 def csr_row_softmax(logits, offsets, max_degree, *, scale=1.0):
     """Return FP32 probabilities using valid CSR offsets and a static degree bound.
 
@@ -325,13 +334,7 @@ def csr_row_softmax(logits, offsets, max_degree, *, scale=1.0):
     if not math.isfinite(scale):
         raise ValueError("Expected a finite FP32 softmax scale")
     tile = _row_tile(max_degree, logits.numel())
-    out = torch.empty_like(logits)
-    if logits.numel():
-        with torch.cuda.device(logits.device):
-            _row_probabilities[(offsets.numel() - 1,)](
-                None, None, logits, offsets, None, out, tile, 1, 1, scale, False,
-            )
-    return out
+    return _launch_row_softmax(logits, offsets, tile, scale, torch.empty_like(logits))
 
 
 def sampled_csr_softmax(a, b, offsets, cols, max_degree):
@@ -347,7 +350,9 @@ def sampled_csr_softmax(a, b, offsets, cols, max_degree):
     features = triton.next_power_of_2(a.shape[1])
     scale = a.shape[1]**-0.5
     if tile * features > 32768:
-        return csr_row_softmax(sampled_dot_csr(a, b, offsets, cols), offsets, max_degree, scale=scale)
+        logits = sampled_dot_csr(a, b, offsets, cols)
+        # Each CTA reads and reduces its entire CSR row before replacing it.
+        return _launch_row_softmax(logits, offsets, tile, c_float(scale).value, logits)
     out = torch.empty(cols.shape, dtype=torch.float32, device=a.device)
     if cols.numel():
         with torch.cuda.device(a.device):
