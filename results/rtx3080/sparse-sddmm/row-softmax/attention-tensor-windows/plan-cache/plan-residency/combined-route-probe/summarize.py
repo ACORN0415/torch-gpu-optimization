@@ -25,11 +25,20 @@ def summarize(path):
         original = times[BASELINE]
         fastest = min(times, key=times.__getitem__)
         best = times[fastest]
-        choices = (("separate", first["chosen"], float(first["probe_wall_us"])),
+        queue_experiment = "queue_chosen" in first
+        base_probe = "short-eager" if queue_experiment else "separate"
+        choices = ((base_probe, first["chosen"], float(first["probe_wall_us"])),
                    ("combined", first["combined_chosen"], float(first["combined_probe_wall_us"])))
         horizons = HORIZONS
         if "eager_chosen" in first:
             choices += (("eager", first["eager_chosen"], float(first["eager_probe_wall_us"])),)
+            horizons = (16, *HORIZONS)
+        if queue_experiment:
+            queue_overhead = float(first["queue_probe_wall_us"])
+            queue_choice = first["queue_chosen"]
+            guarded_choice = queue_choice if first["queue_filled"] == "True" else BASELINE
+            choices += (("queued", queue_choice, queue_overhead),
+                        ("queued-guarded", guarded_choice, queue_overhead))
             horizons = (16, *HORIZONS)
         for probe, picked, overhead in choices:
             actual = times[picked]
@@ -39,6 +48,8 @@ def summarize(path):
                        regret_pct=round(100 * (actual / best - 1), 3),
                        per_call_saving_pct=round(100 * saving / original, 3),
                        breakeven_calls=ceil(overhead / saving) if saving > 0 else "",
+                       **({"queue_filled": first["queue_filled"] if probe.startswith("queued") else ""}
+                          if queue_experiment else {}),
                        **{f"net_saving_{calls}_pct": round(100 * (saving - overhead / calls) / original, 3)
                           for calls in horizons})
 

@@ -28,6 +28,7 @@ KEY_MODES = ("mixed-up-to-64", "mixed-up-to-32", "cap-64", "cap-32")
 PROBE_CALLS = 4
 PROBE_ROUNDS = 3
 EAGER_PROBE_CALLS = 2
+QUEUE_DELAY_CYCLES = 6_000_000
 STEADY_CALLS = 32
 
 
@@ -84,7 +85,7 @@ def combined_probe(runs, seed, *, profile=False):
     return samples
 
 
-def eager_probe(runs, seed, *, profile=False):
+def eager_probe(runs, seed, *, rounds=PROBE_ROUNDS, delay_cycles=0, profile=False):
     order = list(runs)
     rng = random.Random(seed)
     events = []
@@ -92,7 +93,12 @@ def eager_probe(runs, seed, *, profile=False):
         torch.cuda.synchronize()
         torch.cuda.profiler.start()
     try:
-        for _ in range(PROBE_ROUNDS):
+        queued = None
+        if delay_cycles:
+            ready = torch.cuda.Event()
+            torch.cuda._sleep(delay_cycles)
+            ready.record()
+        for _ in range(rounds):
             rng.shuffle(order)
             for name in order:
                 before = torch.cuda.Event(enable_timing=True)
@@ -101,6 +107,8 @@ def eager_probe(runs, seed, *, profile=False):
                 repeat(runs[name], EAGER_PROBE_CALLS)
                 after.record()
                 events.append((name, before, after))
+        if delay_cycles:
+            queued = not ready.query()
         events[-1][2].synchronize()
     finally:
         if profile:
@@ -110,11 +118,19 @@ def eager_probe(runs, seed, *, profile=False):
         samples[name].append(before.elapsed_time(after) * 1000 / EAGER_PROBE_CALLS)
     if any(value <= 0 for timings in samples.values() for value in timings):
         raise RuntimeError("The eager probe did not record a positive interval")
-    return samples
+    return samples, queued
+
+
+def short_eager_probe(runs, seed, *, profile=False):
+    return eager_probe(runs, seed, rounds=1, profile=profile)
+
+
+def queued_probe(runs, seed, *, profile=False):
+    return eager_probe(runs, seed, rounds=1, delay_cycles=QUEUE_DELAY_CYCLES, profile=profile)
 
 
 def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, paired_warps, paired_window_values,
-              compare_probes=False, compare_eager=False):
+              compare_probes=False, compare_eager=False, compare_queue=False):
     offsets, columns, _, shape = load_matrix(path)
     cpu = make_attention_window_plan(offsets, columns, shape, minimum=128, key_tile=128,
                                      adaptive_keys=True, compact_keys=True)
@@ -164,7 +180,9 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
                 paired_runs[label] = partial(run, **{argument: warps})
                 paired_plans[label] = plans[name]
         runs, plans = paired_runs, paired_plans
-    if profile and profile not in ("combined-probe", "eager-probe") and profile not in runs:
+    probe_profiles = {"combined-probe": combined_probe, "eager-probe": eager_probe,
+                      "short-eager-probe": short_eager_probe, "queued-probe": queued_probe}
+    if profile and profile not in probe_profiles and profile not in runs:
         raise ValueError(f"{path.name} has no eligible Tensor Core windows for {profile}")
     top = offsets.diff().topk(min(shape[0], 8)).indices
     selected, lengths, keys = choose_rows(offsets, columns, seed, required_rows=top)
@@ -178,11 +196,8 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
         torch.testing.assert_close(out, expected, **tolerance)
     torch.cuda.synchronize()
 
-    if profile == "combined-probe":
-        combined_probe(runs, seed, profile=True)
-        return []
-    if profile == "eager-probe":
-        eager_probe(runs, seed, profile=True)
+    if profile in probe_profiles:
+        probe_profiles[profile](runs, seed, profile=True)
         return []
     if profile:
         graph, _ = capture(partial(repeat, runs[profile], STEADY_CALLS))
@@ -199,10 +214,12 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
     if steady_only:
         probe, chosen, probe_us = {name: [] for name in runs}, "", 0.0
     elif len(runs) > 1:
-        if compare_probes:
-            strategies = (separate_probe, combined_probe)
-            if compare_eager:
-                strategies += (eager_probe,)
+        if compare_probes or compare_queue:
+            strategies = ((short_eager_probe, combined_probe, queued_probe) if compare_queue
+                          else (separate_probe, combined_probe))
+            if compare_eager or compare_queue:
+                if compare_eager:
+                    strategies += (eager_probe,)
                 pivot = seed % len(strategies)
                 strategies = strategies[pivot:] + strategies[:pivot]
             elif seed % 4 < 2:
@@ -210,13 +227,17 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
             results = {}
             for measure in strategies:
                 setup_start = perf_counter()
-                samples = measure(runs, seed)
+                result = measure(runs, seed)
+                samples, filled = result if isinstance(result, tuple) else (result, None)
                 winner = min(samples, key=lambda name: median(samples[name]))
-                results[measure] = samples, winner, (perf_counter() - setup_start) * 1e6
-            probe, chosen, probe_us = results[separate_probe]
-            combined, combined_chosen, combined_us = results[combined_probe]
+                results[measure] = samples, winner, (perf_counter() - setup_start) * 1e6, filled
+            base_probe = short_eager_probe if compare_queue else separate_probe
+            probe, chosen, probe_us, _ = results[base_probe]
+            combined, combined_chosen, combined_us, _ = results[combined_probe]
             if compare_eager:
-                eager, eager_chosen, eager_us = results[eager_probe]
+                eager, eager_chosen, eager_us, _ = results[eager_probe]
+            if compare_queue:
+                queue, queue_chosen, queue_us, queue_filled = results[queued_probe]
         else:
             setup_start = perf_counter()
             probe = separate_probe(runs, seed)
@@ -227,6 +248,7 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
         probe, probe_us = {chosen: []}, 0.0
         combined, combined_chosen, combined_us = probe, chosen, 0.0
         eager, eager_chosen, eager_us = probe, chosen, 0.0
+        queue, queue_chosen, queue_us, queue_filled = probe, chosen, 0.0, None
 
     # The evaluation uses separate captures, changed inputs and separate timing rounds.
     graphs = {name: capture(partial(repeat, run, STEADY_CALLS))[0] for name, run in runs.items()}
@@ -258,10 +280,14 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
                     if compare_key_tiles or paired_warps else {}),
                  **(dict(combined_chosen=combined_chosen, combined_probe_wall_us=round(combined_us, 3),
                          combined_probe_samples_us=" ".join(f"{value:.5f}" for value in combined[name]))
-                    if compare_probes else {}),
+                    if compare_probes or compare_queue else {}),
                  **(dict(eager_chosen=eager_chosen, eager_probe_wall_us=round(eager_us, 3),
                          eager_probe_samples_us=" ".join(f"{value:.5f}" for value in eager[name]))
                     if compare_eager else {}),
+                 **(dict(queue_chosen=queue_chosen, queue_probe_wall_us=round(queue_us, 3),
+                         queue_filled=queue_filled,
+                         queue_probe_samples_us=" ".join(f"{value:.5f}" for value in queue[name]))
+                    if compare_queue else {}),
                  value_width=value_width)
             for name in runs]
 
@@ -277,6 +303,8 @@ def main():
                         help="Compare separate captures with a combined probe graph")
     parser.add_argument("--compare-eager", action="store_true",
                         help="Include an eager probe with no graph capture")
+    parser.add_argument("--compare-queue", action="store_true",
+                        help="Compare matched short eager probes with and without a GPU-side delay")
     parser.add_argument("--compare-key-tiles", action="store_true",
                         help="Compare limits on mixed and prepared window key tiles")
     parser.add_argument("--paired-warps", action="store_true", help="Time two and four warps in common rounds")
@@ -292,6 +320,8 @@ def main():
         parser.error("Comparing probes requires a timing run with probes enabled")
     if args.compare_eager and not args.compare_probes:
         parser.error("The eager comparison also requires --compare-probes")
+    if args.compare_queue and (args.compare_probes or args.steady_only or args.profile):
+        parser.error("The queue comparison is a separate timing mode")
     if args.profile and (len(args.matrices) != 1 or len(args.seeds) != 1 or len(args.value_widths) != 1):
         parser.error("Profiling requires one matrix, one seed and one value width")
     modes = MODES
@@ -303,14 +333,14 @@ def main():
         modes += tuple(f"{mode}-split-v" for mode in modes if mode != BASELINE)
     if args.paired_warps:
         modes = tuple(f"{mode}-w{warps}" for mode in modes for warps in (2, 4))
-    modes += ("combined-probe", "eager-probe")
+    modes += ("combined-probe", "eager-probe", "short-eager-probe", "queued-probe")
     if args.profile and args.profile not in modes:
         parser.error("Available profiles: " + ", ".join(modes))
     torch.set_num_threads(2)
     rows = [row for path in args.matrices for width in args.value_widths for seed in args.seeds
             for row in benchmark(path, seed, width, args.profile, args.steady_only,
                                  args.compare_key_tiles, args.paired_warps, args.paired_window_values,
-                                 args.compare_probes, args.compare_eager)]
+                                 args.compare_probes, args.compare_eager, args.compare_queue)]
     if args.out:
         with args.out.open("w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")

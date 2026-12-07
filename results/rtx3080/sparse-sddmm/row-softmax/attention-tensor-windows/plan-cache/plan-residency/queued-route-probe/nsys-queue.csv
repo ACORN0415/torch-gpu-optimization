@@ -1,0 +1,5 @@
+fixture,value_width,probe,attention_kernels,recorded_events,delay_kernel_us,median_attention_gap_us,max_attention_gap_us
+bcsstk14,32,short-eager-probe,28,16,0,5.599,1285.517
+bcsstk14,32,queued-probe,28,17,3510.325,2.048,77.797
+wiki-Vote,67,short-eager-probe,24,16,0,2.048,38.624
+wiki-Vote,67,queued-probe,24,17,3510.087,1.728,7.329
