@@ -163,6 +163,23 @@ def main():
     grid_q = pitched(len(grid_rows), 33, 48, 2, torch.bfloat16)
     for placement in ('front', 'after-windows', 'interleave'):
         check_reordered_grid(grid_q, long_k, long_v, grid_plan, 'online', 256, placement, short_qk_tile=32)
+    # A 32-key window and a 128-key window share the plan with long and empty residual rows.
+    wide_window = [torch.arange(row * 8, row * 8 + 8, dtype=torch.int32) for row in range(16)]
+    tiled_rows = window_cols[:16] + wide_window + [row[:96] for row in grid_rows[32:]]
+    tiled_offsets = torch.tensor((0, *(row.numel() for row in tiled_rows)), dtype=torch.int32)
+    tiled_offsets = tiled_offsets.cumsum(0, dtype=torch.int32)
+    tiled_cols = torch.cat(tiled_rows)
+    tiled_plan = make_attention_window_plan(tiled_offsets, tiled_cols, (len(tiled_rows), 513),
+                                             key_tile=128, adaptive_keys=True).to("cuda")
+    assert [group[0] for group in tiled_plan.tile_groups] == [32, 128]
+    tiled_out = torch.empty((len(tiled_rows), long_v.shape[1]), device=grid_q.device)
+    for limit in (32, 64):
+        for schedule in ("whole", "online"):
+            run = partial(sampled_csr_attention_hybrid, grid_q, long_k, long_v, tiled_plan,
+                          single_launch=True, mixed_key_tile_limit=limit, remainder_schedule=schedule,
+                          heavy_first_degree=128, heavy_placement="interleave", out=tiled_out)
+            assert run() is tiled_out
+            check_replay(run, grid_q, long_k, long_v, tiled_offsets.cuda(), tiled_cols.cuda())
     csr_plan = make_attention_window_plan(grid_offsets, torch.cat(grid_rows), (len(grid_rows), 513),
                                           minimum=1024, key_tile=64).to("cuda")
     assert csr_plan.starts.numel() == 0
@@ -194,6 +211,9 @@ def main():
                      heavy_placement='after-windows'),
              partial(sampled_csr_attention_hybrid, q, k, values, window, single_launch=True,
                      heavy_first_degree=128, heavy_placement='unknown'),
+             partial(sampled_csr_attention_hybrid, q, k, values, window, mixed_key_tile_limit=32),
+             partial(sampled_csr_attention_hybrid, q, k, values, window, single_launch=True,
+                     mixed_key_tile_limit=128),
              partial(sampled_csr_attention_hybrid, grid_q, long_k, long_v, grid_plan, out=invalid_out),
              partial(sampled_csr_attention_hybrid, grid_q, long_k, long_v, grid_plan,
                      out=alias, output_dtype=torch.bfloat16)]
@@ -210,7 +230,7 @@ def main():
             continue
         raise AssertionError("Incompatible attention input was accepted")
     print("56 pitched attention and Graph cases, 27 reordered grid cases, "
-          "6 output-buffer cases and 18 invalid input checks passed")
+          "4 mixed key tile limit cases, 6 output-buffer cases and 20 invalid input checks passed")
 
 
 if __name__ == "__main__":

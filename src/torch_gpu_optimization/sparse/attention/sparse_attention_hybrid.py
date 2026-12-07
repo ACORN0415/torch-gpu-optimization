@@ -316,10 +316,22 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
         )
 
 
+def _launch_attention_windows(q, k, v, out, plan, groups, qk_tile, peel_qk):
+    width = v.shape[1]
+    for size, count, first, key_base in groups:
+        _attention_window[(count,)](
+            q, k, v, plan.starts, plan.columns, plan.masks, out, q.shape[1], width,
+            max(16, triton.next_power_of_2(width)), size, first, key_base,
+            QK=qk_tile, Q_PITCH=q.stride(0), K_PITCH=k.stride(0), PEEL_QK=peel_qk,
+            V_PITCH=v.stride(0), num_warps=4,
+        )
+
+
 def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                                  single_launch=False, remainder_warps=2, output_dtype=torch.float32,
                                  qk_tile=32, peel_qk=False, remainder_schedule="auto",
-                                 heavy_first_degree=None, short_qk_tile=None, heavy_placement="front", out=None):
+                                 heavy_first_degree=None, short_qk_tile=None, heavy_placement="front", out=None,
+                                 mixed_key_tile_limit=None):
     """Run a window plan with finite BF16 features and FP32 accumulation.
 
     Store the final output directly in FP32 or BF16. Query, key and value
@@ -340,6 +352,9 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     may place those bands after the Tensor Core windows or interleave them
     at a power-of-two interval among other active CTAs. short_qk_tile sets
     the feature tile for non-streaming SIMT rows in an online launch.
+    With single_launch enabled, mixed_key_tile_limit can be 32 or 64 to keep
+    larger window groups in separate Tensor Core launches. All window groups
+    still use the original plan.
     """
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
@@ -351,6 +366,10 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         raise ValueError("Expected compatible CUDA BF16 query/key/value layouts and a matching window plan")
     if type(single_launch) is not bool or (single_launch and not fuse_remainder_fill):
         raise ValueError("Single-launch hybrid attention requires selective fill")
+    if mixed_key_tile_limit is not None and (
+        not single_launch or type(mixed_key_tile_limit) is not int or mixed_key_tile_limit not in (32, 64)
+    ):
+        raise ValueError("A mixed key tile limit requires single_launch and a tile of 32 or 64")
     auto_warps = type(remainder_warps) is str and remainder_warps == "auto"
     if not auto_warps and (type(remainder_warps) is not int or remainder_warps not in (2, 4)):
         raise ValueError("Expected two, four or auto remainder warps")
@@ -391,7 +410,13 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     if online:
         short_feature_tile = min(short_qk_tile or 16, feature_tile)
         feature_tile = min(16, feature_tile)
-    if single_launch and windows and (needs_remainder or len(plan.tile_groups) > 1):
+    mixed_groups = plan.tile_groups
+    mixed_windows = windows
+    if mixed_key_tile_limit is not None:
+        # The plan stores window groups in ascending key tile order.
+        mixed_groups = tuple(group for group in plan.tile_groups if group[0] <= mixed_key_tile_limit)
+        mixed_windows = sum(group[1] for group in mixed_groups)
+    if single_launch and mixed_windows and (needs_remainder or len(mixed_groups) > 1):
         padded_elements = online_edges * max(feature_tile, full_value_tile) if online else whole_elements
         if padded_elements <= 32768:
             if (auto_warps and online and qk_tile == short_feature_tile == 32
@@ -411,7 +436,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
             placement = heavy_placement if heavy_count else "front"
             interleave_shift = 0
             if placement == "interleave":
-                light_count = windows + heavy_start
+                light_count = mixed_windows + heavy_start
                 interleave_shift = (light_count // heavy_count + 1).bit_length() - 1
                 if not interleave_shift:
                     placement = "front"
@@ -419,18 +444,21 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
             zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
             result = torch.empty(shape, device=q.device, dtype=output_dtype) if out is None else out
             with torch.cuda.device(q.device):
-                _attention_window_mixed[(windows + grid + zero_tiles,)](
+                _attention_window_mixed[(mixed_windows + grid + zero_tiles,)](
                     q, k, v, plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining,
                     result, plan.buckets.row_ids, tuple(row_ends), tuple(grid_ends),
                     plan.empty_rows if zero_tiles else None, empty_count, grid,
-                    windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
-                    max(16, full_value_tile), plan.tile_groups, qk_tile, q.stride(0), k.stride(0), peel_qk,
+                    mixed_windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
+                    max(16, full_value_tile), mixed_groups, qk_tile, q.stride(0), k.stride(0), peel_qk,
                     online_edges, full_value_tile if online else 0, v.stride(0),
                     heavy_count, heavy_start if heavy_count else 0,
                     short_feature_tile if short_feature_tile != feature_tile else None,
                     placement, interleave_shift,
                     num_warps=warp_count,
                 )
+                if mixed_windows != windows:
+                    _launch_attention_windows(q, k, v, result, plan, plan.tile_groups[len(mixed_groups):],
+                                              qk_tile, peel_qk)
             return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
         # Rows reserved for the Tensor Core kernel are intentionally left unwritten.
@@ -449,11 +477,5 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         result = torch.zeros(shape, device=q.device, dtype=output_dtype) if out is None else out.zero_()
     if windows:
         with torch.cuda.device(q.device):
-            for size, count, first, key_base in plan.tile_groups:
-                _attention_window[(count,)](
-                    q, k, v, plan.starts, plan.columns, plan.masks, result, q.shape[1], width,
-                    max(16, triton.next_power_of_2(width)), size, first, key_base,
-                    QK=qk_tile, Q_PITCH=q.stride(0), K_PITCH=k.stride(0), PEEL_QK=peel_qk,
-                    V_PITCH=v.stride(0), num_warps=4,
-                )
+            _launch_attention_windows(q, k, v, result, plan, plan.tile_groups, qk_tile, peel_qk)
     return result

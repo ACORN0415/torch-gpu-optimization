@@ -24,6 +24,7 @@ from torch_gpu_optimization.sparse.weights.benchmarks.sparse_weight_residual_tun
 
 BASELINE = "csr-online"
 MODES = (BASELINE, "hybrid-mixed", "hybrid-split")
+KEY_MODES = ("mixed-up-to-64", "mixed-up-to-32", "cap-64", "cap-32")
 PROBE_CALLS = 4
 STEADY_CALLS = 32
 
@@ -38,7 +39,7 @@ def sample_graphs(graphs, calls, rounds, rng):
     return samples
 
 
-def benchmark(path, seed, profile, steady_only):
+def benchmark(path, seed, profile, steady_only, compare_key_tiles):
     offsets, columns, _, shape = load_matrix(path)
     cpu = make_attention_window_plan(offsets, columns, shape, minimum=128, key_tile=128,
                                      adaptive_keys=True, compact_keys=True)
@@ -51,12 +52,25 @@ def benchmark(path, seed, profile, steady_only):
     csr = partial(sampled_csr_attention, q, k, v, off, cols, buckets,
                   empty_rows=empty, num_warps=4, rows_per_cta=4, pack_degree=32, block_v=64,
                   online_edges=32, block_qk=16, short_qk_tile=32, out=out)
-    hybrid = partial(sampled_csr_attention_hybrid, q, k, v, plan,
+    hybrid = partial(sampled_csr_attention_hybrid, q, k, v, plan=plan,
                      remainder_schedule="online", remainder_warps=4, short_qk_tile=32, out=out)
     runs = {BASELINE: csr}
+    plans = {BASELINE: None}
     if cpu.covered_edges:
         runs.update({"hybrid-mixed": partial(hybrid, single_launch=True),
                      "hybrid-split": partial(hybrid, single_launch=False)})
+        plans.update({"hybrid-mixed": cpu, "hybrid-split": cpu})
+        if compare_key_tiles:
+            for cap in (64, 32):
+                limited = f"mixed-up-to-{cap}"
+                capped = f"cap-{cap}"
+                runs[limited] = partial(hybrid, single_launch=True, mixed_key_tile_limit=cap)
+                plans[limited] = cpu
+                cap_cpu = make_attention_window_plan(offsets, columns, shape, minimum=128, key_tile=cap,
+                                                     adaptive_keys=True, compact_keys=True)
+                if cap_cpu.covered_edges:
+                    runs[capped] = partial(hybrid, plan=cap_cpu.to("cuda", packed=True), single_launch=True)
+                    plans[capped] = cap_cpu
     if profile and profile not in runs:
         raise ValueError(f"{path.name} has no eligible Tensor Core windows for {profile}")
     top = offsets.diff().topk(min(shape[0], 8)).indices
@@ -116,7 +130,12 @@ def benchmark(path, seed, profile, steady_only):
                  max_residual_degree=cpu.buckets.max_degree, mode=name, chosen=chosen,
                  probe_wall_us=round(probe_us, 3), graph_us=round(median(steady[name]), 5),
                  probe_samples_us=" ".join(f"{value:.5f}" for value in probe[name]),
-                 graph_samples_us=" ".join(f"{value:.5f}" for value in steady[name]))
+                 graph_samples_us=" ".join(f"{value:.5f}" for value in steady[name]),
+                 **(dict(candidate_window_edges=plans[name].covered_edges if plans[name] else 0,
+                         candidate_tile_groups=" ".join(f"{tile}:{count}" for tile, count, _, _ in plans[name].tile_groups)
+                         if plans[name] else "",
+                         candidate_plan_bytes=plans[name].nbytes if plans[name] else 0)
+                    if compare_key_tiles else {}))
             for name in runs]
 
 
@@ -126,15 +145,19 @@ def main():
     parser.add_argument("--matrices", type=Path, nargs="+", required=True)
     parser.add_argument("--seeds", type=int, nargs="+", default=(57, 83, 109))
     parser.add_argument("--steady-only", action="store_true", help="Skip the short calibration probe")
+    parser.add_argument("--compare-key-tiles", action="store_true",
+                        help="Compare limits on mixed and prepared window key tiles")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--out", type=Path)
-    destination.add_argument("--profile", choices=MODES)
+    destination.add_argument("--profile", choices=MODES + KEY_MODES)
     args = parser.parse_args()
     if args.profile and (len(args.matrices) != 1 or len(args.seeds) != 1):
         parser.error("Profiling requires one matrix and one seed")
+    if args.profile in KEY_MODES and not args.compare_key_tiles:
+        parser.error("The selected profile requires --compare-key-tiles")
     torch.set_num_threads(2)
     rows = [row for path in args.matrices for seed in args.seeds
-            for row in benchmark(path, seed, args.profile, args.steady_only)]
+            for row in benchmark(path, seed, args.profile, args.steady_only, args.compare_key_tiles)]
     if args.out:
         with args.out.open("w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
