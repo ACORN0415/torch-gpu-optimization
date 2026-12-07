@@ -27,6 +27,10 @@ def summarize(path):
         best = times[fastest]
         choices = (("separate", first["chosen"], float(first["probe_wall_us"])),
                    ("combined", first["combined_chosen"], float(first["combined_probe_wall_us"])))
+        horizons = HORIZONS
+        if "eager_chosen" in first:
+            choices += (("eager", first["eager_chosen"], float(first["eager_probe_wall_us"])),)
+            horizons = (16, *HORIZONS)
         for probe, picked, overhead in choices:
             actual = times[picked]
             saving = original - actual
@@ -36,7 +40,7 @@ def summarize(path):
                        per_call_saving_pct=round(100 * saving / original, 3),
                        breakeven_calls=ceil(overhead / saving) if saving > 0 else "",
                        **{f"net_saving_{calls}_pct": round(100 * (saving - overhead / calls) / original, 3)
-                          for calls in HORIZONS})
+                          for calls in horizons})
 
 
 def main():
