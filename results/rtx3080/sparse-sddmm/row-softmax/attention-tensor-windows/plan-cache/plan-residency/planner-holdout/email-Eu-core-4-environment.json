@@ -1,0 +1,32 @@
+{
+  "matrix": "email-Eu-core.txt.gz",
+  "rows": 1005,
+  "columns": 1005,
+  "edges": 25571,
+  "phase": 4,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "profile": null,
+  "commit": "2a4bcd67e87149ee546be97cdc4c09b4d3733fd1",
+  "cache_miss_us": 4346.472007455304,
+  "plan_bytes": 109920,
+  "selected_edges": 441,
+  "qk_width": 33,
+  "value_width": 67,
+  "remainder_schedule": "online",
+  "short_qk_tile": 32,
+  "resident_setup": {
+    "resident-packed": {
+      "setup_us": 877.436003065668,
+      "allocated_bytes": 111104
+    },
+    "resident-packed-online": {
+      "setup_us": 526.7599917715415,
+      "allocated_bytes": 111104
+    },
+    "resident-auto": {
+      "setup_us": 1925.0350014772266,
+      "allocated_bytes": 110592
+    }
+  }
+}
