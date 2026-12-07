@@ -1,5 +1,8 @@
 """Triton CSR SpMM experiments with optional row segmentation."""
 
+from operator import index
+
+import numpy as np
 import torch
 import triton
 import triton.language as tl
@@ -129,19 +132,28 @@ def _csr_spmm(row_ptr, cols, values, dense, out, segments, row_order, width, N: 
 
 def make_segment_plan(offsets, size, *, long_rows_only=False):
     """Build static (row, first-entry) metadata from CPU CSR offsets."""
+    size = index(size)
     if (size < 1 or offsets.device.type != "cpu" or offsets.ndim != 1
             or offsets.dtype != torch.int32 or not offsets.numel()):
         raise ValueError("Expected one-dimensional CPU int32 offsets and a positive segment size")
-    bounds = offsets.tolist()
-    if bounds[0] != 0 or any(right < left for left, right in zip(bounds, bounds[1:])):
+    bounds = offsets.resolve_neg().numpy().astype(np.int64)
+    degrees = np.diff(bounds)
+    if bounds[0] != 0 or np.any(degrees < 0):
         raise ValueError("Expected nondecreasing CSR offsets starting at zero")
-    plan = []
-    for row, (left, right) in enumerate(zip(bounds, bounds[1:])):
-        if long_rows_only and right - left <= size:
-            plan.append((row, -1))
-        else:
-            plan.extend((row, start) for start in range(left, right, size))
-    return torch.tensor(plan, dtype=torch.int32).reshape(-1, 2)
+    # Clamping to the largest degree preserves the plan for arbitrarily large sizes.
+    stride = min(size, max(1, int(degrees.max(initial=0))))
+    counts = (degrees + stride - 1) // stride
+    if long_rows_only:
+        counts = np.maximum(counts, 1)
+    starts = np.cumsum(counts) - counts
+    rows = np.repeat(np.arange(degrees.size, dtype=np.int32), counts)
+    entries = bounds[rows] + (np.arange(rows.size) - starts[rows]) * stride
+    if long_rows_only:
+        entries[degrees[rows] <= stride] = -1
+    result = np.empty((rows.size, 2), dtype=np.int32)
+    result[:, 0] = rows
+    result[:, 1] = entries
+    return torch.from_numpy(result)
 
 
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
