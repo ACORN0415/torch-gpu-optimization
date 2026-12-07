@@ -1,0 +1,5 @@
+matrix,seed,method,max_degree,peak_extra_bytes,graph_us
+ca-AstroPh.txt.gz,2,separate,504,2010112,909.6
+ca-AstroPh.txt.gz,2,tile16,504,2010112,864.88
+ca-AstroPh.txt.gz,2,tile32,504,2010112,891.264
+ca-AstroPh.txt.gz,2,band,504,2010112,1328.384

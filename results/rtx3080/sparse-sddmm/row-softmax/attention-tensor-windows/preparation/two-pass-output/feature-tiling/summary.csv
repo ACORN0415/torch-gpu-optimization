@@ -1,0 +1,9 @@
+matrix,method,median_graph_us,paired_reduction_pct,median_peak_extra_bytes
+wiki-Vote,separate,220.352,0.0,415232
+wiki-Vote,tile16,272.864,-24.299,415232
+wiki-Vote,tile32,343.6,-55.626,415232
+wiki-Vote,band,448.272,-103.435,415232
+ca-AstroPh,separate,909.008,0.0,2010112
+ca-AstroPh,tile16,867.104,4.61,2010112
+ca-AstroPh,tile32,888.622,2.016,2010112
+ca-AstroPh,band,1322.416,-46.04,2010112

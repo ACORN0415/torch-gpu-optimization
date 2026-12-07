@@ -1,0 +1,5 @@
+matrix,seed,method,max_degree,peak_extra_bytes,graph_us
+wiki-Vote.txt.gz,2,separate,893,415232,220.352
+wiki-Vote.txt.gz,2,tile16,893,415232,272.864
+wiki-Vote.txt.gz,2,tile32,893,415232,343.6
+wiki-Vote.txt.gz,2,band,893,415232,448.272
