@@ -1,5 +1,6 @@
 """Tensor Core attention for compact CSR windows, with a SIMT remainder."""
 
+from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
@@ -337,6 +338,30 @@ def _launch_attention_windows(q, k, v, out, plan, groups, qk_tile, peel_qk, wind
         )
 
 
+@lru_cache(maxsize=128)
+def _mixed_grid_layout(bands, windows, limit, heavy_first_degree, heavy_placement):
+    # Launch geometry depends only on integer metadata, so the cache retains no tensors.
+    tiles, row_ends, grid_ends = [], [], []
+    grid = heavy_start = 0
+    for tile, begin, count in bands:
+        grid += triton.cdiv(count, 4 if tile <= limit else 1)
+        if heavy_first_degree is not None and tile < heavy_first_degree:
+            heavy_start = grid
+        tiles.append(tile)
+        row_ends.append(begin + count)
+        grid_ends.append(grid)
+    heavy_count = grid - heavy_start if heavy_first_degree is not None else 0
+    placement = heavy_placement if heavy_count else "front"
+    interleave_shift = 0
+    if placement == "interleave":
+        light_count = windows + heavy_start
+        interleave_shift = (light_count // heavy_count + 1).bit_length() - 1
+        if not interleave_shift:
+            placement = "front"
+    return (tuple(tiles), tuple(row_ends), tuple(grid_ends), grid,
+            heavy_count, heavy_start if heavy_count else 0, placement, interleave_shift)
+
+
 def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                                  single_launch=False, remainder_warps=2, output_dtype=torch.float32,
                                  qk_tile=32, peel_qk=False, remainder_schedule="auto",
@@ -438,35 +463,21 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     and torch.cuda.get_device_capability(q.device) == (8, 6)):
                 warp_count = 4
             limit = min(32, 32768 // (4 * max(short_feature_tile, value_tile)))
-            tiles, row_ends, grid_ends = [], [], []
-            grid = heavy_start = 0
-            for tile, begin, count in plan.buckets.bands:
-                grid += triton.cdiv(count, 4 if tile <= limit else 1)
-                if heavy_first_degree is not None and tile < heavy_first_degree:
-                    heavy_start = grid
-                tiles.append(tile)
-                row_ends.append(begin + count)
-                grid_ends.append(grid)
-            heavy_count = grid - heavy_start if heavy_first_degree is not None else 0
-            placement = heavy_placement if heavy_count else "front"
-            interleave_shift = 0
-            if placement == "interleave":
-                light_count = mixed_windows + heavy_start
-                interleave_shift = (light_count // heavy_count + 1).bit_length() - 1
-                if not interleave_shift:
-                    placement = "front"
+            tiles, row_ends, grid_ends, grid, heavy_count, heavy_start, placement, interleave_shift = _mixed_grid_layout(
+                plan.buckets.bands, mixed_windows, limit, heavy_first_degree, heavy_placement,
+            )
             empty_count = plan.empty_rows.numel()
             zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
             result = torch.empty(shape, device=q.device, dtype=output_dtype) if out is None else out
             with torch.cuda.device(q.device):
                 _attention_window_mixed[(mixed_windows + grid + zero_tiles,)](
                     q, k, v, plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining,
-                    result, plan.buckets.row_ids, tuple(row_ends), tuple(grid_ends),
+                    result, plan.buckets.row_ids, row_ends, grid_ends,
                     plan.empty_rows if zero_tiles else None, empty_count, grid,
-                    mixed_windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
+                    mixed_windows, tiles, limit, q.shape[1], feature_tile, width, value_tile,
                     window_value_tile, mixed_groups, qk_tile, q.stride(0), k.stride(0), peel_qk,
                     online_edges, full_value_tile if online else 0, v.stride(0),
-                    heavy_count, heavy_start if heavy_count else 0,
+                    heavy_count, heavy_start,
                     short_feature_tile if short_feature_tile != feature_tile else None,
                     placement, interleave_shift,
                     num_warps=warp_count,

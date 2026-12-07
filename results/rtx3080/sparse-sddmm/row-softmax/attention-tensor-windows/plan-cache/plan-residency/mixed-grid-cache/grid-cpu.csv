@@ -1,0 +1,9 @@
+matrix,schedule,bands,cached_us,uncached_us
+bcsstk14.tar.gz,mixed,4,0.09888,6.74173
+bcsstk14.tar.gz,interleave,4,0.10857,7.49754
+crystk01.tar.gz,mixed,3,0.09073,5.51197
+crystk01.tar.gz,interleave,3,0.08968,5.42003
+wiki-Vote.txt.gz,mixed,9,0.14867,15.57163
+wiki-Vote.txt.gz,interleave,9,0.14656,17.09336
+ca-AstroPh.txt.gz,mixed,8,0.21108,25.20179
+ca-AstroPh.txt.gz,interleave,8,0.21428,25.20218
