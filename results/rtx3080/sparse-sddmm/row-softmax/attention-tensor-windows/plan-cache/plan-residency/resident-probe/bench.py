@@ -38,7 +38,7 @@ def sample_graphs(graphs, calls, rounds, rng):
     return samples
 
 
-def benchmark(path, seed, profile):
+def benchmark(path, seed, profile, steady_only):
     offsets, columns, _, shape = load_matrix(path)
     cpu = make_attention_window_plan(offsets, columns, shape, minimum=128, key_tile=128,
                                      adaptive_keys=True, compact_keys=True)
@@ -83,7 +83,9 @@ def benchmark(path, seed, profile):
         return []
 
     setup_start = perf_counter()
-    if len(runs) > 1:
+    if steady_only:
+        probe, chosen, probe_us = {name: [] for name in runs}, "", 0.0
+    elif len(runs) > 1:
         probe_graphs = {name: capture(partial(repeat, run, PROBE_CALLS))[0] for name, run in runs.items()}
         probe = sample_graphs(probe_graphs, PROBE_CALLS, 3, random.Random(seed))
         chosen = min(probe, key=lambda name: median(probe[name]))
@@ -123,6 +125,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrices", type=Path, nargs="+", required=True)
     parser.add_argument("--seeds", type=int, nargs="+", default=(57, 83, 109))
+    parser.add_argument("--steady-only", action="store_true", help="Skip the short calibration probe")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--out", type=Path)
     destination.add_argument("--profile", choices=MODES)
@@ -130,7 +133,8 @@ def main():
     if args.profile and (len(args.matrices) != 1 or len(args.seeds) != 1):
         parser.error("Profiling requires one matrix and one seed")
     torch.set_num_threads(2)
-    rows = [row for path in args.matrices for seed in args.seeds for row in benchmark(path, seed, args.profile)]
+    rows = [row for path in args.matrices for seed in args.seeds
+            for row in benchmark(path, seed, args.profile, args.steady_only)]
     if args.out:
         with args.out.open("w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")

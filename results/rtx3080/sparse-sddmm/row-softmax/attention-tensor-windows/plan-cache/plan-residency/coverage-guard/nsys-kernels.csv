@@ -1,0 +1,6 @@
+key_pool,mode,kernel,launches,min_grid_x,max_grid_x,block_x,min_regs_per_thread,max_regs_per_thread,max_shared_bytes
+128,csr-online,_packed_attention,32,2048,2048,128,174,174,2048
+128,hybrid-mixed,_attention_window_mixed,32,1664,1664,128,226,226,40960
+128,hybrid-split,_attention_window,32,128,128,128,226,226,40960
+128,hybrid-split,_packed_attention,32,1536,1536,128,168,168,2048
+32,hybrid-mixed,_attention_window_mixed,32,1664,1664,128,168,168,10240
