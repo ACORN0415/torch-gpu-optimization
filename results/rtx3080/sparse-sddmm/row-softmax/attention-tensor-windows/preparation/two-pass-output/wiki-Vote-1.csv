@@ -1,0 +1,5 @@
+matrix,seed,dtype,method,max_degree,output_bytes,peak_extra_bytes,graph_reserved_bytes,graph_us
+wiki-Vote.txt.gz,1,torch.float32,copy,893,2223864,2639360,23068672,254.784
+wiki-Vote.txt.gz,1,torch.float32,direct,893,2223864,830464,2097152,248.512
+wiki-Vote.txt.gz,1,torch.bfloat16,copy,893,1111932,1527296,23068672,222.656
+wiki-Vote.txt.gz,1,torch.bfloat16,direct,893,1111932,830464,2097152,219.152

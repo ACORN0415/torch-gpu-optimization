@@ -513,8 +513,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     and places their FP32 softmax statistics after the vectors.
     V may be FP32 or BF16. Weighted sums accumulate in FP32 and store in
     output_dtype, which can be FP32 or BF16. A supplied out must be contiguous
-    and must not share storage with the inputs or plan. The two-pass fallback
-    still allocates its intermediate result before copying into out.
+    and must not share storage with the inputs or plan.
     This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True, allow_pitched=True)
@@ -601,8 +600,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                      else degree_tile * max(feature_tile, value_tile))
     if tile_elements > 32768:
         probabilities = sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, single_launch=True)
-        result = csr_spmm(offsets, cols, probabilities, values, output_dtype=output_dtype)
-        return result if out is None else out.copy_(result)
+        return csr_spmm(offsets, cols, probabilities, values, output_dtype=output_dtype, out=out)
     separate_fill = empty_rows is None and active_count != a.shape[0]
     if out is None:
         allocate = torch.zeros if separate_fill else torch.empty
