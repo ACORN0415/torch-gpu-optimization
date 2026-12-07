@@ -1,0 +1,9 @@
+fixture,mode,kernel,launches,grid_x,block_x,regs_per_thread,shared_bytes,median_kernel_us
+bcsstk14,csr-online-w4,_packed_attention,32,1412,128,255,2048,54.8365
+bcsstk14,hybrid-mixed-w4,_attention_window_mixed,32,200,128,255,40960,14.369
+bcsstk14,mixed-up-to-64-w2,_attention_window_mixed,32,100,64,255,20480,28.0795
+bcsstk14,mixed-up-to-64-w2,_attention_window,32,100,128,226,40960,10.4
+crystk01,csr-online-w4,_packed_attention,32,4857,128,255,2048,200.224
+crystk01,hybrid-mixed-w4,_attention_window_mixed,32,4421,128,255,40960,188.393
+crystk01,mixed-up-to-64-w2,_packed_attention,32,4391,64,255,1024,163.019
+crystk01,mixed-up-to-64-w2,_attention_window,32,30,128,226,40960,8.2235
