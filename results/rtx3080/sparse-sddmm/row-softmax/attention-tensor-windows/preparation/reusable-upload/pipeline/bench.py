@@ -22,9 +22,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrices", type=Path, nargs=2, required=True)
     parser.add_argument("--phase", type=int, default=1)
+    parser.add_argument("--compare-bound", action="store_true",
+                        help="Include paths that retain the CUDA plan views between uploads")
     output = parser.add_mutually_exclusive_group(required=True)
     output.add_argument("--out", type=Path)
-    output.add_argument("--profile", choices=("serial", "overlap"))
+    output.add_argument("--profile", choices=("serial", "overlap", "bound-serial", "bound-overlap"))
     output.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
     torch.set_num_threads(2)
@@ -48,14 +50,19 @@ def main():
     ready = [torch.cuda.Event() for _ in snapshots]
     consumed = [torch.cuda.Event() for _ in snapshots]
     copy_stream.wait_stream(compute)
+    bound = [snapshot.bind(buffer) for snapshot, buffer in zip(snapshots, buffers, strict=True)]
 
     def calculate(index, plan):
         return sampled_csr_attention_hybrid(*features[index], plan, **options)
 
-    def upload(index):
+    def upload(index, reuse_views=False):
+        if reuse_views:
+            return bound[index].upload(non_blocking=True)
         return snapshots[index].to("cuda", out=buffers[index], non_blocking=True)
 
-    def run(count, *, overlap, verify=False):
+    def run(count, method, *, verify=False):
+        overlap = method.endswith("overlap")
+        reuse_views = method.startswith("bound-")
         used = set()
         results = []
         for index in islice(cycle(range(len(snapshots))), count):
@@ -63,11 +70,11 @@ def main():
                 with torch.cuda.stream(copy_stream):
                     if index in used:
                         copy_stream.wait_event(consumed[index])
-                    plan = upload(index)
+                    plan = upload(index, reuse_views)
                     copy_stream.record_event(ready[index])
                 compute.wait_event(ready[index])
             else:
-                plan = upload(index)
+                plan = upload(index, reuse_views)
             result = calculate(index, plan)
             if overlap:
                 compute.record_event(consumed[index])
@@ -88,13 +95,17 @@ def main():
             continue
         raise AssertionError("Accepted a wrong-sized or misaligned upload buffer")
     assert upload(0).starts.data_ptr() == buffers[0].data_ptr()
-    for overlap in (False, True):
-        run(6, overlap=overlap, verify=True)
+    assert upload(0, True) is bound[0].plan
+    methods = ["serial", "overlap"]
+    if args.compare_bound or (args.profile and args.profile.startswith("bound-")):
+        methods.extend(("bound-serial", "bound-overlap"))
+    for method in methods:
+        run(6, method, verify=True)
     for index, (q, _, _) in enumerate(features):
         q.neg_()
         references[index] = calculate(index, snapshots[index].to("cuda"))
-    for overlap in (False, True):
-        run(6, overlap=overlap, verify=True)
+    for method in methods:
+        run(6, method, verify=True)
     torch.cuda.synchronize()
 
     if args.check_only:
@@ -104,7 +115,7 @@ def main():
     if args.profile:
         torch.cuda.profiler.start()
         try:
-            run(64, overlap=args.profile == "overlap")
+            run(64, args.profile)
             torch.cuda.synchronize()
         finally:
             torch.cuda.profiler.stop()
@@ -116,21 +127,21 @@ def main():
         writer.writerow(("phase", "calls", "method", "median_batch_us", "peak_extra_bytes", "upload_buffer_bytes"))
         buffer_bytes = sum(buffer.nbytes for buffer in buffers)
         for count in (2, 16, 64):
-            timings = {False: [], True: []}
-            peaks = {False: [], True: []}
+            timings = {method: [] for method in methods}
+            peaks = {method: [] for method in methods}
             for _ in range(9):
-                for overlap in rng.sample([False, True], 2):
+                for method in rng.sample(methods, len(methods)):
                     torch.cuda.synchronize()
                     prior = torch.cuda.memory_allocated()
                     torch.cuda.reset_peak_memory_stats()
                     start = perf_counter()
-                    run(count, overlap=overlap)
+                    run(count, method)
                     torch.cuda.synchronize()
-                    timings[overlap].append((perf_counter() - start) * 1e6)
-                    peaks[overlap].append(torch.cuda.max_memory_allocated() - prior)
-            for overlap in timings:
-                writer.writerow((args.phase, count, "overlap" if overlap else "serial",
-                                 round(median(timings[overlap]), 3), max(peaks[overlap]), buffer_bytes))
+                    timings[method].append((perf_counter() - start) * 1e6)
+                    peaks[method].append(torch.cuda.max_memory_allocated() - prior)
+            for method in timings:
+                writer.writerow((args.phase, count, method, round(median(timings[method]), 3),
+                                 max(peaks[method]), buffer_bytes))
 
 
 if __name__ == "__main__":

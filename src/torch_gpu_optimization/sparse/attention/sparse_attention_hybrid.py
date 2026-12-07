@@ -100,10 +100,27 @@ class PackedAttentionWindowUpload(NamedTuple):
         else:
             if device.index is None:
                 device = torch.device("cuda", torch.cuda.current_device())
-            if (out.device != device or out.dtype != torch.uint8 or out.shape != self.storage.shape
-                    or not out.is_contiguous() or out.data_ptr() % 128):
+            if out.device != device:
                 raise ValueError("Expected an aligned CUDA byte buffer with the packed snapshot shape")
+            self._check_buffer(out)
             uploaded = out.copy_(self.storage, non_blocking=non_blocking)
+        return self._plan_from_buffer(uploaded)
+
+    def bind(self, out):
+        """Build the device plan views once for repeated uploads to out.
+
+        Call upload before reading the plan. With multiple streams, order each
+        upload after prior consumers and each consumer after its upload.
+        """
+        self._check_buffer(out)
+        return BoundAttentionWindowUpload(self.storage, out, self._plan_from_buffer(out))
+
+    def _check_buffer(self, out):
+        if (not out.is_cuda or out.dtype != torch.uint8 or out.shape != self.storage.shape
+                or not out.is_contiguous() or out.data_ptr() % 128):
+            raise ValueError("Expected an aligned CUDA byte buffer with the packed snapshot shape")
+
+    def _plan_from_buffer(self, uploaded):
         starts, columns, masks, offsets, remaining, row_ids, empty_rows = (
             uploaded.narrow(0, start, size).view(dtype).reshape(shape)
             for start, size, dtype, shape in self.layout
@@ -112,6 +129,19 @@ class PackedAttentionWindowUpload(NamedTuple):
             self.shape, self.covered_edges, self.tile_groups, starts, columns, masks,
             offsets, remaining, RowBuckets(*self.bucket_counts, row_ids, self.bands), empty_rows,
         )
+
+
+class BoundAttentionWindowUpload(NamedTuple):
+    """A CPU payload and prebuilt views of its reusable CUDA destination."""
+
+    source: torch.Tensor
+    destination: torch.Tensor
+    plan: AttentionWindowPlan
+
+    def upload(self, *, non_blocking=False):
+        """Refresh the contents of the existing plan on the current stream."""
+        self.destination.copy_(self.source, non_blocking=non_blocking)
+        return self.plan
 
 
 def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile=32, adaptive_keys=False, compact_keys=False):
