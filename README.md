@@ -2,7 +2,17 @@
 
 [한국어](README.ko.md) · [Development progress](PROGRESS.md)
 
-GPU kernel experiments and reproducible benchmarks for PyTorch and Triton. Current experiments cover fixed-size histograms, grouped matrix multiplication, and fused token gathering.
+GPU kernel experiments and reproducible benchmarks for PyTorch and Triton. The project covers GPU scheduling, sparse linear algebra and CSR attention, and MoE inference with fused and quantized kernels.
+
+## Start here
+
+| Area | Implemented paths and measured scope |
+| --- | --- |
+| GPU scheduling | Grouped GEMM with GPU-side boundaries, fused token gathers, and Split-K comparisons. Scheduling choices depend on shape. [Grouped GEMM experiments](results/rtx3080/grouped-gemm-schedule/README.md) · [RTX 4090 Split-K](results/rtx4090/splitk-attention-followup/README.md) |
+| Sparse computing | CSR SpMM and SDDMM, sparse attention with Tensor Core windows and a CSR remainder, and packed QKV. Mixed scheduling, value tiling, and placement are selectable experiments. [Sparse matrix experiments](#sparse-matrix-experiments) · [RTX 4090 CSR attention](results/rtx4090/csr-attention-followup/README.md) |
+| AI inference | Fused MoE expert paths, INT8 and INT4 prototypes, and Granite decode experiments. The expert-forward comparison shows lower temporary allocation, with speed depending on token count and routing. [RTX 3080 vLLM comparison](#vllm-comparison-on-rtx-3080) · [RTX 4090 Granite decode](results/rtx4090/granite-decode/README.md) |
+
+The Python and Triton prototypes use an installed PyTorch environment. Native CUDA comparators have separate build instructions. Most kernel experiments cover forward execution, and experimental paths are generally opt-in. [RTX 4090 runtime reports](results/rtx4090/README.md) · [Development progress and validation gaps](PROGRESS.md)
 
 
 ## Repository layout

@@ -2,7 +2,7 @@
 
 [English](PROGRESS.md)
 
-아래 실측은 RTX 3080에서 진행했습니다. 각 단계의 원본 측정 파일을 연결했고, 벤치마크를 실행하면 완료된 조건이 차례로 터미널에 표시됩니다.
+아래 개발 단계의 실측은 RTX 3080에서 진행했습니다. RTX 4090에서는 히스토그램, 그룹 GEMM, MoE, 선형 및 희소 연산 일부를 추가로 측정했습니다. GPU와 측정 범위는 각 보고서에 기록했습니다. [RTX 4090 실측 보고서](results/rtx4090/README.md)
 
 | 상태 | 개발 단계 | 확인한 내용 |
 |---|---|---|
@@ -15,7 +15,9 @@
 ## 남은 검증
 
 - [x] 라우팅, SwiGLU, 가중치, 데이터 타입, 출력 합산을 맞춰 vLLM과 비교. [RTX 3080 결과](results/rtx3080/moe-vllm.csv)
-- [ ] 다른 GPU 아키텍처에서 동일한 입력으로 측정
+- [x] 동일 타일의 SwiGLU 융합 등 일부 전문가 연산을 RTX 4090에서 재측정. [RTX 4090 MoE 결과](results/rtx4090/README.md#moe-forward-and-routing)
+- [ ] 추가 GPU에서 튜닝된 vLLM과 조건을 맞춰 비교하고, 더 많은 모델에서 전체 서빙 성능을 측정.
+- [ ] 서버급 Hopper·Blackwell에서 실측. [오프라인 컴파일 결과](results/offline/histogram/compile-targets.csv)
 - [x] 두 행렬곱의 타일을 별도로 탐색하고 미사용 입력 크기에서 검증. 선택한 조합은 입력 전체에 일반화되지 않았습니다. [검증 결과](results/rtx3080/moe-tile-validation.csv)
 
 ## 벤치마크 진행을 실시간으로 보기
