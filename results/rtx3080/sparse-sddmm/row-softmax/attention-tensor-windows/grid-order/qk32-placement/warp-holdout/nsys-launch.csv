@@ -1,0 +1,3 @@
+capture,gridX,gridY,gridZ,blockX,blockY,blockZ,registersPerThread,staticSharedMemory,dynamicSharedMemory,localMemoryPerThread,calls,median_us
+wiki-v67-2w,2142,1,1,64,1,1,255,0,40960,0,128,272.163
+wiki-v67-4w,2142,1,1,128,1,1,255,0,40960,0,128,150.773
