@@ -1,0 +1,5 @@
+matrix,seed,method,max_degree,peak_extra_bytes,graph_us,partition_prep_us,segment_bytes
+wiki-Vote.txt.gz,3,separate,893,415232,219.792,0,0
+wiki-Vote.txt.gz,3,segmented,893,415232,206.782,6826.688,87760
+wiki-Vote.txt.gz,3,split128,893,415232,231.968,6582.026,18800
+wiki-Vote.txt.gz,3,split256,893,415232,315.696,6559.754,7928
