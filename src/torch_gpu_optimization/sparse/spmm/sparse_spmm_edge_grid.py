@@ -112,7 +112,7 @@ def _join_segments(left_row, left_sum, right_row, right_sum):
 @triton.jit
 def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense, out,
                    tile, feature, lane, nnz, WIDTH: tl.constexpr, BLOCK: tl.constexpr, ORDERED: tl.constexpr,
-                   HAS_LIMITS: tl.constexpr):
+                   HAS_LIMITS: tl.constexpr, FEATURE_TILE: tl.constexpr):
     begin = tile.to(tl.int64) * BLOCK
     edge = begin + lane
     valid = edge < nnz
@@ -124,8 +124,14 @@ def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense
     following = tl.load(ordinals + edge + 1, edge + 1 < nnz, 0).to(tl.int32)
     column = tl.load(columns + edge, valid, 0).to(tl.int64)
     sparse = tl.load(values + edge, valid, 0).to(tl.float32)
-    feature_value = tl.load(dense + column * WIDTH + feature, valid, 0).to(tl.float32)
-    _, partial = tl.associative_scan((run, sparse * feature_value), 0, _join_segments)
+    if FEATURE_TILE == 1:
+        feature_value = tl.load(dense + column * WIDTH + feature, valid, 0).to(tl.float32)
+        _, partial = tl.associative_scan((run, sparse * feature_value), 0, _join_segments)
+    else:
+        feature_value = tl.load(dense + column[:, None] * WIDTH + feature[None, :],
+                                valid[:, None] & (feature[None, :] < WIDTH), 0).to(tl.float32)
+        tag = tl.broadcast_to(run[:, None], (BLOCK, FEATURE_TILE))
+        _, partial = tl.associative_scan((tag, sparse[:, None] * feature_value), 0, _join_segments)
     last = valid & ((lane == BLOCK - 1) | (edge + 1 == nnz) | (following != run))
     row_base = tl.load(chunk_starts + chunk_start)
     row = tl.load(rows + row_base + run, last, 0).to(tl.int64)
@@ -134,43 +140,62 @@ def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense
             start = tl.load(offsets + row, last, 0)
             stop = tl.load(offsets + row + 1, last, 0)
             last = last & (start >= begin) & (stop <= begin + BLOCK)
-        tl.store(out + row * WIDTH + feature, partial, last)
+        if FEATURE_TILE == 1:
+            tl.store(out + row * WIDTH + feature, partial, last)
+        else:
+            tl.store(out + row[:, None] * WIDTH + feature[None, :], partial,
+                     last[:, None] & (feature[None, :] < WIDTH))
     else:
+        tl.static_assert(FEATURE_TILE == 1)
         tl.atomic_add(out + row * WIDTH + feature, partial, last, sem="relaxed")
 
 
 @triton.jit
 def _complete_split_row(offsets, columns, values, dense, out, split_rows, index, feature, lane,
-                        WIDTH: tl.constexpr, BLOCK: tl.constexpr):
+                        WIDTH: tl.constexpr, BLOCK: tl.constexpr, FEATURE_TILE: tl.constexpr):
     row = tl.load(split_rows + index).to(tl.int64)
     start = tl.load(offsets + row).to(tl.int64)
     stop = tl.load(offsets + row + 1).to(tl.int64)
-    accumulator = tl.full((BLOCK,), 0.0, tl.float32)
+    if FEATURE_TILE == 1:
+        accumulator = tl.full((BLOCK,), 0.0, tl.float32)
+    else:
+        accumulator = tl.full((BLOCK, FEATURE_TILE), 0.0, tl.float32)
     for entry in range(start, stop, BLOCK):
         edge = entry + lane
         valid = edge < stop
         column = tl.load(columns + edge, valid, 0).to(tl.int64)
         sparse = tl.load(values + edge, valid, 0).to(tl.float32)
-        feature_value = tl.load(dense + column * WIDTH + feature, valid, 0).to(tl.float32)
-        accumulator += sparse * feature_value
-    tl.store(out + row * WIDTH + feature, tl.sum(accumulator, 0))
+        if FEATURE_TILE == 1:
+            feature_value = tl.load(dense + column * WIDTH + feature, valid, 0).to(tl.float32)
+            accumulator += sparse * feature_value
+        else:
+            feature_value = tl.load(dense + column[:, None] * WIDTH + feature[None, :],
+                                    valid[:, None] & (feature[None, :] < WIDTH), 0).to(tl.float32)
+            accumulator += sparse[:, None] * feature_value
+    if FEATURE_TILE == 1:
+        tl.store(out + row * WIDTH + feature, tl.sum(accumulator, 0))
+    else:
+        tl.store(out + row * WIDTH + feature, tl.sum(accumulator, 0), feature < WIDTH)
 
 
 @triton.jit
 def _compact_spmm(ordinals, rows, chunk_starts, split_rows, empty_rows, offsets, columns, values,
                   dense, out, nnz, edge_tiles, split_count, empty_count,
                   WIDTH: tl.constexpr, BLOCK: tl.constexpr, ORDERED: tl.constexpr,
-                  EMPTY_BITMAP: tl.constexpr, HAS_LIMITS: tl.constexpr):
+                  EMPTY_BITMAP: tl.constexpr, HAS_LIMITS: tl.constexpr, FEATURE_TILE: tl.constexpr):
     tile = tl.program_id(0)
-    feature = tl.program_id(1)
+    if FEATURE_TILE == 1:
+        feature = tl.program_id(1)
+    else:
+        feature = tl.program_id(1) * FEATURE_TILE + tl.arange(0, FEATURE_TILE)
     lane = tl.arange(0, BLOCK)
     if ORDERED:
         if tile < edge_tiles:
             _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense, out,
-                           tile, feature, lane, nnz, WIDTH, BLOCK, True, HAS_LIMITS)
+                           tile, feature, lane, nnz, WIDTH, BLOCK, True, HAS_LIMITS, FEATURE_TILE)
         elif tile < edge_tiles + split_count:
             _complete_split_row(offsets, columns, values, dense, out, split_rows, tile - edge_tiles,
-                                feature, lane, WIDTH, BLOCK)
+                                feature, lane, WIDTH, BLOCK, FEATURE_TILE)
         else:
             empty_tile = (tile - edge_tiles - split_count).to(tl.int64)
             if EMPTY_BITMAP:
@@ -183,13 +208,17 @@ def _compact_spmm(ordinals, rows, chunk_starts, split_rows, empty_rows, offsets,
                 index = empty_tile * BLOCK + lane
                 valid = index < empty_count
                 row = tl.load(empty_rows + index, valid, 0).to(tl.int64)
-            tl.store(out + row * WIDTH + feature, 0.0, valid)
+            if FEATURE_TILE == 1:
+                tl.store(out + row * WIDTH + feature, 0.0, valid)
+            else:
+                tl.store(out + row[:, None] * WIDTH + feature[None, :], 0.0,
+                         valid[:, None] & (feature[None, :] < WIDTH))
     else:
         _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense, out,
-                       tile, feature, lane, nnz, WIDTH, BLOCK, False, HAS_LIMITS)
+                       tile, feature, lane, nnz, WIDTH, BLOCK, False, HAS_LIMITS, FEATURE_TILE)
 
 
-def _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, *, ordered):
+def _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, *, ordered, feature_tile=1):
     edge_tiles = plan.chunk_starts.shape[0]
     split_count = plan.split_rows.numel()
     bitmap = plan.empty_rows.ndim == 2
@@ -203,19 +232,21 @@ def _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, *, ordere
         out.zero_()
     if tiles and width:
         with torch.cuda.device(dense.device):
-            _compact_spmm[(tiles, width)](*plan[:5], offsets, columns, values, dense, out, columns.numel(),
-                                          edge_tiles, split_count, empty_count, width, block, ordered,
-                                          ordered and bitmap, plan.chunk_starts.ndim == 2, num_warps=4)
+            _compact_spmm[(tiles, triton.cdiv(width, feature_tile))](
+                *plan[:5], offsets, columns, values, dense, out, columns.numel(), edge_tiles, split_count, empty_count,
+                width, block, ordered, ordered and bitmap, plan.chunk_starts.ndim == 2, feature_tile, num_warps=4,
+            )
     return out
 
 
-def edge_grid_csr_spmm(offsets, columns, values, dense, plan, *, out=None):
+def edge_grid_csr_spmm(offsets, columns, values, dense, plan, *, out=None, feature_tile=1):
     """Multiply a fixed CSR mask by one to four contiguous dense features.
 
     Use a plan built from the same offsets and moved to the input device.
     The offsets must stay fixed. Values, columns and dense features can change
     in their existing buffers between CUDA Graph replays. Each row is written
     exactly once with deterministic FP32 accumulation.
+    Use feature_tile=2 or 4 to process multiple features in each CTA.
     """
     floating = (torch.float16, torch.bfloat16, torch.float32)
     inputs = offsets, columns, values, dense
@@ -227,6 +258,10 @@ def edge_grid_csr_spmm(offsets, columns, values, dense, plan, *, out=None):
                                        or t.is_neg() or t.requires_grad for t in inputs)):
         raise ValueError("Expected contiguous CUDA CSR tensors and one to four dense features")
     rows, width = offsets.numel() - 1, dense.shape[1]
+    if type(feature_tile) is not int or feature_tile not in (1, 2, 4):
+        raise ValueError("Expected a feature tile of 1, 2 or 4")
+    if feature_tile > width:
+        feature_tile = triton.next_power_of_2(width)
     if (not isinstance(plan, EdgeGridRows) or plan.row_count != rows or plan.block not in (128, 256)
             or plan.ordinals.numel() != columns.numel()
             or not (plan.chunk_starts.ndim == 1
@@ -245,4 +280,4 @@ def edge_grid_csr_spmm(offsets, columns, values, dense, plan, *, out=None):
           or out.dtype != torch.float32 or not out.is_contiguous() or out.is_neg() or out.requires_grad
           or any(_storage_alias(out, t) for t in (*inputs, *plan[:5]))):
         raise ValueError("Expected a contiguous non-aliasing FP32 output")
-    return _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, ordered=True)
+    return _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, ordered=True, feature_tile=feature_tile)

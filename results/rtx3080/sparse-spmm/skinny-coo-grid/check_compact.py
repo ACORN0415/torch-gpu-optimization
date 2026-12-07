@@ -18,7 +18,7 @@ def check_mutating_graph_inputs():
     columns = torch.tensor([0, 2, 1], device="cuda", dtype=torch.int32)
     values = torch.tensor([1.0, 5.0, 7.0], device="cuda")
     dense = torch.arange(12, device="cuda", dtype=torch.float32).reshape(4, 3)
-    graph, output = capture(lambda: edge_grid_csr_spmm(gpu_offsets, columns, values, dense, plan))
+    graph, output = capture(lambda: edge_grid_csr_spmm(gpu_offsets, columns, values, dense, plan, feature_tile=4))
     columns.add_(1)
     values.neg_()
     dense.mul_(0.5)
@@ -42,8 +42,8 @@ def main():
     }
     generator = torch.Generator(device="cuda").manual_seed(249)
     tests = 0
-    cases_and_options = product(cases.items(), (1, 3, 4), (128, 256), (False, True), (False, True))
-    for (label, degrees), width, block, compress, skip_split_edges in cases_and_options:
+    cases_and_options = product(cases.items(), (1, 3, 4), (128, 256), (False, True), (False, True), (1, 4))
+    for (label, degrees), width, block, compress, skip_split_edges, feature_tile in cases_and_options:
         counts = torch.tensor([0, *degrees], dtype=torch.int32)
         offsets = counts.cumsum(dim=0, dtype=torch.int32)
         nnz = int(offsets[-1])
@@ -58,16 +58,17 @@ def main():
                                            "sum", lengths=degree_tensor)
         out = torch.empty_like(expected, dtype=torch.float32)
         gpu_offsets = offsets.cuda()
-        _launch_edge_grid_spmm(plan, gpu_offsets, cols, values, dense, out, ordered=False)
-        torch.testing.assert_close(out.double(), expected, atol=3e-5, rtol=3e-5, msg=label)
+        if feature_tile == 1:
+            _launch_edge_grid_spmm(plan, gpu_offsets, cols, values, dense, out, ordered=False)
+            torch.testing.assert_close(out.double(), expected, atol=3e-5, rtol=3e-5, msg=label)
         torch.use_deterministic_algorithms(True)
         try:
             out.fill_(float("nan"))
-            edge_grid_csr_spmm(gpu_offsets, cols, values, dense, plan, out=out)
+            edge_grid_csr_spmm(gpu_offsets, cols, values, dense, plan, out=out, feature_tile=feature_tile)
             torch.testing.assert_close(out.double(), expected, atol=3e-5, rtol=3e-5, msg=label)
             previous = out.clone()
             out.fill_(float("nan"))
-            edge_grid_csr_spmm(gpu_offsets, cols, values, dense, plan, out=out)
+            edge_grid_csr_spmm(gpu_offsets, cols, values, dense, plan, out=out, feature_tile=feature_tile)
             torch.testing.assert_close(out, previous, atol=0, rtol=0, msg=label)
         finally:
             torch.use_deterministic_algorithms(False)

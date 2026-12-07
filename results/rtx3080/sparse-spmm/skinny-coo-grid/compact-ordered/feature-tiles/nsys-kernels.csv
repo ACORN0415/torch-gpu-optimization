@@ -1,0 +1,3 @@
+matrix,width,method,kernel,grid_x,grid_y,threads,registers,shared_bytes,launches,median_us
+wiki-Vote,4,col128,_compact_spmm,1516,4,128,37,32,32,11.968
+wiki-Vote,4,fused128,_compact_spmm,1516,1,128,44,128,32,6.7835
