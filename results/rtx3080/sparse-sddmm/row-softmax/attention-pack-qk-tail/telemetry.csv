@@ -1,0 +1,7 @@
+phase,timestamp,pstate,utilization.gpu [%],power.draw [W],clocks.current.graphics [MHz]
+qk-33-start,2026/12/07 04:49:14.453,P8,0,23.56,210
+qk-33-end,2026/12/07 04:49:59.690,P0,0,171.28,1950
+start,2026/12/07 04:53:23.020, P5, 32 %, 26.76 W, 555 MHz
+qk-47-end,2026/12/07 04:54:05.624, P0, 11 %, 142.23 W, 1950 MHz
+qk-64-end,2026/12/07 04:54:37.532, P0, 11 %, 150.64 W, 1935 MHz
+profile-end,2026/12/07 04:54:48.428, P0, 12 %, 90.73 W, 1710 MHz

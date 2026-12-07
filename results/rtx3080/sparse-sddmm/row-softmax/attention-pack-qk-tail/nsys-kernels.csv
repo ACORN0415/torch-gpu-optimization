@@ -1,0 +1,3 @@
+matrix,q_width,schedule,seed,mode,kernel,launches,ctas,threads,registers,shared_bytes,median_kernel_us
+ca-GrQc,33,online,57,full,_packed_attention,128,4115,128,155,256,54.305499999999995
+ca-GrQc,33,online,57,narrow,_packed_attention,128,4115,128,155,256,53.793

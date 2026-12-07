@@ -49,6 +49,8 @@ python -m torch_gpu_optimization.sparse.attention.benchmarks.sparse_row_softmax_
 
 [QK feature chunks for large-degree CSR attention](attention-qk-chunks/)
 
+[Narrow final QK tile for packed short rows](attention-pack-qk-tail/)
+
 [Online softmax for high-degree attention rows](attention-online/)
 
 [Parallel edge tiles and softmax merge](attention-parallel/)

@@ -1,0 +1,39 @@
+diff --git a/src/torch_gpu_optimization/sparse/attention/sparse_row_softmax.py b/src/torch_gpu_optimization/sparse/attention/sparse_row_softmax.py
+index b9e8c55..29994fc 100644
+--- a/src/torch_gpu_optimization/sparse/attention/sparse_row_softmax.py
++++ b/src/torch_gpu_optimization/sparse/attention/sparse_row_softmax.py
+@@ -100,0 +101,15 @@ def _dispatch_active(a, b, offsets, cols, out, row_ids, ends, TILES: tl.constexp
++@triton.jit
++def _packed_qk_block(a, b, row, col, present, valid, first_feature,
++                     K: tl.constexpr, F: tl.constexpr, MASK_FEATURES: tl.constexpr,
++                     A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
++    feature = first_feature + tl.arange(0, F)
++    q_mask = present[:, None]
++    k_mask = valid[:, :, None]
++    if MASK_FEATURES:
++        q_mask = q_mask & (feature[None, :] < K)
++        k_mask = k_mask & (feature[None, None, :] < K)
++    q = tl.load(a + row[:, None] * A_PITCH + feature[None, :], q_mask, 0).to(tl.float32)
++    k = tl.load(b + col[:, :, None] * B_PITCH + feature[None, None, :], k_mask, 0).to(tl.float32)
++    return tl.sum(q[:, None, :] * k, axis=2)
++
++
+@@ -115,7 +130,11 @@ def _write_packed_rows(a, b, v, offsets, cols, out, row_ids, index, stop_index,
+-    for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
+-        feature = block * F + tl.arange(0, F)
+-        q = tl.load(a + row[:, None] * A_PITCH + feature[None, :],
+-                    present[:, None] & (feature[None, :] < K), 0).to(tl.float32)
+-        k = tl.load(b + col[:, :, None] * B_PITCH + feature[None, None, :],
+-                    valid[:, :, None] & (feature[None, None, :] < K), 0).to(tl.float32)
+-        score += tl.sum(q[:, None, :] * k, axis=2)
++    tail: tl.constexpr = K % F
++    if K > F and tail > 0 and tail <= F // 2:
++        for block in tl.range(K // F, loop_unroll_factor=1):
++            score += _packed_qk_block(a, b, row, col, present, valid, block * F,
++                                      K, F, False, A_PITCH, B_PITCH)
++        score += _packed_qk_block(a, b, row, col, present, valid, K - tail,
++                                  K, triton.next_power_of_2(tail), True, A_PITCH, B_PITCH)
++    else:
++        for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
++            score += _packed_qk_block(a, b, row, col, present, valid, block * F,
++                                      K, F, True, A_PITCH, B_PITCH)
