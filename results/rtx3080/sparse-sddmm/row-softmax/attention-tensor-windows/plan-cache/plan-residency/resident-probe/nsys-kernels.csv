@@ -1,0 +1,5 @@
+matrix,mode,kernel,launches,min_grid_x,max_grid_x,min_block_x,max_block_x
+bcsstk16,csr-online,_packed_attention,32,4658,4658,128,128
+bcsstk16,hybrid-mixed,_attention_window_mixed,32,3122,3122,128,128
+bcsstk16,hybrid-split,_attention_window,64,1,116,128,128
+bcsstk16,hybrid-split,_packed_attention,32,3005,3005,128,128
