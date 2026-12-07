@@ -1,0 +1,3 @@
+timestamp, pstate, utilization.gpu [%], power.draw [W], clocks.current.graphics [MHz]
+2026/12/07 03:31:52.677, P8, 33 %, 23.67 W, 210 MHz
+2026/12/07 03:37:45.390, P0, 1 %, 165.09 W, 1935 MHz

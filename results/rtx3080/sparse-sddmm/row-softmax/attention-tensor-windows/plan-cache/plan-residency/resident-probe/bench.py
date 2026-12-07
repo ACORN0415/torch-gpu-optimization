@@ -39,7 +39,7 @@ def sample_graphs(graphs, calls, rounds, rng):
     return samples
 
 
-def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, paired_warps):
+def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, paired_warps, paired_window_values):
     offsets, columns, _, shape = load_matrix(path)
     cpu = make_attention_window_plan(offsets, columns, shape, minimum=128, key_tile=128,
                                      adaptive_keys=True, compact_keys=True)
@@ -74,6 +74,12 @@ def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, 
         if paired_warps and not compare_key_tiles:
             runs["mixed-up-to-64"] = partial(hybrid, single_launch=True, mixed_key_tile_limit=64)
             plans["mixed-up-to-64"] = cpu
+    if paired_window_values:
+        for name, run in list(runs.items()):
+            if name != BASELINE:
+                tiled = f"{name}-split-v"
+                runs[tiled] = partial(run, split_window_values=True)
+                plans[tiled] = plans[name]
     if paired_warps:
         paired_runs, paired_plans = {}, {}
         for name, run in runs.items():
@@ -163,6 +169,8 @@ def main():
     parser.add_argument("--compare-key-tiles", action="store_true",
                         help="Compare limits on mixed and prepared window key tiles")
     parser.add_argument("--paired-warps", action="store_true", help="Time two and four warps in common rounds")
+    parser.add_argument("--paired-window-values", action="store_true",
+                        help="Time full and tiled Tensor Core value products in common rounds")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--out", type=Path)
     destination.add_argument("--profile")
@@ -176,6 +184,8 @@ def main():
         modes += KEY_MODES
     elif args.paired_warps:
         modes += ("mixed-up-to-64",)
+    if args.paired_window_values:
+        modes += tuple(f"{mode}-split-v" for mode in modes if mode != BASELINE)
     if args.paired_warps:
         modes = tuple(f"{mode}-w{warps}" for mode in modes for warps in (2, 4))
     if args.profile and args.profile not in modes:
@@ -183,7 +193,7 @@ def main():
     torch.set_num_threads(2)
     rows = [row for path in args.matrices for width in args.value_widths for seed in args.seeds
             for row in benchmark(path, seed, width, args.profile, args.steady_only,
-                                 args.compare_key_tiles, args.paired_warps)]
+                                 args.compare_key_tiles, args.paired_warps, args.paired_window_values)]
     if args.out:
         with args.out.open("w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")

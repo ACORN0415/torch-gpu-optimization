@@ -230,6 +230,17 @@ def _window_qk_step(q, k, row, col, d, qk, D_LIMIT: tl.constexpr,
 
 
 @triton.jit
+def _attention_window_values(v, out, row, col, hi, lo, width: tl.constexpr, pitch: tl.constexpr,
+                             start: tl.constexpr, tile: tl.constexpr):
+    channel = start + tl.arange(0, tile)
+    valid = channel[None, :] < width
+    value = tl.load(v + col[:, None] * pitch + channel[None, :], (col[:, None] >= 0) & valid, 0)
+    result = tl.dot(lo, value)
+    result = tl.dot(hi, value, result)
+    tl.store(out + row[:, None] * width + channel[None, :], result, valid)
+
+
+@triton.jit
 def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: tl.constexpr,
                       BV: tl.constexpr, KEYS: tl.constexpr, FIRST: tl.constexpr = 0,
                       KEY_BASE: tl.constexpr = 0, PID_OFFSET: tl.constexpr = 0,
@@ -264,11 +275,10 @@ def _attention_window(q, k, v, starts, columns, masks, out, D: tl.constexpr, W: 
     # Retain the BF16 rounding residual for the second Tensor Core product.
     hi = probability.to(tl.bfloat16)
     lo = (probability - hi.to(tl.float32)).to(tl.bfloat16)
-    channel = tl.arange(0, BV)
-    value = tl.load(v + col[:, None] * v_pitch + channel[None, :], (col[:, None] >= 0) & (channel[None, :] < W), 0)
-    result = tl.dot(lo, value)
-    result = tl.dot(hi, value, result)
-    tl.store(out + row[:, None] * W + channel[None, :], result, channel[None, :] < W)
+    _attention_window_values(v, out, row, col, hi, lo, W, v_pitch, 0, BV)
+    if W > BV:
+        tail: tl.constexpr = 16 if W - BV <= 16 else (32 if W - BV <= 32 else 64)
+        _attention_window_values(v, out, row, col, hi, lo, W, v_pitch, BV, tail)
 
 
 @triton.jit
@@ -316,12 +326,12 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
         )
 
 
-def _launch_attention_windows(q, k, v, out, plan, groups, qk_tile, peel_qk):
+def _launch_attention_windows(q, k, v, out, plan, groups, qk_tile, peel_qk, window_value_tile):
     width = v.shape[1]
     for size, count, first, key_base in groups:
         _attention_window[(count,)](
             q, k, v, plan.starts, plan.columns, plan.masks, out, q.shape[1], width,
-            max(16, triton.next_power_of_2(width)), size, first, key_base,
+            window_value_tile, size, first, key_base,
             QK=qk_tile, Q_PITCH=q.stride(0), K_PITCH=k.stride(0), PEEL_QK=peel_qk,
             V_PITCH=v.stride(0), num_warps=4,
         )
@@ -331,7 +341,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                                  single_launch=False, remainder_warps=2, output_dtype=torch.float32,
                                  qk_tile=32, peel_qk=False, remainder_schedule="auto",
                                  heavy_first_degree=None, short_qk_tile=None, heavy_placement="front", out=None,
-                                 mixed_key_tile_limit=None):
+                                 mixed_key_tile_limit=None, split_window_values=False):
     """Run a window plan with finite BF16 features and FP32 accumulation.
 
     Store the final output directly in FP32 or BF16. Query, key and value
@@ -355,6 +365,8 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     With single_launch enabled, mixed_key_tile_limit can be 32 or 64 to keep
     larger window groups in separate Tensor Core launches. All window groups
     still use the original plan.
+    split_window_values tiles the Tensor Core value product above 64 features.
+    Each window computes its probabilities once and reuses them for both tiles.
     """
     if (q.ndim != 2 or k.ndim != 2 or v.ndim != 2 or (q.shape[0], k.shape[0]) != plan.shape
             or q.shape[1] != k.shape[1] or not 1 <= q.shape[1] <= 128
@@ -380,6 +392,8 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         raise ValueError("Expected a Tensor Core QK tile of 16, 32 or 64")
     if type(peel_qk) is not bool:
         raise ValueError("Expected a boolean peel_qk option")
+    if type(split_window_values) is not bool:
+        raise ValueError("Expected a boolean split_window_values option")
     if type(remainder_schedule) is not str or remainder_schedule not in ("auto", "whole", "online"):
         raise ValueError("Expected an auto, whole or online remainder schedule")
     if heavy_first_degree is not None and (
@@ -401,6 +415,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     feature_tile = triton.next_power_of_2(q.shape[1])
     full_value_tile = triton.next_power_of_2(width)
     value_tile = min(64, full_value_tile)
+    window_value_tile = max(16, value_tile if split_window_values else full_value_tile)
     max_tile = triton.next_power_of_2(max(1, plan.buckets.max_degree))
     whole_elements = max_tile * max(feature_tile, value_tile)
     online = ((remainder_schedule == "online" and max_tile > 32)
@@ -449,7 +464,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     result, plan.buckets.row_ids, tuple(row_ends), tuple(grid_ends),
                     plan.empty_rows if zero_tiles else None, empty_count, grid,
                     mixed_windows, tuple(tiles), limit, q.shape[1], feature_tile, width, value_tile,
-                    max(16, full_value_tile), mixed_groups, qk_tile, q.stride(0), k.stride(0), peel_qk,
+                    window_value_tile, mixed_groups, qk_tile, q.stride(0), k.stride(0), peel_qk,
                     online_edges, full_value_tile if online else 0, v.stride(0),
                     heavy_count, heavy_start if heavy_count else 0,
                     short_feature_tile if short_feature_tile != feature_tile else None,
@@ -458,7 +473,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                 )
                 if mixed_windows != windows:
                     _launch_attention_windows(q, k, v, result, plan, plan.tile_groups[len(mixed_groups):],
-                                              qk_tile, peel_qk)
+                                              qk_tile, peel_qk, window_value_tile)
             return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
         # Rows reserved for the Tensor Core kernel are intentionally left unwritten.
@@ -477,5 +492,5 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
         result = torch.zeros(shape, device=q.device, dtype=output_dtype) if out is None else out.zero_()
     if windows:
         with torch.cuda.device(q.device):
-            _launch_attention_windows(q, k, v, result, plan, plan.tile_groups, qk_tile, peel_qk)
+            _launch_attention_windows(q, k, v, result, plan, plan.tile_groups, qk_tile, peel_qk, window_value_tile)
     return result

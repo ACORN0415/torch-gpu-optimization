@@ -180,6 +180,16 @@ def main():
                           heavy_first_degree=128, heavy_placement="interleave", out=tiled_out)
             assert run() is tiled_out
             check_replay(run, grid_q, long_k, long_v, tiled_offsets.cuda(), tiled_cols.cuda())
+    for width, mixed, limit in ((65, True, None), (96, True, 64), (113, False, None)):
+        wide_v = pitched(513, width, 144, 3, torch.bfloat16)
+        run = partial(sampled_csr_attention_hybrid, grid_q, long_k, wide_v, tiled_plan,
+                      single_launch=mixed, mixed_key_tile_limit=limit, remainder_schedule="online",
+                      split_window_values=True)
+        check_replay(run, grid_q, long_k, wide_v, tiled_offsets.cuda(), tiled_cols.cuda())
+        bf16_out = torch.empty((len(tiled_rows), width), device=grid_q.device, dtype=torch.bfloat16)
+        assert run(output_dtype=torch.bfloat16, out=bf16_out) is bf16_out
+        torch.testing.assert_close(bf16_out, run(split_window_values=False, output_dtype=torch.bfloat16),
+                                   atol=0.002, rtol=0.008)
     csr_plan = make_attention_window_plan(grid_offsets, torch.cat(grid_rows), (len(grid_rows), 513),
                                           minimum=1024, key_tile=64).to("cuda")
     assert csr_plan.starts.numel() == 0
@@ -214,6 +224,7 @@ def main():
              partial(sampled_csr_attention_hybrid, q, k, values, window, mixed_key_tile_limit=32),
              partial(sampled_csr_attention_hybrid, q, k, values, window, single_launch=True,
                      mixed_key_tile_limit=128),
+             partial(sampled_csr_attention_hybrid, q, k, values, window, split_window_values=1),
              partial(sampled_csr_attention_hybrid, grid_q, long_k, long_v, grid_plan, out=invalid_out),
              partial(sampled_csr_attention_hybrid, grid_q, long_k, long_v, grid_plan,
                      out=alias, output_dtype=torch.bfloat16)]
@@ -230,7 +241,8 @@ def main():
             continue
         raise AssertionError("Incompatible attention input was accepted")
     print("56 pitched attention and Graph cases, 27 reordered grid cases, "
-          "4 mixed key tile limit cases, 6 output-buffer cases and 20 invalid input checks passed")
+          "4 mixed key tile limit cases, 3 split window value cases, "
+          "6 output-buffer cases and 21 invalid input checks passed")
 
 
 if __name__ == "__main__":
