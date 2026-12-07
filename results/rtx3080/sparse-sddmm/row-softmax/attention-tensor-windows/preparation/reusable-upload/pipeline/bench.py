@@ -26,10 +26,12 @@ def main():
                         help="Include paths that retain the CUDA plan views between uploads")
     parser.add_argument("--compare-graphs", action="store_true",
                         help="Compare bound eager batches with CUDA Graph replay")
+    parser.add_argument("--compare-graph-outputs", action="store_true",
+                        help="Compare CUDA Graph outputs with and without caller-owned buffers")
     output = parser.add_mutually_exclusive_group(required=True)
     output.add_argument("--out", type=Path)
     output.add_argument("--profile", choices=("serial", "overlap", "bound-serial", "bound-overlap",
-                                              "graph-serial", "graph-overlap"))
+                                              "graph-serial", "graph-overlap", "graph-overlap-out"))
     output.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
     torch.set_num_threads(2)
@@ -54,16 +56,24 @@ def main():
     consumed = [torch.cuda.Event() for _ in snapshots]
     copy_stream.wait_stream(compute)
     bound = [snapshot.bind(buffer) for snapshot, buffer in zip(snapshots, buffers, strict=True)]
+    external_outputs = []
+    output_reserved_bytes = 0
+    if args.compare_graph_outputs or args.profile == "graph-overlap-out":
+        torch.cuda.synchronize()
+        torch.cuda.empty_cache()
+        before = torch.cuda.memory_reserved()
+        external_outputs = [torch.empty_like(reference) for reference in references]
+        output_reserved_bytes = torch.cuda.memory_reserved() - before
 
-    def calculate(index, plan):
-        return sampled_csr_attention_hybrid(*features[index], plan, **options)
+    def calculate(index, plan, out=None):
+        return sampled_csr_attention_hybrid(*features[index], plan, out=out, **options)
 
     def upload(index, reuse_views=False):
         if reuse_views:
             return bound[index].upload(non_blocking=True)
         return snapshots[index].to("cuda", out=buffers[index], non_blocking=True)
 
-    def run(count, method, *, verify=False, capture_outputs=False):
+    def run(count, method, *, verify=False, capture_outputs=False, use_external_outputs=False):
         overlap = method.endswith("overlap")
         reuse_views = method.startswith("bound-")
         consumer = torch.cuda.current_stream() if capture_outputs else compute
@@ -82,7 +92,7 @@ def main():
                 consumer.wait_event(ready[index])
             else:
                 plan = upload(index, reuse_views)
-            result = calculate(index, plan)
+            result = calculate(index, plan, out=external_outputs[index] if use_external_outputs else None)
             if overlap:
                 consumer.record_event(consumed[index])
                 used.add(index)
@@ -101,13 +111,15 @@ def main():
         return result
 
     def capture_batch(count, method):
+        use_out = method.endswith("-out")
+        schedule = method.removesuffix("-out").replace("graph-", "bound-")
         torch.cuda.synchronize()
         torch.cuda.empty_cache()
         before = torch.cuda.memory_reserved()
         start = perf_counter()
         graph = torch.cuda.CUDAGraph()
         with torch.cuda.graph(graph):
-            outputs = run(count, method, capture_outputs=True)
+            outputs = run(count, schedule, capture_outputs=True, use_external_outputs=use_out)
         torch.cuda.synchronize()
         elapsed_us = (perf_counter() - start) * 1e6
         reserved_bytes = torch.cuda.memory_reserved() - before
@@ -155,13 +167,17 @@ def main():
             for method in ("bound-serial", "bound-overlap"):
                 capture_batch(6, method)
             print("Graph replays restored both cleared upload buffers and passed bitwise checks.")
+        if args.compare_graph_outputs:
+            capture_batch(6, "graph-overlap-out")
+            print(f"Caller output buffers reserve {output_reserved_bytes} bytes.")
+            print("Graph replay into caller-owned outputs passed bitwise checks.")
         print("Bitwise checks passed across alternate uploads before and after changing Q.")
         return
 
     if args.profile:
         captured = args.profile.startswith("graph-")
         if captured:
-            graph, outputs, _, _ = capture_batch(64, args.profile.replace("graph-", "bound-"))
+            graph, outputs, _, _ = capture_batch(64, args.profile)
         torch.cuda.profiler.start()
         try:
             if captured:
@@ -177,15 +193,23 @@ def main():
     with args.out.open("w", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         fields = ("phase", "calls", "method", "median_batch_us", "peak_extra_bytes", "upload_buffer_bytes")
-        writer.writerow(fields + ("capture_us", "graph_reserved_bytes") if args.compare_graphs else fields)
+        graph_timings = args.compare_graphs or args.compare_graph_outputs
+        if graph_timings:
+            fields += ("capture_us", "graph_reserved_bytes")
+        if args.compare_graph_outputs:
+            fields += ("out_payload_bytes", "out_reserved_bytes")
+        writer.writerow(fields)
         buffer_bytes = sum(buffer.nbytes for buffer in buffers)
-        if args.compare_graphs:
+        graph_methods = []
+        if args.compare_graph_outputs:
+            graph_methods = methods = ["graph-overlap", "graph-overlap-out"]
+        elif args.compare_graphs:
             methods = ["bound-serial", "bound-overlap", "graph-serial", "graph-overlap"]
+            graph_methods = methods[2:]
         for count in (2, 16, 64):
             graphs = {}
-            if args.compare_graphs:
-                for method in rng.sample(methods[2:], 2):
-                    graphs[method] = capture_batch(count, method.replace("graph-", "bound-"))
+            for method in rng.sample(graph_methods, len(graph_methods)):
+                graphs[method] = capture_batch(count, method)
             timings = {method: [] for method in methods}
             peaks = {method: [] for method in methods}
             for _ in range(9):
@@ -203,9 +227,12 @@ def main():
                     peaks[method].append(torch.cuda.max_memory_allocated() - prior)
             for method in timings:
                 row = (args.phase, count, method, round(median(timings[method]), 3), max(peaks[method]), buffer_bytes)
-                if args.compare_graphs:
+                if graph_timings:
                     cost, reserved = graphs[method][2:] if method in graphs else (0, 0)
                     row += (round(cost, 3), reserved)
+                if args.compare_graph_outputs:
+                    row += ((sum(tensor.nbytes for tensor in external_outputs), output_reserved_bytes)
+                            if method.endswith("-out") else (0, 0))
                 writer.writerow(row)
 
 

@@ -7,7 +7,9 @@ import torch
 import triton
 import triton.language as tl
 
-from torch_gpu_optimization.sparse.attention.sparse_row_softmax import RowBuckets, _packed_attention, make_row_buckets, sampled_csr_attention
+from torch_gpu_optimization.sparse.attention.sparse_row_softmax import (
+    RowBuckets, _packed_attention, _validate_attention_output, make_row_buckets, sampled_csr_attention,
+)
 from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import _has_pitched_rows
 
 
@@ -317,11 +319,13 @@ def _attention_window_mixed(q, k, v, starts, columns, masks, offsets, remaining,
 def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                                  single_launch=False, remainder_warps=2, output_dtype=torch.float32,
                                  qk_tile=32, peel_qk=False, remainder_schedule="auto",
-                                 heavy_first_degree=None, short_qk_tile=None, heavy_placement="front"):
+                                 heavy_first_degree=None, short_qk_tile=None, heavy_placement="front", out=None):
     """Run a window plan with finite BF16 features and FP32 accumulation.
 
     Store the final output directly in FP32 or BF16. Query, key and value
     may have separate row strides with consecutive columns.
+    An optional out is a contiguous output buffer that shares no storage
+    with the inputs or the plan.
     qk_tile sets the Tensor Core dot's feature tile in the window branch.
     peel_qk masks only the final partial feature tile when both row strides
     are multiples of eight elements. Key validity is checked in every tile.
@@ -371,6 +375,8 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     windows = plan.starts.numel()
     width = v.shape[1]
     shape = (q.shape[0], width)
+    if out is not None:
+        _validate_attention_output(out, shape, q.device, output_dtype, (q, k, v, *plan._tensors()))
     covered_rows = windows * 16
     needs_remainder = bool(plan.remaining.numel() or plan.empty_rows.numel())
     feature_tile = triton.next_power_of_2(q.shape[1])
@@ -411,7 +417,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                     placement = "front"
             empty_count = plan.empty_rows.numel()
             zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
-            result = torch.empty(shape, device=q.device, dtype=output_dtype)
+            result = torch.empty(shape, device=q.device, dtype=output_dtype) if out is None else out
             with torch.cuda.device(q.device):
                 _attention_window_mixed[(windows + grid + zero_tiles,)](
                     q, k, v, plan.starts, plan.columns, plan.masks, plan.offsets, plan.remaining,
@@ -435,12 +441,12 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
             num_warps=warp_count, rows_per_cta=4, pack_degree=32, block_v=64,
             empty_rows=empty_rows, _reserved_rows=reserved, output_dtype=output_dtype,
             block_qk=16 if online else None, online_edges=online_edges or None,
-            short_qk_tile=short_qk_tile,
+            short_qk_tile=short_qk_tile, out=out,
         )
     elif covered_rows == q.shape[0]:
-        result = torch.empty(shape, device=q.device, dtype=output_dtype)
+        result = torch.empty(shape, device=q.device, dtype=output_dtype) if out is None else out
     else:
-        result = torch.zeros(shape, device=q.device, dtype=output_dtype)
+        result = torch.zeros(shape, device=q.device, dtype=output_dtype) if out is None else out.zero_()
     if windows:
         with torch.cuda.device(q.device):
             for size, count, first, key_base in plan.tile_groups:
