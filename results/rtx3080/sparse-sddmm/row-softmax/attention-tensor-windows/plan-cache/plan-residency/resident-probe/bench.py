@@ -39,16 +39,16 @@ def sample_graphs(graphs, calls, rounds, rng):
     return samples
 
 
-def benchmark(path, seed, profile, steady_only, compare_key_tiles):
+def benchmark(path, seed, value_width, profile, steady_only, compare_key_tiles, paired_warps):
     offsets, columns, _, shape = load_matrix(path)
     cpu = make_attention_window_plan(offsets, columns, shape, minimum=128, key_tile=128,
                                      adaptive_keys=True, compact_keys=True)
     plan = cpu.to("cuda", packed=True)
-    q, k, v = feed(plan, 33, 67, seed, False)
+    q, k, v = feed(plan, 33, value_width, seed, False)
     buckets = make_row_buckets(offsets).to("cuda")
     empty = torch.nonzero(offsets.diff() == 0).flatten().int().cuda()
     off, cols = offsets.cuda(), columns.cuda()
-    out = torch.empty((shape[0], 67), device="cuda")
+    out = torch.empty((shape[0], value_width), device="cuda")
     csr = partial(sampled_csr_attention, q, k, v, off, cols, buckets,
                   empty_rows=empty, num_warps=4, rows_per_cta=4, pack_degree=32, block_v=64,
                   online_edges=32, block_qk=16, short_qk_tile=32, out=out)
@@ -71,6 +71,18 @@ def benchmark(path, seed, profile, steady_only, compare_key_tiles):
                 if cap_cpu.covered_edges:
                     runs[capped] = partial(hybrid, plan=cap_cpu.to("cuda", packed=True), single_launch=True)
                     plans[capped] = cap_cpu
+        if paired_warps and not compare_key_tiles:
+            runs["mixed-up-to-64"] = partial(hybrid, single_launch=True, mixed_key_tile_limit=64)
+            plans["mixed-up-to-64"] = cpu
+    if paired_warps:
+        paired_runs, paired_plans = {}, {}
+        for name, run in runs.items():
+            argument = "num_warps" if name == BASELINE else "remainder_warps"
+            for warps in (2, 4):
+                label = f"{name}-w{warps}"
+                paired_runs[label] = partial(run, **{argument: warps})
+                paired_plans[label] = plans[name]
+        runs, plans = paired_runs, paired_plans
     if profile and profile not in runs:
         raise ValueError(f"{path.name} has no eligible Tensor Core windows for {profile}")
     top = offsets.diff().topk(min(shape[0], 8)).indices
@@ -106,7 +118,8 @@ def benchmark(path, seed, profile, steady_only, compare_key_tiles):
         del probe_graphs
         probe_us = (perf_counter() - setup_start) * 1e6
     else:
-        probe, chosen, probe_us = {BASELINE: []}, BASELINE, 0.0
+        chosen = next(iter(runs))
+        probe, probe_us = {chosen: []}, 0.0
 
     # The evaluation uses separate captures, changed inputs and separate timing rounds.
     graphs = {name: capture(partial(repeat, run, STEADY_CALLS))[0] for name, run in runs.items()}
@@ -120,7 +133,7 @@ def benchmark(path, seed, profile, steady_only, compare_key_tiles):
         graph.replay()
         torch.testing.assert_close(out, expected, **tolerance)
     steady = sample_graphs(graphs, STEADY_CALLS, 9, random.Random(seed + 1))
-    print(path.name, seed, chosen, round(probe_us), {k: round(median(v), 2) for k, v in steady.items()},
+    print(path.name, value_width, seed, chosen, round(probe_us), {k: round(median(v), 2) for k, v in steady.items()},
           flush=True)
     properties = torch.cuda.get_device_properties(q.device)
     return [dict(matrix=path.name, seed=seed, gpu=properties.name, sm_count=properties.multi_processor_count,
@@ -135,7 +148,8 @@ def benchmark(path, seed, profile, steady_only, compare_key_tiles):
                          candidate_tile_groups=" ".join(f"{tile}:{count}" for tile, count, _, _ in plans[name].tile_groups)
                          if plans[name] else "",
                          candidate_plan_bytes=plans[name].nbytes if plans[name] else 0)
-                    if compare_key_tiles else {}))
+                    if compare_key_tiles or paired_warps else {}),
+                 value_width=value_width)
             for name in runs]
 
 
@@ -144,20 +158,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrices", type=Path, nargs="+", required=True)
     parser.add_argument("--seeds", type=int, nargs="+", default=(57, 83, 109))
+    parser.add_argument("--value-widths", type=int, nargs="+", default=(67,))
     parser.add_argument("--steady-only", action="store_true", help="Skip the short calibration probe")
     parser.add_argument("--compare-key-tiles", action="store_true",
                         help="Compare limits on mixed and prepared window key tiles")
+    parser.add_argument("--paired-warps", action="store_true", help="Time two and four warps in common rounds")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--out", type=Path)
-    destination.add_argument("--profile", choices=MODES + KEY_MODES)
+    destination.add_argument("--profile")
     args = parser.parse_args()
-    if args.profile and (len(args.matrices) != 1 or len(args.seeds) != 1):
-        parser.error("Profiling requires one matrix and one seed")
-    if args.profile in KEY_MODES and not args.compare_key_tiles:
-        parser.error("The selected profile requires --compare-key-tiles")
+    if any(not 1 <= width <= 128 for width in args.value_widths):
+        parser.error("Value widths must be between 1 and 128")
+    if args.profile and (len(args.matrices) != 1 or len(args.seeds) != 1 or len(args.value_widths) != 1):
+        parser.error("Profiling requires one matrix, one seed and one value width")
+    modes = MODES
+    if args.compare_key_tiles:
+        modes += KEY_MODES
+    elif args.paired_warps:
+        modes += ("mixed-up-to-64",)
+    if args.paired_warps:
+        modes = tuple(f"{mode}-w{warps}" for mode in modes for warps in (2, 4))
+    if args.profile and args.profile not in modes:
+        parser.error("Available profiles: " + ", ".join(modes))
     torch.set_num_threads(2)
-    rows = [row for path in args.matrices for seed in args.seeds
-            for row in benchmark(path, seed, args.profile, args.steady_only, args.compare_key_tiles)]
+    rows = [row for path in args.matrices for width in args.value_widths for seed in args.seeds
+            for row in benchmark(path, seed, width, args.profile, args.steady_only,
+                                 args.compare_key_tiles, args.paired_warps)]
     if args.out:
         with args.out.open("w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
