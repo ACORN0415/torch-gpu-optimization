@@ -1,0 +1,5 @@
+capture,gridX,gridY,gridZ,blockX,blockY,blockZ,registersPerThread,staticSharedMemory,dynamicSharedMemory,localMemoryPerThread,calls,median_us
+astro-2w-identity,14662,1,1,64,1,1,149,0,16384,0,128,176.967
+astro-2w-interleave-256,14662,1,1,64,1,1,149,0,16384,0,128,164.273
+astro-4w-identity,14662,1,1,128,1,1,80,0,16384,0,128,160.4105
+astro-4w-interleave-256,14662,1,1,128,1,1,80,0,16384,0,128,155.492
