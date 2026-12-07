@@ -2,6 +2,8 @@
 
 [한국어](README.ko.md)
 
+[Follow-up with a compact, deterministic CSR edge grid](compact-ordered/README.md)
+
 SNACK-COO motivates assigning fixed contiguous nonzero chunks to CTAs separately for each output feature. This Triton experiment uses COO row IDs derived from CSR, cached once per mask. The direct variants atomically add each product. The scan variants use the sorted row order to aggregate a chunk's same-row products before the final per-segment atomic update. Both clear the output on each call. This is a forward comparison with existing repository kernels. [SNACK-COO paper, section 3.2](https://arxiv.org/html/2610.04093v1#S3.SS2)
 
 RTX 3080, feature widths 1, 2 and 4, identical values and dense inputs within each group, FP32 accumulation and caller-supplied FP32 output. The discovery inputs are Wiki-Vote, bcsstk17 and a 4,096 by 4,096 synthetic mask with 205 unique entries per row. Four other real masks use both FP16 and BF16 in held-out runs. Each group uses three seeds and nine rounds of randomized method order. The comparison is against Natural CSR and two cuSPARSE algorithms, including the prepared ALG3 path. Preparation is outside timing. Output initialization is inside the COO timing. Best-in-family selections below summarize the sweep.

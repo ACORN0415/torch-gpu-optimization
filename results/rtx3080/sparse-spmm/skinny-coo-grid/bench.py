@@ -16,6 +16,9 @@ import triton.language as tl
 from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_locality_bench import load_matrix
 from torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_natural_bench import sample_case
 from torch_gpu_optimization.sparse.spmm.sparse_spmm_cusparse import cusparse_spmm
+from torch_gpu_optimization.sparse.spmm.sparse_spmm_edge_grid import (
+    _launch_edge_grid_spmm, edge_grid_csr_spmm, make_edge_grid_spmm_rows,
+)
 from torch_gpu_optimization.sparse.spmm.sparse_spmm_packed import natural_csr_spmm
 
 
@@ -68,6 +71,7 @@ def fixture(name):
 
 
 NAMES = ("natural", "cusparse-alg2", "cusparse-alg3-prepared", "coo128", "coo256", "scan128", "scan256")
+COMPACT_NAMES = ("compact128", "compact256", "ordered128", "ordered256")
 DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16}
 
 
@@ -80,9 +84,10 @@ def main():
     parser.add_argument("--dtype", choices=DTYPES, default="bf16")
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--calls", type=int, default=32)
+    parser.add_argument("--compare-compact", action="store_true")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--out", type=Path)
-    destination.add_argument("--profile", choices=NAMES)
+    destination.add_argument("--profile", choices=(*NAMES, *COMPACT_NAMES))
     args = parser.parse_args()
     if args.profile and any(len(items) != 1 for items in (args.fixtures, args.widths, args.seeds)):
         parser.error("profiling requires one fixture, width and seed")
@@ -98,6 +103,13 @@ def main():
         ).cuda()
         torch.cuda.synchronize()
         coo_setup = (perf_counter_ns() - start) / 1000
+        layouts = {}
+        if args.compare_compact or args.profile in COMPACT_NAMES:
+            for block in (128, 256):
+                start = perf_counter_ns()
+                plan = make_edge_grid_spmm_rows(host_offsets, block=block).to(offsets.device)
+                torch.cuda.synchronize()
+                layouts[block] = plan, (perf_counter_ns() - start) / 1000
         for width, seed in product(args.widths, args.seeds):
             generator = torch.Generator(device="cuda").manual_seed(seed)
             dtype = DTYPES[args.dtype]
@@ -117,6 +129,16 @@ def main():
                     name = f"{'scan' if merge else 'coo'}{block}"
                     methods[name] = (partial(edge_grid, row_ids, columns, values, dense, out, block, merge),
                                      row_ids.nbytes, coo_setup)
+                for block, (plan, setup) in layouts.items():
+                    compact = partial(_launch_edge_grid_spmm, plan, offsets, columns, values, dense, out, ordered=False)
+                    ordered = partial(edge_grid_csr_spmm, offsets, columns, values, dense, plan, out=out)
+                    if not args.profile:
+                        initial = ordered().clone()
+                        for _ in range(3):
+                            out.fill_(float("nan"))
+                            torch.testing.assert_close(ordered(), initial, atol=0, rtol=0)
+                    methods[f"compact{block}"] = compact, sum(t.nbytes for t in plan[:3]), setup
+                    methods[f"ordered{block}"] = ordered, sum(t.nbytes for t in plan[:5]), setup
                 if args.profile:
                     methods = {args.profile: methods[args.profile]}
                 for row in sample_case(methods, out, dense, expected, args, rng):

@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+[압축 행 인덱스와 결정적 CSR SpMM 후속 실험](compact-ordered/README.ko.md)
+
 SNACK-COO의 출력 열별 간선 분할 방식을 참고해 Triton 후보를 비교했다. 고정 CSR 마스크에서 COO 행 ID를 한 번 준비하고, 각 CTA가 한 출력 열과 연속된 128개 또는 256개 간선을 처리한다. 직접 방식은 곱마다 원자적 덧셈을 한다. 구간 스캔 방식은 CTA 내 같은 행의 곱을 먼저 합산한다. 두 방식 모두 호출마다 출력을 0으로 초기화한다. [SNACK-COO 원 논문 3.2절](https://arxiv.org/html/2610.04093v1#S3.SS2)
 
 RTX 3080에서 출력 폭 1, 2, 4와 동일한 BF16 또는 FP16 입력, 호출자 제공 FP32 출력을 사용했다. Natural CSR과 cuSPARSE 두 알고리즘을 기준으로 비교했다. 조건마다 시드 3개와 순서를 섞은 9회 측정을 사용했다. COO 준비 시간은 별도로 기록했고 출력 초기화는 측정에 포함했다.

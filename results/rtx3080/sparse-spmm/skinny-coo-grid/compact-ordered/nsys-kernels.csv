@@ -1,0 +1,6 @@
+method,kernel,grid_x,grid_y,threads,registers,shared_bytes,launches,median_us
+scan128,_coo_column,811,1,128,26,48,32,3.616
+scan128,vectorized_elementwise_kernel,9,1,128,16,0,32,1.152
+compact128,_compact_spmm,811,1,128,23,32,32,3.424
+compact128,vectorized_elementwise_kernel,9,1,128,16,0,32,1.152
+ordered256,_compact_spmm,783,1,128,40,2048,32,4.224
