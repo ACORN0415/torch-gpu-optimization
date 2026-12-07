@@ -86,11 +86,24 @@ class PackedAttentionWindowUpload(NamedTuple):
     bucket_counts: tuple
     bands: tuple
 
-    def to(self, device, *, non_blocking=False):
-        """Copy the snapshot to CUDA and return independent device tensors."""
-        if torch.device(device).type != "cuda":
+    def to(self, device, *, non_blocking=False, out=None):
+        """Upload the snapshot, optionally reusing a caller-owned byte buffer.
+
+        With out, the returned plan aliases that buffer. Order consumers after
+        the copy and finish using the plan before overwriting the buffer.
+        """
+        device = torch.device(device)
+        if device.type != "cuda":
             raise ValueError("Packed upload requires a CUDA destination")
-        uploaded = self.storage.to(device, non_blocking=non_blocking)
+        if out is None:
+            uploaded = self.storage.to(device, non_blocking=non_blocking)
+        else:
+            if device.index is None:
+                device = torch.device("cuda", torch.cuda.current_device())
+            if (out.device != device or out.dtype != torch.uint8 or out.shape != self.storage.shape
+                    or not out.is_contiguous() or out.data_ptr() % 128):
+                raise ValueError("Expected an aligned CUDA byte buffer with the packed snapshot shape")
+            uploaded = out.copy_(self.storage, non_blocking=non_blocking)
         starts, columns, masks, offsets, remaining, row_ids, empty_rows = (
             uploaded.narrow(0, start, size).view(dtype).reshape(shape)
             for start, size, dtype, shape in self.layout
