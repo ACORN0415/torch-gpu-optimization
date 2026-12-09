@@ -19,8 +19,8 @@ from torch_gpu_optimization.sparse.attention.sparse_attention_hybrid import (
 )
 from torch_gpu_optimization.sparse.attention.sparse_attention_plan_cache import cached_attention_window_plan
 from torch_gpu_optimization.sparse.attention.sparse_row_softmax import (
-    csr_row_softmax, make_attention_edge_slots, make_row_buckets, sampled_csr_attention, sampled_csr_softmax,
-    sampled_csr_softmax_bucketed,
+    csr_row_softmax, make_attention_edge_slots, make_row_buckets, sampled_csr_attention,
+    sampled_csr_attention_banded, sampled_csr_softmax, sampled_csr_softmax_bucketed,
 )
 from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import sampled_dot_csr
 
@@ -235,14 +235,14 @@ def check_attention(generator, cuda_generator):
     offsets_cpu, cols_cpu = random_csr(degrees, keys, generator)
     offsets, cols = offsets_cpu.cuda(), cols_cpu.cuda()
     cases = 0
-    for chunk in (128, 512, 4096):
+    for chunk in (128, 256, 4096):
         plan_cpu = make_row_buckets(offsets_cpu, long_chunk=chunk)
         plan = plan_cpu.to("cuda")
         compact = make_attention_edge_slots(offsets_cpu, plan_cpu, 32, 32).to("cuda")
         empty_rows = torch.nonzero(offsets.diff() == 0, as_tuple=True)[0].int()
         for dtype, (width, value_width) in product((torch.float16, torch.bfloat16, torch.float32),
                                                    ((16, 8), (33, 19), (64, 64))):
-            if chunk != 512 and (dtype != torch.bfloat16 or width != 33):
+            if chunk != 256 and (dtype != torch.bfloat16 or width != 33):
                 continue
             q = features(len(degrees), width, dtype, cuda_generator)
             k = features(keys, width, dtype, cuda_generator)
@@ -259,6 +259,18 @@ def check_attention(generator, cuda_generator):
                 out = torch.full((len(degrees), value_width), float("nan"), device="cuda", dtype=out_dtype)
                 assert attention(out=out, **options) is out
                 torch.testing.assert_close(out, attention(**options), atol=0, rtol=0)
+                cases += 2
+            banded = partial(sampled_csr_attention_banded, q, k, v, offsets, cols, plan)
+            for options in ({}, {"empty_rows": empty_rows}, {"whole_degree": 16, "pack_degree": 4, "stream_edges": 64},
+                            {"merge_streams": True, "empty_rows": empty_rows}, {"merge_streams": False},
+                            {"whole_degree": 128, "pack_degree": 32, "whole_warps": 2, "stream_warps": 4,
+                             "long_edges": 32, "long_qk": 16, "long_warps": 4, "empty_rows": empty_rows},
+                            {"output_dtype": torch.bfloat16, "empty_rows": empty_rows}):
+                out_dtype = options.get("output_dtype", torch.float32)
+                check_replay(partial(banded, **options), q, k, v, offsets, cols, out_dtype=out_dtype)
+                out = torch.full((len(degrees), value_width), float("nan"), device="cuda", dtype=out_dtype)
+                assert banded(out=out, **options) is out
+                torch.testing.assert_close(out, banded(**options), atol=0, rtol=0)
                 cases += 2
             check_replay(partial(sampled_csr_softmax, q, k, offsets, cols, 4097),
                          q, k, v, offsets, cols, logits=True)
@@ -284,7 +296,21 @@ def check_attention(generator, cuda_generator):
         for options in ({}, {"online_edges": 32, "block_qk": 16, "rows_per_cta": 4}):
             check_replay(partial(sampled_csr_attention, q, k, v, offsets_cpu.cuda(), cols_cpu.cuda(), plan, **options),
                          q, k, v, offsets_cpu.cuda(), cols_cpu.cuda())
-    return cases + 5
+        check_replay(partial(sampled_csr_attention_banded, q, k, v, offsets_cpu.cuda(), cols_cpu.cuda(), plan),
+                     q, k, v, offsets_cpu.cuda(), cols_cpu.cuda())
+    # Banded entry point on masks without long rows, with empty rows listed or not, and a wide value.
+    for degrees_short, width, value_width in (((0, 3, 70, 0, 9, 600, 33, 1, 0, 130), 40, 24),
+                                              ((5, 0, 0), 16, 8), ((0, 0), 8, 8), ((12, 100), 64, 600)):
+        offsets_cpu, cols_cpu = random_csr(degrees_short, 700, generator)
+        offsets, cols = offsets_cpu.cuda(), cols_cpu.cuda()
+        plan = make_row_buckets(offsets)
+        q = features(len(degrees_short), width, torch.bfloat16, cuda_generator)
+        k, v = (features(700, size, torch.bfloat16, cuda_generator) for size in (width, value_width))
+        empty_rows = torch.nonzero(offsets.diff() == 0, as_tuple=True)[0].int()
+        for options in ({}, {"empty_rows": empty_rows}, {"empty_rows": empty_rows, "merge_streams": True}):
+            check_replay(partial(sampled_csr_attention_banded, q, k, v, offsets, cols, plan, **options),
+                         q, k, v, offsets, cols)
+    return cases + 20
 
 
 def check_hybrid(generator, cuda_generator):
@@ -306,7 +332,7 @@ def check_hybrid(generator, cuda_generator):
                  cached=cached.to("cuda"))
     for plan in (first, cached, cuda_plan):
         assert plan.buckets[:3] == cpu_plan.buckets[:3] and plan.buckets.bands == cpu_plan.buckets.bands
-        assert (plan.buckets.long_count, plan.buckets.long_chunk) == (3, 512)
+        assert (plan.buckets.long_count, plan.buckets.long_chunk) == (3, 256)
         for left, right in zip(plan._tensors(), cpu_plan._tensors(), strict=True):
             same(left, right)
     q = features(shape[0], 33, torch.bfloat16, cuda_generator)

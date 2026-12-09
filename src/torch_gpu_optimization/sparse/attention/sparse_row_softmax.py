@@ -529,7 +529,7 @@ class RowBuckets(NamedTuple):
 BAND_TILES = (4, 8, 16, 32, 64, 128, 256, 512, 1024)
 
 
-def make_row_buckets(offsets, *, long_chunk=512):
+def make_row_buckets(offsets, *, long_chunk=256):
     """Prepare degree buckets from CSR offsets for a fixed mask.
 
     The plan is built with tensor operations on the device of offsets, so CUDA
@@ -551,10 +551,10 @@ def make_row_buckets(offsets, *, long_chunk=512):
     edges = torch.tensor(BAND_TILES, dtype=torch.int32, device=device)
     band = torch.bucketize(degrees, edges)
     band[degrees == 0] = len(BAND_TILES) + 1
-    order = torch.sort(band, stable=True)
     counts = torch.bincount(band, minlength=len(BAND_TILES) + 2).tolist()
-    active = degrees.numel() - counts[-1]
-    ids = order.indices[:active].int()
+    # One pass per occupied band keeps ascending row order and is cheaper than a stable sort.
+    groups = [torch.nonzero(band == index, as_tuple=True)[0] for index in range(len(BAND_TILES) + 1) if counts[index]]
+    ids = torch.cat(groups).int() if groups else torch.empty(0, dtype=torch.int32, device=device)
     bands, begin = [], 0
     maximum_tile = triton.next_power_of_2(max(1, min(max_degree, LONG_ROW_DEGREE)))
     for tile, count in zip(BAND_TILES, counts):
@@ -616,14 +616,15 @@ def _validate_row_buckets(a, offsets, cols, plan):
 
 
 def _launch_long_rows(a, b, values, offsets, cols, out, plan, *, edge_tile=None, feature_tile=None,
-                      num_warps=4, merge_warps=4):
+                      num_warps=2, merge_warps=4):
     """Write the rows above 1,024 entries: one CTA per chunk, then one merge CTA per row."""
     if not plan.long_count:
         return
     width = values.shape[1]
     value_tile = triton.next_power_of_2(width)
-    edges = edge_tile or 32
-    features = min(feature_tile or 16, triton.next_power_of_2(a.shape[1]))
+    # Measured on a 4090 with 64 and 128 features: 64 entries, a QK tile of up to 64 and two warps.
+    features = min(feature_tile or 64, triton.next_power_of_2(a.shape[1]))
+    edges = edge_tile or (64 if 64 * max(features, value_tile) <= 32768 else 32)
     slot_count = plan.long_slots.numel() - plan.long_count - 1
     # Vectors start on 16-float boundaries; the two statistics per slot follow them.
     stride = triton.cdiv(width, 16) * 16
@@ -911,4 +912,104 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                     row_begin, A_PITCH=a.stride(0), B_PITCH=b.stride(0), V_PITCH=values.stride(0), num_warps=warps,
                 )
         _launch_long_rows(a, b, values, offsets, cols, out, plan)
+    return out
+
+
+def _band_group(bands, above, upto):
+    """Bands with above < tile <= upto, with row offsets relative to the first of them."""
+    chosen = tuple(band for band in bands if above < band[0] <= upto)
+    begin = chosen[0][1] if chosen else 0
+    return begin, tuple((tile, first - begin, count) for tile, first, count in chosen)
+
+
+def sampled_csr_attention_banded(a, b, values, offsets, cols, plan, *, empty_rows=None,
+                                 output_dtype=torch.float32, out=None, whole_degree=None, pack_degree=None,
+                                 whole_warps=1, stream_edges=32, stream_warps=2, merge_streams=None,
+                                 long_edges=None, long_qk=None, long_warps=2):
+    """Return softmax(QK) @ V with a launch per degree class.
+
+    sampled_csr_attention gives every band the warp count of one launch. On
+    graph masks the best count differs by an order of magnitude in degree, so
+    this entry point splits the plan instead. Bands up to whole_degree reduce
+    whole rows with whole_warps warps, four rows per CTA up to pack_degree.
+    Longer bands stream stream_edges entries at a time with stream_warps
+    warps. Rows above 1,024 entries use the chunked launches. Empty rows are
+    zeroed inside the first launch when empty_rows lists them. Inputs follow
+    sampled_csr_attention. Feature or value tiles above 512 use that function.
+    By default one warp reduces whole rows of up to 4,096 padded elements
+    (degree 64 at 64 features, 32 at 128) and packs rows up to 2,048 elements
+    per CTA, the limits measured on an RTX 4090. merge_streams runs the
+    streamed bands inside the whole-row launch. By default that happens when
+    their padded entries are at most 1/16 of the mask, where a second launch
+    costs more host time than its warp count saves.
+    """
+    _validate(a, b, offsets, cols, low_precision=True, allow_pitched=True)
+    _validate_row_buckets(a, offsets, cols, plan)
+    if (values.ndim != 2 or values.shape[0] != b.shape[0]
+            or values.dtype not in (torch.float32, torch.bfloat16) or values.device != a.device
+            or not _has_pitched_rows(values)):
+        raise ValueError("Expected row-major FP32 or BF16 values on the feature device")
+    active_count = plan.row_ids.numel()
+    if empty_rows is not None and (
+        empty_rows.shape != (a.shape[0] - active_count,) or empty_rows.device != a.device
+        or empty_rows.dtype != torch.int32 or not empty_rows.is_contiguous()
+    ):
+        raise ValueError("Expected matching contiguous CUDA int32 empty row IDs")
+    if (whole_degree not in (None, 4, 8, 16, 32, 64, 128) or pack_degree not in (None, 0, 4, 8, 16, 32)
+            or stream_edges not in (32, 64) or any(warps not in (1, 2, 4) for warps in
+                                                   (whole_warps, stream_warps, long_warps))):
+        raise ValueError("Expected supported degree classes and warp counts")
+    if output_dtype not in (torch.float32, torch.bfloat16):
+        raise ValueError("Expected FP32 or BF16 attention output")
+    width = values.shape[1]
+    shape = (a.shape[0], width)
+    feature_tile = triton.next_power_of_2(a.shape[1])
+    value_tile = triton.next_power_of_2(max(1, width))
+    if not width or max(feature_tile, value_tile) > 512:
+        return sampled_csr_attention(a, b, values, offsets, cols, plan, empty_rows=empty_rows,
+                                     output_dtype=output_dtype, out=out)
+    if out is not None:
+        _validate_attention_output(out, shape, a.device, output_dtype,
+                                   (a, b, values, offsets, cols, plan.row_ids, empty_rows, plan.long_slots))
+    widest = max(feature_tile, value_tile)
+    if whole_degree is None:
+        whole_degree = max(4, min(64, 4096 // widest))
+    whole_degree = min(whole_degree, 32768 // widest)
+    if pack_degree is None:
+        pack_degree = 2048 // (4 * widest)
+    pack_degree = min(pack_degree if pack_degree >= 4 else 0, whole_degree)
+    whole_begin, whole = _band_group(plan.bands, 0, whole_degree)
+    stream_begin, stream = _band_group(plan.bands, whole_degree, LONG_ROW_DEGREE)
+    if merge_streams is None:
+        merge_streams = 16 * sum(tile * count for tile, _, count in stream) <= plan.nnz
+    groups = ((whole_begin, whole, pack_degree, 0, whole_warps),
+              (stream_begin, stream, 0, stream_edges, stream_warps))
+    if merge_streams and whole and stream:
+        # One launch: bands above the streaming tile use the online path with the whole-row warps.
+        groups = ((0, _band_group(plan.bands, 0, LONG_ROW_DEGREE)[1], min(pack_degree, stream_edges),
+                   stream_edges, whole_warps),)
+    fused_fill = empty_rows is not None and bool(whole or stream)
+    separate_fill = active_count != a.shape[0] and not fused_fill
+    if out is None:
+        out = (torch.zeros if separate_fill else torch.empty)(shape, device=a.device, dtype=output_dtype)
+    elif separate_fill:
+        out.zero_()
+    empty_count = empty_rows.numel() if fused_fill else 0
+    zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
+    scale = a.shape[1]**-0.5
+    with torch.cuda.device(a.device):
+        for begin, bands, limit, online, warps in groups:
+            if not bands:
+                continue
+            grid, tiles, row_ends, grid_ends, *_ = _packed_grid_layout(bands, 4, limit, 0, 0, None)
+            _packed_attention[(grid + zero_tiles,)](
+                a, b, values, offsets, cols, out, plan.row_ids[begin:] if begin else plan.row_ids,
+                row_ends, grid_ends,
+                tiles, 4, limit, a.shape[1], feature_tile, width, value_tile, scale,
+                empty_rows if zero_tiles else None, empty_count, grid, online, value_tile if online else 0,
+                A_PITCH=a.stride(0), B_PITCH=b.stride(0), V_PITCH=values.stride(0), num_warps=warps,
+            )
+            zero_tiles = 0
+        _launch_long_rows(a, b, values, offsets, cols, out, plan, edge_tile=long_edges, feature_tile=long_qk,
+                          num_warps=long_warps)
     return out
