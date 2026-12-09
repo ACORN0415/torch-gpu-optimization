@@ -247,7 +247,7 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile
     return AttentionWindowPlan(
         shape, nnz - int(keep.sum().item()), tuple(tile_groups), torch.cat(starts) if starts else empty,
         flat_keys, torch.cat(masks) if masks else empty,
-        remaining_offsets, columns[keep], make_row_buckets(remaining_offsets),
+        remaining_offsets, columns[keep], make_row_buckets(remaining_offsets, list_empty_rows=False),
         torch.nonzero(empty_rows, as_tuple=True)[0].int(),
     )
 

@@ -41,6 +41,7 @@ REPO_ROUTES = {
 BANDED_ROUTES = {
     "repo-banded": {},
     "repo-banded-nofill": dict(fill=False),
+    "repo-banded-packed-kv": dict(packed=1),
 }
 HYBRID_ROUTES = {
     "repo-hybrid": {},
@@ -110,9 +111,13 @@ def build_route(name, q, k, v, offsets, cols, args):
         plan = make_row_buckets(offsets.cuda(), long_chunk=options.pop("long_chunk", args.long_chunk))
         device_offsets, device_cols = offsets.cuda(), cols.cuda()
         qd, kd, vd = (t.to("cuda", torch.bfloat16) for t in (q, k, v))
+        if options.pop("packed", 0):
+            # Key and value rows of one node share a buffer row, so a neighbour costs one gather stream.
+            packed = torch.cat((kd, vd), dim=1)
+            kd, vd = packed[:, :width], packed[:, width:]
         out = torch.empty((count, v.shape[1]), device="cuda")
-        if options.pop("fill", True):
-            options["empty_rows"] = torch.nonzero(device_offsets.diff() == 0, as_tuple=True)[0].int()
+        if not options.pop("fill", True):
+            plan = plan._replace(empty_rows=None)
         return (lambda: sampled_csr_attention_banded(qd, kd, vd, device_offsets, device_cols, plan, out=out,
                                                      **options),
                 True, f"bands={len(plan.bands)} long_rows={plan.long_count}")

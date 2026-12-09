@@ -218,7 +218,10 @@ def check_long_plan():
         first = np.concatenate(([0], np.cumsum(counts))).tolist()
         owners = np.repeat(np.arange(4), counts).tolist()
         assert plan.long_slots.tolist() == first + owners
-        assert plan.to("cuda").long_slots.is_cuda
+        assert plan.empty_rows.tolist() == [0, 4] and plan.empty_rows.dtype == torch.int32
+        assert make_row_buckets(offsets.to(device), list_empty_rows=False).empty_rows is None
+        moved = plan.to("cuda")
+        assert moved.long_slots.is_cuda and moved.empty_rows.is_cuda
     try:
         make_row_buckets(offsets, long_chunk=100)
     except ValueError:
@@ -261,6 +264,10 @@ def check_attention(generator, cuda_generator):
                 torch.testing.assert_close(out, attention(**options), atol=0, rtol=0)
                 cases += 2
             banded = partial(sampled_csr_attention_banded, q, k, v, offsets, cols, plan)
+            # Without a list of empty rows the output is cleared before the launches.
+            unlisted = plan._replace(empty_rows=None)
+            check_replay(partial(sampled_csr_attention_banded, q, k, v, offsets, cols, unlisted),
+                         q, k, v, offsets, cols)
             for options in ({}, {"empty_rows": empty_rows}, {"whole_degree": 16, "pack_degree": 4, "stream_edges": 64},
                             {"merge_streams": True, "empty_rows": empty_rows}, {"merge_streams": False},
                             {"whole_degree": 128, "pack_degree": 32, "whole_warps": 2, "stream_warps": 4,

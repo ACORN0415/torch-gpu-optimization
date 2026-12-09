@@ -502,6 +502,7 @@ class RowBuckets(NamedTuple):
     whose degree exceeds 1,024. long_slots holds the first chunk slot of each
     long row plus a terminal count, followed by the long-row index of every
     slot. A slot covers long_chunk consecutive entries of its row.
+    empty_rows optionally lists the rows without entries in ascending order.
     """
 
     row_count: int
@@ -512,10 +513,12 @@ class RowBuckets(NamedTuple):
     long_count: int = 0
     long_chunk: int = 0
     long_slots: torch.Tensor | None = None
+    empty_rows: torch.Tensor | None = None
 
     def to(self, device):
         slots = self.long_slots.to(device) if self.long_slots is not None else None
-        return self._replace(row_ids=self.row_ids.to(device), long_slots=slots)
+        empty = self.empty_rows.to(device) if self.empty_rows is not None else None
+        return self._replace(row_ids=self.row_ids.to(device), long_slots=slots, empty_rows=empty)
 
     @property
     def banded_count(self):
@@ -529,12 +532,14 @@ class RowBuckets(NamedTuple):
 BAND_TILES = (4, 8, 16, 32, 64, 128, 256, 512, 1024)
 
 
-def make_row_buckets(offsets, *, long_chunk=256):
+def make_row_buckets(offsets, *, long_chunk=256, list_empty_rows=True):
     """Prepare degree buckets from CSR offsets for a fixed mask.
 
     The plan is built with tensor operations on the device of offsets, so CUDA
     offsets give a CUDA plan without a host round trip of the row lists. Rows
     above 1,024 entries are cut into chunks of long_chunk entries.
+    list_empty_rows keeps the IDs of rows without entries in the plan, which
+    lets sampled_csr_attention_banded zero only those rows.
     """
     if (offsets.ndim != 1 or not offsets.numel()
             or offsets.dtype != torch.int32 or offsets.numel() - 1 > torch.iinfo(torch.int32).max
@@ -566,8 +571,9 @@ def make_row_buckets(offsets, *, long_chunk=256):
     chunks = (degrees[ids[begin:].long()] + (long_chunk - 1)) // long_chunk
     first = torch.cat((chunks.new_zeros(1), chunks.cumsum(0, dtype=torch.int32)))
     owners = torch.arange(long_count, dtype=torch.int32, device=device).repeat_interleave(chunks)
+    empty = torch.nonzero(band == len(BAND_TILES) + 1, as_tuple=True)[0].int() if list_empty_rows else None
     return RowBuckets(degrees.numel(), nnz, max_degree, ids, tuple(bands),
-                      long_count, long_chunk if long_count else 0, torch.cat((first, owners)))
+                      long_count, long_chunk if long_count else 0, torch.cat((first, owners)), empty)
 
 
 class AttentionEdgeSlots(NamedTuple):
@@ -934,7 +940,9 @@ def sampled_csr_attention_banded(a, b, values, offsets, cols, plan, *, empty_row
     whole rows with whole_warps warps, four rows per CTA up to pack_degree.
     Longer bands stream stream_edges entries at a time with stream_warps
     warps. Rows above 1,024 entries use the chunked launches. Empty rows are
-    zeroed inside the first launch when empty_rows lists them. Inputs follow
+    zeroed inside the first launch when empty_rows or the plan lists them;
+    otherwise the whole output is cleared first, which costs about as much as
+    the attention itself on a wide output with few empty rows. Inputs follow
     sampled_csr_attention. Feature or value tiles above 512 use that function.
     By default one warp reduces whole rows of up to 4,096 padded elements
     (degree 64 at 64 features, 32 at 128) and packs rows up to 2,048 elements
@@ -950,6 +958,8 @@ def sampled_csr_attention_banded(a, b, values, offsets, cols, plan, *, empty_row
             or not _has_pitched_rows(values)):
         raise ValueError("Expected row-major FP32 or BF16 values on the feature device")
     active_count = plan.row_ids.numel()
+    if empty_rows is None:
+        empty_rows = plan.empty_rows
     if empty_rows is not None and (
         empty_rows.shape != (a.shape[0] - active_count,) or empty_rows.device != a.device
         or empty_rows.dtype != torch.int32 or not empty_rows.is_contiguous()
