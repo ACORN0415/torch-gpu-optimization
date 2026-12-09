@@ -1,0 +1,7 @@
+fixture,value_width,mode,kernel,launches,grid_x,block_x,regs_per_thread,shared_bytes,local_bytes_per_thread
+synthetic,65,hybrid-mixed-w2,_attention_window_mixed,32,1280,64,255,40960,0
+synthetic,65,hybrid-mixed-split-v-w2,_attention_window_mixed,32,1280,64,255,24576,0
+synthetic,96,hybrid-mixed-w2,_attention_window_mixed,32,1280,64,212,40960,0
+synthetic,96,hybrid-mixed-split-v-w2,_attention_window_mixed,32,1280,64,135,24576,0
+bcsstk16,96,hybrid-mixed-w2,_attention_window_mixed,32,3122,64,255,40960,0
+bcsstk16,96,hybrid-mixed-split-v-w2,_attention_window_mixed,32,3122,64,255,24576,0

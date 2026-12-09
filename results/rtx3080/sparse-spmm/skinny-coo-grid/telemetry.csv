@@ -1,0 +1,5 @@
+phase,timestamp,pstate,utilization.gpu [%],power.draw [W],clocks.current.graphics [MHz]
+discovery-start,2026/12/07 04:57:33.312,P5,29,26.38,480
+discovery-end,2026/12/07 04:57:49.592,P0,10,159.56,1935
+holdout-start,2026/12/07 04:58:12.752,P8,19,21.62,210
+profile-end,2026/12/07 04:58:57.648,P0,11,91.70,1710

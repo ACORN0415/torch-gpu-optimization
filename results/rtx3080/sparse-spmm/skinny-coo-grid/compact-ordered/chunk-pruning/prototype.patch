@@ -1,0 +1,153 @@
+diff --git a/results/rtx3080/sparse-spmm/skinny-coo-grid/bench_empty_bitmap.py b/results/rtx3080/sparse-spmm/skinny-coo-grid/bench_empty_bitmap.py
+index fc8acb6..7cdd27a 100644
+--- a/results/rtx3080/sparse-spmm/skinny-coo-grid/bench_empty_bitmap.py
++++ b/results/rtx3080/sparse-spmm/skinny-coo-grid/bench_empty_bitmap.py
+@@ -1 +1 @@
+-"""Compare matched initialization or split-row loading for the ordered edge grid."""
++"""Compare matched empty writes, split-row loading, or pruned edge chunks."""
+@@ -17,0 +18 @@ from torch_gpu_optimization.sparse.spmm.sparse_spmm_edge_grid import (
++from torch_gpu_optimization.sparse.spmm.sparse_spmm_packed import natural_csr_spmm
+@@ -29 +30,2 @@ def main():
+-    parser.add_argument("--compare", choices=("empty-bitmap", "split-edges"), default="empty-bitmap")
++    parser.add_argument("--natural-control", action="store_true")
++    parser.add_argument("--compare", choices=("empty-bitmap", "split-edges", "prune-chunks"), default="empty-bitmap")
+@@ -33 +35,2 @@ def main():
+-                                                    "keep128", "skip128", "keep256", "skip256"))
++                                                    "keep128", "skip128", "keep256", "skip256",
++                                                    "retain128", "prune128", "retain256", "prune256"))
+@@ -37,2 +40,5 @@ def main():
+-    split_experiment = args.compare == "split-edges"
+-    baseline_name, candidate_name = ("keep", "skip") if split_experiment else ("list", "auto")
++    baseline_name, candidate_name = {
++        "empty-bitmap": ("list", "auto"),
++        "split-edges": ("keep", "skip"),
++        "prune-chunks": ("retain", "prune"),
++    }[args.compare]
+@@ -54 +60,2 @@ def main():
+-                                           skip_split_edges=split_experiment).to(offsets.device)
++                                           skip_split_edges=args.compare != "empty-bitmap",
++                                           prune_split_chunks=args.compare == "prune-chunks").to(offsets.device)
+@@ -57 +64,4 @@ def main():
+-            if split_experiment:
++            if args.compare == "prune-chunks":
++                baseline = make_edge_grid_spmm_rows(host_offsets, block=block, compress_empty_rows=True,
++                                                    skip_split_edges=True).to(offsets.device)
++            elif args.compare == "split-edges":
+@@ -84,0 +95,2 @@ def main():
++                if args.natural_control:
++                    methods["natural"] = partial(natural_csr_spmm, offsets, columns, values, dense, out=out), 0, 0
+@@ -86,2 +98,2 @@ def main():
+-                plan = layouts[row["method"]][0]
+-                bitmap = plan.empty_rows.ndim == 2
++                plan = layouts[row["method"]][0] if row["method"] in layouts else None
++                bitmap = plan is not None and plan.empty_rows.ndim == 2
+@@ -90,3 +102,6 @@ def main():
+-                                    empty_bytes=plan.empty_rows.nbytes, limits=int(plan.chunk_starts.ndim == 2),
+-                                    chunk_bytes=plan.chunk_starts.nbytes, **row))
+-            print(Path(matrix).name, width, seed, "bitwise, FP64 and replay checked", flush=True)
++                                    empty_bytes=plan.empty_rows.nbytes if plan else 0,
++                                    limits=int(plan is not None and plan.chunk_starts.ndim == 2),
++                                    chunk_bytes=plan.chunk_starts.nbytes if plan else 0,
++                                    edge_chunks=plan.chunk_starts.shape[0] if plan else 0, **row))
++            status = "FP64 checked; profile recorded" if args.profile else "bitwise, FP64 and replay checked"
++            print(Path(matrix).name, width, seed, status, flush=True)
+diff --git a/results/rtx3080/sparse-spmm/skinny-coo-grid/check_compact.py b/results/rtx3080/sparse-spmm/skinny-coo-grid/check_compact.py
+index e69594b..81a20e1 100644
+--- a/results/rtx3080/sparse-spmm/skinny-coo-grid/check_compact.py
++++ b/results/rtx3080/sparse-spmm/skinny-coo-grid/check_compact.py
+@@ -45,2 +45,3 @@ def main():
+-    cases_and_options = product(cases.items(), (1, 3, 4), (128, 256), (False, True), (False, True))
+-    for (label, degrees), width, block, compress, skip_split_edges in cases_and_options:
++    cut_options = ((False, False), (True, False), (True, True))
++    cases_and_options = product(cases.items(), (1, 3, 4), (128, 256), (False, True), cut_options)
++    for (label, degrees), width, block, compress, (skip_split_edges, prune_split_chunks) in cases_and_options:
+@@ -54 +55,2 @@ def main():
+-                                        skip_split_edges=skip_split_edges).to("cuda")
++                                        skip_split_edges=skip_split_edges,
++                                        prune_split_chunks=prune_split_chunks).to("cuda")
+@@ -61,2 +63,3 @@ def main():
+-        _launch_edge_grid_spmm(plan, gpu_offsets, cols, values, dense, out, ordered=False)
+-        torch.testing.assert_close(out.double(), expected, atol=3e-5, rtol=3e-5, msg=label)
++        if not prune_split_chunks:
++            _launch_edge_grid_spmm(plan, gpu_offsets, cols, values, dense, out, ordered=False)
++            torch.testing.assert_close(out.double(), expected, atol=3e-5, rtol=3e-5, msg=label)
+diff --git a/src/torch_gpu_optimization/sparse/spmm/sparse_spmm_edge_grid.py b/src/torch_gpu_optimization/sparse/spmm/sparse_spmm_edge_grid.py
+index 94c9cd4..0ff7841 100644
+--- a/src/torch_gpu_optimization/sparse/spmm/sparse_spmm_edge_grid.py
++++ b/src/torch_gpu_optimization/sparse/spmm/sparse_spmm_edge_grid.py
+@@ -41 +41 @@ def _empty_grid(degrees, block, compress):
+-def _edge_grid_ordinals(bounds, degrees, block, skip_split_edges):
++def _edge_grid_ordinals(bounds, degrees, block, skip_split_edges, prune_split_chunks):
+@@ -77,0 +78,5 @@ def _edge_grid_ordinals(bounds, degrees, block, skip_split_edges):
++        if prune_split_chunks:
++            live = upper > crosses
++            if not live.all():
++                live_chunks = np.flatnonzero(live).astype(np.int32)
++                chunk_starts = np.column_stack((live_chunks, chunk_starts[live]))
+@@ -81 +86,2 @@ def _edge_grid_ordinals(bounds, degrees, block, skip_split_edges):
+-def make_edge_grid_spmm_rows(offsets, *, block=128, compress_empty_rows=False, skip_split_edges=False):
++def make_edge_grid_spmm_rows(offsets, *, block=128, compress_empty_rows=False, skip_split_edges=False,
++                             prune_split_chunks=False):
+@@ -87,0 +94 @@ def make_edge_grid_spmm_rows(offsets, *, block=128, compress_empty_rows=False, s
++    prune_split_chunks also skips entire chunks assigned to the split-row CTAs.
+@@ -97,0 +105,2 @@ def make_edge_grid_spmm_rows(offsets, *, block=128, compress_empty_rows=False, s
++    if type(prune_split_chunks) is not bool:
++        raise ValueError("prune_split_chunks must be a boolean")
+@@ -103 +112,2 @@ def make_edge_grid_spmm_rows(offsets, *, block=128, compress_empty_rows=False, s
+-    arrays = (*_edge_grid_ordinals(bounds, degrees, block, skip_split_edges), empty)
++    arrays = (*_edge_grid_ordinals(bounds, degrees, block, skip_split_edges or prune_split_chunks,
++                                  prune_split_chunks), empty)
+@@ -115,2 +125,9 @@ def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense
+-                   HAS_LIMITS: tl.constexpr):
+-    begin = tile.to(tl.int64) * BLOCK
++                   CHUNK_FIELDS: tl.constexpr):
++    if CHUNK_FIELDS == 3:
++        record = chunk_starts + tile.to(tl.int64) * 3
++        chunk = tl.load(record)
++        metadata = record + 1
++    else:
++        chunk = tile
++        metadata = chunk_starts + (tile.to(tl.int64) * 2 if CHUNK_FIELDS == 2 else tile)
++    begin = chunk.to(tl.int64) * BLOCK
+@@ -120,3 +137,2 @@ def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense
+-    chunk_start = tile.to(tl.int64) * 2 if HAS_LIMITS else tile
+-    if ORDERED and HAS_LIMITS:
+-        limits = tl.load(chunk_starts + chunk_start + 1)
++    if ORDERED and CHUNK_FIELDS > 1:
++        limits = tl.load(metadata + 1)
+@@ -130 +146 @@ def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense
+-    row_base = tl.load(chunk_starts + chunk_start)
++    row_base = tl.load(metadata)
+@@ -133 +149 @@ def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense
+-        if not HAS_LIMITS:
++        if CHUNK_FIELDS == 1:
+@@ -163 +179 @@ def _compact_spmm(ordinals, rows, chunk_starts, split_rows, empty_rows, offsets,
+-                  EMPTY_BITMAP: tl.constexpr, HAS_LIMITS: tl.constexpr):
++                  EMPTY_BITMAP: tl.constexpr, CHUNK_FIELDS: tl.constexpr):
+@@ -170 +186 @@ def _compact_spmm(ordinals, rows, chunk_starts, split_rows, empty_rows, offsets,
+-                           tile, feature, lane, nnz, WIDTH, BLOCK, True, HAS_LIMITS)
++                           tile, feature, lane, nnz, WIDTH, BLOCK, True, CHUNK_FIELDS)
+@@ -189 +205 @@ def _compact_spmm(ordinals, rows, chunk_starts, split_rows, empty_rows, offsets,
+-                       tile, feature, lane, nnz, WIDTH, BLOCK, False, HAS_LIMITS)
++                       tile, feature, lane, nnz, WIDTH, BLOCK, False, CHUNK_FIELDS)
+@@ -193,0 +210 @@ def _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, *, ordere
++    chunk_fields = plan.chunk_starts.shape[1] if plan.chunk_starts.ndim == 2 else 1
+@@ -202,0 +220,2 @@ def _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, *, ordere
++        if chunk_fields == 3:
++            raise ValueError("Pruned edge-grid plans require the deterministic route")
+@@ -208 +227 @@ def _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, *, ordere
+-                                          ordered and bitmap, plan.chunk_starts.ndim == 2, num_warps=4)
++                                          ordered and bitmap, chunk_fields, num_warps=4)
+@@ -230 +249,4 @@ def edge_grid_csr_spmm(offsets, columns, values, dense, plan, *, out=None):
+-    if (not isinstance(plan, EdgeGridRows) or plan.row_count != rows or plan.block not in (128, 256)
++    if not isinstance(plan, EdgeGridRows) or plan.block not in (128, 256):
++        raise ValueError("Expected an edge-grid row plan")
++    full_chunks = triton.cdiv(columns.numel(), plan.block)
++    if (plan.row_count != rows
+@@ -232,3 +254,3 @@ def edge_grid_csr_spmm(offsets, columns, values, dense, plan, *, out=None):
+-            or not (plan.chunk_starts.ndim == 1
+-                    or (plan.chunk_starts.ndim == 2 and plan.chunk_starts.shape[1] == 2))
+-            or plan.chunk_starts.shape[0] != triton.cdiv(columns.numel(), plan.block)
++            or not (plan.chunk_starts.shape in ((full_chunks,), (full_chunks, 2))
++                    or (plan.chunk_starts.ndim == 2 and plan.chunk_starts.shape[1] == 3
++                        and plan.chunk_starts.shape[0] <= full_chunks))

@@ -1,0 +1,7 @@
+f7b02d2bfa867eeefbd1738c5a5ff7d4b3d9ed40
+Benchmark diff SHA256: 93d714ba553fe3b10e9d9c0507bc35e8c3e409636934d5f5a2d2bca5352962e7
+2.14.1+cu126 12.6 3.8.0
+NVIDIA Nsight Systems version 2025.5.2.266-255236693005v0
+51bf1e2cace269b884481a8502474efa67c0fd01d998ff7f5a154d7d3e527f27  /home/python-gpu-audit/results/local/spmm-matrices/ca-AstroPh.txt.gz
+4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f  /home/python-gpu-audit/results/local/spmm-matrices/email-Eu-core.txt.gz
+7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc  /home/python-gpu-audit/results/local/spmm-matrices/wiki-Vote.txt.gz

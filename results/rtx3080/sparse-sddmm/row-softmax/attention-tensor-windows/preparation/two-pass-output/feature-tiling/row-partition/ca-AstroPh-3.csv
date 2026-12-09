@@ -1,0 +1,5 @@
+matrix,seed,method,max_degree,peak_extra_bytes,graph_us,partition_prep_us,segment_bytes
+ca-AstroPh.txt.gz,3,separate,504,2010112,913.344,0,0
+ca-AstroPh.txt.gz,3,segmented,504,2010112,836.16,110480.012,286960
+ca-AstroPh.txt.gz,3,split128,504,2010112,1064.576,110134.768,25200
+ca-AstroPh.txt.gz,3,split256,504,2010112,1263.808,109975.842,4600

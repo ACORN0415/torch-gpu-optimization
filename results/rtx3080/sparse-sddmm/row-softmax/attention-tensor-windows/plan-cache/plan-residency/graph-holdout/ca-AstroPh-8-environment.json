@@ -1,0 +1,32 @@
+{
+  "matrix": "ca-AstroPh.txt.gz",
+  "rows": 133280,
+  "columns": 133280,
+  "edges": 396160,
+  "phase": 8,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "profile": null,
+  "commit": "ce0c6421269bc6b4eabb7860e329f8c279c2a0fd",
+  "cache_miss_us": 24929.920997237787,
+  "plan_bytes": 2654872,
+  "selected_edges": 3782,
+  "qk_width": 33,
+  "value_width": 67,
+  "remainder_schedule": "online",
+  "short_qk_tile": 32,
+  "resident_setup": {
+    "resident-packed": {
+      "setup_us": 3837.3379939002916,
+      "allocated_bytes": 2651648
+    },
+    "resident-packed-online": {
+      "setup_us": 2630.783012136817,
+      "allocated_bytes": 2860544
+    },
+    "resident-auto": {
+      "setup_us": 10595.22500145249,
+      "allocated_bytes": 2655232
+    }
+  }
+}

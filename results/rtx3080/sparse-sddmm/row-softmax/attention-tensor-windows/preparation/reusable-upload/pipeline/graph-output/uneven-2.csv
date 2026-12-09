@@ -1,0 +1,7 @@
+phase,calls,method,median_batch_us,peak_extra_bytes,upload_buffer_bytes,capture_us,graph_reserved_bytes,out_payload_bytes,out_reserved_bytes
+2,2,graph-overlap,3142.744,0,9898752,1688.431,56623104,0,0
+2,2,graph-overlap-out,3134.908,0,9898752,759.031,0,37842136,35651584
+2,16,graph-overlap,23705.403,0,9898752,4047.36,92274688,0,0
+2,16,graph-overlap-out,23556.522,0,9898752,2996.368,0,37842136,35651584
+2,64,graph-overlap,94407.307,0,9898752,12149.331,92274688,0,0
+2,64,graph-overlap-out,94520.498,0,9898752,9351.351,0,37842136,35651584

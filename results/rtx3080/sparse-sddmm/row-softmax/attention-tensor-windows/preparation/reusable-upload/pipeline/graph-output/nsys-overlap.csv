@@ -1,0 +1,5 @@
+capture,h2d_copies,kernels,h2d_bytes,h2d_us,overlap_us,overlap_pct,overlapping_copy_streams
+structural-graph-overlap,64,64,42217472,3349.416,2764.395,82.534,1
+structural-graph-overlap-out,64,64,42217472,3348.046,2717.102,81.155,1
+uneven-graph-overlap,64,64,316760064,24390.624,2389.43,9.797,1
+uneven-graph-overlap-out,64,64,316760064,24396.985,2042.958,8.374,1

@@ -1,0 +1,7 @@
+mode,kernel,launches,min_grid_x,max_grid_x,block_x,min_regs_per_thread,max_regs_per_thread,max_shared_bytes
+hybrid-mixed,_attention_window_mixed,32,1280,1280,128,226,226,40960
+hybrid-split,_attention_window,64,128,128,128,120,226,40960
+hybrid-split,_packed_attention,32,1024,1024,128,168,168,2048
+mixed-up-to-64,_attention_window,32,128,128,128,226,226,40960
+mixed-up-to-64,_attention_window_mixed,32,1152,1152,128,168,168,20480
+cap-64,_attention_window_mixed,32,1664,1664,128,168,168,20480

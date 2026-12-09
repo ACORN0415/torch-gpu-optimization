@@ -1,0 +1,7 @@
+pair,calls,allocated_output_us,caller_output_us,median_reduction_pct,allocated_output_capture_us,caller_output_capture_us,allocated_output_graph_reserved_bytes,caller_output_graph_reserved_bytes,caller_output_payload_bytes,caller_output_reserved_bytes,caller_output_total_reserved_bytes
+structural,2,380.403,379.801,0.053,1269.896,723.602,20971520,0,4510976,0,0
+structural,16,2310.319,2310.678,-0.139,3226.869,2687.254,20971520,0,4510976,0,0
+structural,64,9231.919,9266.173,2.102,10359.36,9427.247,20971520,0,4510976,0,0
+uneven,2,3139.418,3139.794,-0.232,1652.606,634.318,56623104,0,37842136,35651584,35651584
+uneven,16,23705.403,23674.754,0.628,4047.36,2889.576,92274688,0,37842136,35651584,35651584
+uneven,64,94703.817,94690.479,-0.097,11830.945,9351.351,92274688,0,37842136,35651584,35651584

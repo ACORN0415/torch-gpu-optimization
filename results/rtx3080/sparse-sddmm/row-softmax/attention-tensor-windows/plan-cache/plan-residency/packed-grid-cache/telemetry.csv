@@ -1,0 +1,5 @@
+phase,timestamp,pstate,utilization.gpu [%],power.draw [W],clocks.current.graphics [MHz]
+measure-start,2026/12/07 04:42:14.121,P5,56,26.84,435
+check-end,2026/12/07 04:46:16.060,P8,3,23.92,300
+profile-start,2026/12/07 04:46:16.108,P8,3,23.92,300
+profile-end,2026/12/07 04:46:26.289,P0,0,89.68,1710

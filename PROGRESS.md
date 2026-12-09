@@ -2,7 +2,7 @@
 
 [한국어](PROGRESS.ko.md)
 
-The measured results below come from an RTX 3080. Each milestone links to the corresponding raw benchmark. The repository also includes test programs that print each completed test or benchmark case as it runs.
+The milestone measurements below used an RTX 3080. Follow-up runtime measurements on RTX 4090 cover selected histogram, grouped GEMM, MoE, linear, and sparse workloads. Each report states its device and timing scope. [RTX 4090 reports](results/rtx4090/README.md)
 
 | Status | Milestone | What was verified |
 |---|---|---|
@@ -15,7 +15,9 @@ The measured results below come from an RTX 3080. Each milestone links to the co
 ## Open validation
 
 - [x] Compare against vLLM with matching routing, SwiGLU, weights, dtype, and output combination. [RTX 3080 results](results/rtx3080/moe-vllm.csv)
-- [ ] Measure the same routed workloads on additional GPU architectures.
+- [x] Re-run selected routed expert workloads on RTX 4090, including the matched-tile SwiGLU epilogue. [RTX 4090 MoE measurements](results/rtx4090/README.md#moe-forward-and-routing)
+- [ ] Repeat the matched vLLM comparison with tuned configurations on additional GPUs and measure end-to-end serving effects on more models.
+- [ ] Collect runtime results on server-class Hopper and Blackwell GPUs. [Offline compiler targets](results/offline/histogram/compile-targets.csv)
 - [x] Evaluate separate projection tiles on held-out token counts. One setting did not generalize across shapes. [Validation](results/rtx3080/moe-tile-validation.csv)
 
 ## Watch a benchmark as it runs

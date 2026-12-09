@@ -1,0 +1,127 @@
+matrix,width,seed,policy,picked,fastest,picked_us,fastest_us,regret_pct,saving_vs_csr_w4_pct,coverage,density,donors
+bcsstk14.tar.gz,32,57,csr-w4,csr-online-w4,hybrid-mixed-w2,31.52,7.216,336.807,0.0,0.93734,0.281961,
+bcsstk14.tar.gz,32,57,coverage,hybrid-mixed-w2,hybrid-mixed-w2,7.216,7.216,0.0,77.107,0.93734,0.281961,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,32,57,structure,hybrid-mixed-w2,hybrid-mixed-w2,7.216,7.216,0.0,77.107,0.93734,0.281961,bcsstk17.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,32,83,csr-w4,csr-online-w4,hybrid-mixed-w2,31.344,7.008,347.26,0.0,0.93734,0.281961,
+bcsstk14.tar.gz,32,83,coverage,hybrid-mixed-w2,hybrid-mixed-w2,7.008,7.008,0.0,77.642,0.93734,0.281961,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,32,83,structure,hybrid-mixed-w2,hybrid-mixed-w2,7.008,7.008,0.0,77.642,0.93734,0.281961,bcsstk17.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,32,109,csr-w4,csr-online-w4,hybrid-mixed-w2,27.711,6.208,346.376,0.0,0.93734,0.281961,
+bcsstk14.tar.gz,32,109,coverage,hybrid-mixed-w2,hybrid-mixed-w2,6.208,6.208,0.0,77.597,0.93734,0.281961,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,32,109,structure,hybrid-mixed-w2,hybrid-mixed-w2,6.208,6.208,0.0,77.597,0.93734,0.281961,bcsstk17.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,67,57,csr-w4,csr-online-w4,hybrid-mixed-w4,47.4375,12.464,280.596,0.0,0.93734,0.281961,
+bcsstk14.tar.gz,67,57,coverage,hybrid-mixed-w4,hybrid-mixed-w4,12.464,12.464,0.0,73.725,0.93734,0.281961,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,67,57,structure,mixed-up-to-64-w2,hybrid-mixed-w4,34.912,12.464,180.103,26.404,0.93734,0.281961,bcsstk17.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,67,83,csr-w4,csr-online-w4,hybrid-mixed-w4,47.728,12.494,282.007,0.0,0.93734,0.281961,
+bcsstk14.tar.gz,67,83,coverage,hybrid-mixed-w4,hybrid-mixed-w4,12.494,12.494,0.0,73.822,0.93734,0.281961,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,67,83,structure,mixed-up-to-64-w2,hybrid-mixed-w4,49.952,12.494,299.808,-4.66,0.93734,0.281961,bcsstk17.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,67,109,csr-w4,csr-online-w4,hybrid-mixed-w4,48.285,12.912,273.954,0.0,0.93734,0.281961,
+bcsstk14.tar.gz,67,109,coverage,hybrid-mixed-w4,hybrid-mixed-w4,12.912,12.912,0.0,73.259,0.93734,0.281961,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+bcsstk14.tar.gz,67,109,structure,mixed-up-to-64-w2,hybrid-mixed-w4,34.368,12.912,166.171,28.823,0.93734,0.281961,bcsstk17.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+ca-AstroPh.txt.gz,32,57,csr-w4,csr-online-w4,csr-online-w2,181.584,161.552,12.4,0.0,0.009547,0.068396,
+ca-AstroPh.txt.gz,32,57,coverage,hybrid-split-w2,csr-online-w2,166.528,161.552,3.08,8.291,0.009547,0.068396,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+ca-AstroPh.txt.gz,32,57,structure,hybrid-mixed-w2,csr-online-w2,186.75201,161.552,15.599,-2.846,0.009547,0.068396,cage12.tar.gz wiki-Vote.txt.gz two-pools-64-7.txt.gz
+ca-AstroPh.txt.gz,32,83,csr-w4,csr-online-w4,csr-online-w2,172.176,160.78401,7.085,0.0,0.009547,0.068396,
+ca-AstroPh.txt.gz,32,83,coverage,hybrid-split-w2,csr-online-w2,165.24801,160.78401,2.776,4.024,0.009547,0.068396,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+ca-AstroPh.txt.gz,32,83,structure,hybrid-mixed-w2,csr-online-w2,209.07199,160.78401,30.033,-21.429,0.009547,0.068396,cage12.tar.gz wiki-Vote.txt.gz two-pools-64-7.txt.gz
+ca-AstroPh.txt.gz,32,109,csr-w4,csr-online-w4,csr-online-w2,182.752,161.23199,13.347,0.0,0.009547,0.068396,
+ca-AstroPh.txt.gz,32,109,coverage,hybrid-split-w2,csr-online-w2,164.976,161.23199,2.322,9.727,0.009547,0.068396,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+ca-AstroPh.txt.gz,32,109,structure,hybrid-mixed-w2,csr-online-w2,188.99199,161.23199,17.217,-3.414,0.009547,0.068396,cage12.tar.gz wiki-Vote.txt.gz two-pools-64-7.txt.gz
+ca-AstroPh.txt.gz,67,57,csr-w4,csr-online-w4,csr-online-w4,505.696,505.696,0.0,0.0,0.009547,0.068396,
+ca-AstroPh.txt.gz,67,57,coverage,hybrid-mixed-w4,csr-online-w4,525.61599,505.696,3.939,-3.939,0.009547,0.068396,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+ca-AstroPh.txt.gz,67,57,structure,mixed-up-to-64-w4,csr-online-w4,516.08002,505.696,2.053,-2.053,0.009547,0.068396,cage12.tar.gz wiki-Vote.txt.gz two-pools-64-7.txt.gz
+ca-AstroPh.txt.gz,67,83,csr-w4,csr-online-w4,csr-online-w4,508.7325,508.7325,0.0,0.0,0.009547,0.068396,
+ca-AstroPh.txt.gz,67,83,coverage,hybrid-mixed-w4,csr-online-w4,523.21601,508.7325,2.847,-2.847,0.009547,0.068396,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+ca-AstroPh.txt.gz,67,83,structure,mixed-up-to-64-w4,csr-online-w4,511.35999,508.7325,0.516,-0.516,0.009547,0.068396,cage12.tar.gz wiki-Vote.txt.gz two-pools-64-7.txt.gz
+ca-AstroPh.txt.gz,67,109,csr-w4,csr-online-w4,hybrid-split-w4,506.12801,502.96003,0.63,0.0,0.009547,0.068396,
+ca-AstroPh.txt.gz,67,109,coverage,hybrid-mixed-w4,hybrid-split-w4,523.28002,502.96003,4.04,-3.389,0.009547,0.068396,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+ca-AstroPh.txt.gz,67,109,structure,mixed-up-to-64-w4,hybrid-split-w4,507.10398,502.96003,0.824,-0.193,0.009547,0.068396,cage12.tar.gz wiki-Vote.txt.gz two-pools-64-7.txt.gz
+ca-GrQc.txt.gz,32,57,csr-w4,csr-online-w4,csr-online-w2,64.864,53.216,21.888,0.0,0.0,0.0,
+ca-GrQc.txt.gz,32,57,coverage,csr-online-w2,csr-online-w2,53.216,53.216,0.0,17.958,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,32,57,structure,csr-online-w2,csr-online-w2,53.216,53.216,0.0,17.958,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,32,83,csr-w4,csr-online-w4,csr-online-w2,64.288,52.896,21.537,0.0,0.0,0.0,
+ca-GrQc.txt.gz,32,83,coverage,csr-online-w2,csr-online-w2,52.896,52.896,0.0,17.72,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,32,83,structure,csr-online-w2,csr-online-w2,52.896,52.896,0.0,17.72,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,32,109,csr-w4,csr-online-w4,csr-online-w2,19.536,16.8785,15.745,0.0,0.0,0.0,
+ca-GrQc.txt.gz,32,109,coverage,csr-online-w2,csr-online-w2,16.8785,16.8785,0.0,13.603,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,32,109,structure,csr-online-w2,csr-online-w2,16.8785,16.8785,0.0,13.603,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,67,57,csr-w4,csr-online-w4,csr-online-w4,80.0,80.0,0.0,0.0,0.0,0.0,
+ca-GrQc.txt.gz,67,57,coverage,csr-online-w2,csr-online-w4,86.288,80.0,7.86,-7.86,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,67,57,structure,csr-online-w2,csr-online-w4,86.288,80.0,7.86,-7.86,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,67,83,csr-w4,csr-online-w4,csr-online-w4,68.016,68.016,0.0,0.0,0.0,0.0,
+ca-GrQc.txt.gz,67,83,coverage,csr-online-w2,csr-online-w4,88.416,68.016,29.993,-29.993,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,67,83,structure,csr-online-w2,csr-online-w4,88.416,68.016,29.993,-29.993,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,67,109,csr-w4,csr-online-w4,csr-online-w4,61.808,61.808,0.0,0.0,0.0,0.0,
+ca-GrQc.txt.gz,67,109,coverage,csr-online-w2,csr-online-w4,81.328,61.808,31.582,-31.582,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+ca-GrQc.txt.gz,67,109,structure,csr-online-w2,csr-online-w4,81.328,61.808,31.582,-31.582,0.0,0.0,bcsstk16.tar.gz bcsstk17.tar.gz bcsstk18.tar.gz cage12.tar.gz two-pools-32-4.txt.gz two-pools-64-1.txt.gz two-pools-64-4.txt.gz two-pools-64-7.txt.gz wiki-Vote.txt.gz
+crystk01.tar.gz,32,57,csr-w4,csr-online-w4,hybrid-split-w2,105.424,89.04,18.401,0.0,0.070474,0.362337,
+crystk01.tar.gz,32,57,coverage,hybrid-split-w2,hybrid-split-w2,89.04,89.04,0.0,15.541,0.070474,0.362337,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+crystk01.tar.gz,32,57,structure,hybrid-mixed-w2,hybrid-split-w2,101.824,89.04,14.358,3.415,0.070474,0.362337,bcsstk16.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+crystk01.tar.gz,32,83,csr-w4,csr-online-w4,mixed-up-to-64-w2,105.584,79.344,33.071,0.0,0.070474,0.362337,
+crystk01.tar.gz,32,83,coverage,hybrid-split-w2,mixed-up-to-64-w2,87.632,79.344,10.446,17.003,0.070474,0.362337,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+crystk01.tar.gz,32,83,structure,hybrid-mixed-w2,mixed-up-to-64-w2,93.4065,79.344,17.723,11.533,0.070474,0.362337,bcsstk16.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+crystk01.tar.gz,32,109,csr-w4,csr-online-w4,hybrid-split-w2,117.936,80.288,46.891,0.0,0.070474,0.362337,
+crystk01.tar.gz,32,109,coverage,hybrid-split-w2,hybrid-split-w2,80.288,80.288,0.0,31.922,0.070474,0.362337,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+crystk01.tar.gz,32,109,structure,hybrid-mixed-w2,hybrid-split-w2,94.544,80.288,17.756,19.834,0.070474,0.362337,bcsstk16.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+crystk01.tar.gz,67,57,csr-w4,csr-online-w4,csr-online-w2,190.78401,170.288,12.036,0.0,0.070474,0.362337,
+crystk01.tar.gz,67,57,coverage,hybrid-mixed-w4,csr-online-w2,183.47199,170.288,7.742,3.833,0.070474,0.362337,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+crystk01.tar.gz,67,57,structure,mixed-up-to-64-w2,csr-online-w2,175.584,170.288,3.11,7.967,0.070474,0.362337,bcsstk16.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+crystk01.tar.gz,67,83,csr-w4,csr-online-w4,mixed-up-to-64-w2,188.464,154.992,21.596,0.0,0.070474,0.362337,
+crystk01.tar.gz,67,83,coverage,hybrid-mixed-w4,mixed-up-to-64-w2,181.408,154.992,17.043,3.744,0.070474,0.362337,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+crystk01.tar.gz,67,83,structure,mixed-up-to-64-w2,mixed-up-to-64-w2,154.992,154.992,0.0,17.76,0.070474,0.362337,bcsstk16.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+crystk01.tar.gz,67,109,csr-w4,csr-online-w4,mixed-up-to-64-w2,190.704,165.856,14.982,0.0,0.070474,0.362337,
+crystk01.tar.gz,67,109,coverage,hybrid-mixed-w4,mixed-up-to-64-w2,175.984,165.856,6.107,7.719,0.070474,0.362337,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+crystk01.tar.gz,67,109,structure,mixed-up-to-64-w2,mixed-up-to-64-w2,165.856,165.856,0.0,13.03,0.070474,0.362337,bcsstk16.tar.gz two-pools-64-1.txt.gz two-pools-32-4.txt.gz
+email-Eu-core.txt.gz,32,57,csr-w4,csr-online-w4,csr-online-w4,26.112,26.112,0.0,0.0,0.017246,0.071777,
+email-Eu-core.txt.gz,32,57,coverage,hybrid-split-w2,csr-online-w4,31.616,26.112,21.078,-21.078,0.017246,0.071777,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+email-Eu-core.txt.gz,32,57,structure,hybrid-mixed-w2,csr-online-w4,30.096,26.112,15.257,-15.257,0.017246,0.071777,wiki-Vote.txt.gz two-pools-64-7.txt.gz two-pools-64-4.txt.gz
+email-Eu-core.txt.gz,32,83,csr-w4,csr-online-w4,csr-online-w2,23.328,23.264,0.275,0.0,0.017246,0.071777,
+email-Eu-core.txt.gz,32,83,coverage,hybrid-split-w2,csr-online-w2,27.6,23.264,18.638,-18.313,0.017246,0.071777,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+email-Eu-core.txt.gz,32,83,structure,hybrid-mixed-w2,csr-online-w2,26.192,23.264,12.586,-12.277,0.017246,0.071777,wiki-Vote.txt.gz two-pools-64-7.txt.gz two-pools-64-4.txt.gz
+email-Eu-core.txt.gz,32,109,csr-w4,csr-online-w4,csr-online-w4,23.024,23.024,0.0,0.0,0.017246,0.071777,
+email-Eu-core.txt.gz,32,109,coverage,hybrid-split-w2,csr-online-w4,27.584,23.024,19.805,-19.805,0.017246,0.071777,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+email-Eu-core.txt.gz,32,109,structure,hybrid-mixed-w2,csr-online-w4,26.192,23.024,13.76,-13.76,0.017246,0.071777,wiki-Vote.txt.gz two-pools-64-7.txt.gz two-pools-64-4.txt.gz
+email-Eu-core.txt.gz,67,57,csr-w4,csr-online-w4,csr-online-w4,36.704,36.704,0.0,0.0,0.017246,0.071777,
+email-Eu-core.txt.gz,67,57,coverage,hybrid-mixed-w4,csr-online-w4,37.952,36.704,3.4,-3.4,0.017246,0.071777,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+email-Eu-core.txt.gz,67,57,structure,csr-online-w2,csr-online-w4,57.536,36.704,56.757,-56.757,0.017246,0.071777,wiki-Vote.txt.gz two-pools-64-7.txt.gz two-pools-64-4.txt.gz
+email-Eu-core.txt.gz,67,83,csr-w4,csr-online-w4,csr-online-w4,32.7995,32.7995,0.0,0.0,0.017246,0.071777,
+email-Eu-core.txt.gz,67,83,coverage,hybrid-mixed-w4,csr-online-w4,33.312,32.7995,1.563,-1.563,0.017246,0.071777,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+email-Eu-core.txt.gz,67,83,structure,csr-online-w2,csr-online-w4,52.8615,32.7995,61.166,-61.166,0.017246,0.071777,wiki-Vote.txt.gz two-pools-64-7.txt.gz two-pools-64-4.txt.gz
+email-Eu-core.txt.gz,67,109,csr-w4,csr-online-w4,csr-online-w4,32.208,32.208,0.0,0.0,0.017246,0.071777,
+email-Eu-core.txt.gz,67,109,coverage,hybrid-mixed-w4,csr-online-w4,33.392,32.208,3.676,-3.676,0.017246,0.071777,wiki-Vote.txt.gz cage12.tar.gz bcsstk16.tar.gz
+email-Eu-core.txt.gz,67,109,structure,csr-online-w2,csr-online-w4,53.04,32.208,64.68,-64.68,0.017246,0.071777,wiki-Vote.txt.gz two-pools-64-7.txt.gz two-pools-64-4.txt.gz
+nasa1824.tar.gz,32,57,csr-w4,csr-online-w4,hybrid-mixed-w4,49.936,27.728,80.092,0.0,0.991201,0.173297,
+nasa1824.tar.gz,32,57,coverage,hybrid-mixed-w2,hybrid-mixed-w4,58.192,27.728,109.867,-16.533,0.991201,0.173297,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,32,57,structure,hybrid-mixed-w2,hybrid-mixed-w4,58.192,27.728,109.867,-16.533,0.991201,0.173297,bcsstk18.tar.gz two-pools-64-4.txt.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,32,83,csr-w4,csr-online-w4,hybrid-mixed-w4,17.136,9.328,83.705,0.0,0.991201,0.173297,
+nasa1824.tar.gz,32,83,coverage,hybrid-mixed-w2,hybrid-mixed-w4,19.872,9.328,113.036,-15.966,0.991201,0.173297,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,32,83,structure,hybrid-mixed-w2,hybrid-mixed-w4,19.872,9.328,113.036,-15.966,0.991201,0.173297,bcsstk18.tar.gz two-pools-64-4.txt.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,32,109,csr-w4,csr-online-w4,hybrid-mixed-w4,14.928,8.1745,82.617,0.0,0.991201,0.173297,
+nasa1824.tar.gz,32,109,coverage,hybrid-mixed-w2,hybrid-mixed-w4,17.456,8.1745,113.542,-16.935,0.991201,0.173297,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,32,109,structure,hybrid-mixed-w2,hybrid-mixed-w4,17.456,8.1745,113.542,-16.935,0.991201,0.173297,bcsstk18.tar.gz two-pools-64-4.txt.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,67,57,csr-w4,csr-online-w4,hybrid-mixed-w4,37.0685,10.992,237.232,0.0,0.991201,0.173297,
+nasa1824.tar.gz,67,57,coverage,hybrid-mixed-w4,hybrid-mixed-w4,10.992,10.992,0.0,70.347,0.991201,0.173297,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,67,57,structure,mixed-up-to-64-w2,hybrid-mixed-w4,37.808,10.992,243.959,-1.995,0.991201,0.173297,bcsstk18.tar.gz two-pools-64-4.txt.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,67,83,csr-w4,csr-online-w4,hybrid-mixed-w4,32.88,9.648,240.796,0.0,0.991201,0.173297,
+nasa1824.tar.gz,67,83,coverage,hybrid-mixed-w4,hybrid-mixed-w4,9.648,9.648,0.0,70.657,0.991201,0.173297,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,67,83,structure,mixed-up-to-64-w2,hybrid-mixed-w4,33.184,9.648,243.947,-0.925,0.991201,0.173297,bcsstk18.tar.gz two-pools-64-4.txt.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,67,109,csr-w4,csr-online-w4,hybrid-mixed-w4,32.896,9.664,240.397,0.0,0.991201,0.173297,
+nasa1824.tar.gz,67,109,coverage,hybrid-mixed-w4,hybrid-mixed-w4,9.664,9.664,0.0,70.623,0.991201,0.173297,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nasa1824.tar.gz,67,109,structure,mixed-up-to-64-w2,hybrid-mixed-w4,33.136,9.664,242.881,-0.73,0.991201,0.173297,bcsstk18.tar.gz two-pools-64-4.txt.gz two-pools-32-4.txt.gz
+nos3.tar.gz,32,57,csr-w4,csr-online-w4,hybrid-mixed-w2,42.72,10.032,325.837,0.0,1.0,0.257878,
+nos3.tar.gz,32,57,coverage,hybrid-mixed-w2,hybrid-mixed-w2,10.032,10.032,0.0,76.517,1.0,0.257878,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nos3.tar.gz,32,57,structure,hybrid-mixed-w2,hybrid-mixed-w2,10.032,10.032,0.0,76.517,1.0,0.257878,two-pools-64-1.txt.gz two-pools-32-4.txt.gz two-pools-64-4.txt.gz
+nos3.tar.gz,32,83,csr-w4,csr-online-w4,hybrid-split-w4,42.816,10.048,326.115,0.0,1.0,0.257878,
+nos3.tar.gz,32,83,coverage,hybrid-mixed-w2,hybrid-split-w4,10.08,10.048,0.318,76.457,1.0,0.257878,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nos3.tar.gz,32,83,structure,hybrid-mixed-w2,hybrid-split-w4,10.08,10.048,0.318,76.457,1.0,0.257878,two-pools-64-1.txt.gz two-pools-32-4.txt.gz two-pools-64-4.txt.gz
+nos3.tar.gz,32,109,csr-w4,csr-online-w4,hybrid-mixed-w4,25.264,6.336,298.737,0.0,1.0,0.257878,
+nos3.tar.gz,32,109,coverage,hybrid-mixed-w2,hybrid-mixed-w4,6.368,6.336,0.505,74.794,1.0,0.257878,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nos3.tar.gz,32,109,structure,hybrid-mixed-w2,hybrid-mixed-w4,6.368,6.336,0.505,74.794,1.0,0.257878,two-pools-64-1.txt.gz two-pools-32-4.txt.gz two-pools-64-4.txt.gz
+nos3.tar.gz,67,57,csr-w4,csr-online-w4,hybrid-split-w4,18.288,5.12,257.188,0.0,1.0,0.257878,
+nos3.tar.gz,67,57,coverage,hybrid-mixed-w4,hybrid-split-w4,5.7115,5.12,11.553,68.769,1.0,0.257878,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nos3.tar.gz,67,57,structure,mixed-up-to-64-w2,hybrid-split-w4,5.872,5.12,14.687,67.892,1.0,0.257878,two-pools-64-1.txt.gz two-pools-32-4.txt.gz two-pools-64-4.txt.gz
+nos3.tar.gz,67,83,csr-w4,csr-online-w4,hybrid-split-w2,18.208,5.0715,259.026,0.0,1.0,0.257878,
+nos3.tar.gz,67,83,coverage,hybrid-mixed-w4,hybrid-split-w2,5.104,5.0715,0.641,71.968,1.0,0.257878,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nos3.tar.gz,67,83,structure,mixed-up-to-64-w2,hybrid-split-w2,5.072,5.0715,0.01,72.144,1.0,0.257878,two-pools-64-1.txt.gz two-pools-32-4.txt.gz two-pools-64-4.txt.gz
+nos3.tar.gz,67,109,csr-w4,csr-online-w4,hybrid-mixed-w4,15.9815,4.4475,259.337,0.0,1.0,0.257878,
+nos3.tar.gz,67,109,coverage,hybrid-mixed-w4,hybrid-mixed-w4,4.4475,4.4475,0.0,72.171,1.0,0.257878,bcsstk18.tar.gz bcsstk17.tar.gz two-pools-32-4.txt.gz
+nos3.tar.gz,67,109,structure,mixed-up-to-64-w2,hybrid-mixed-w4,4.48,4.4475,0.731,71.968,1.0,0.257878,two-pools-64-1.txt.gz two-pools-32-4.txt.gz two-pools-64-4.txt.gz

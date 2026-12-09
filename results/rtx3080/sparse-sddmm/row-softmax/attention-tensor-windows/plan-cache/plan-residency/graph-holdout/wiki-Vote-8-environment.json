@@ -1,0 +1,32 @@
+{
+  "matrix": "wiki-Vote.txt.gz",
+  "rows": 8298,
+  "columns": 8298,
+  "edges": 103689,
+  "phase": 8,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "profile": null,
+  "commit": "ce0c6421269bc6b4eabb7860e329f8c279c2a0fd",
+  "cache_miss_us": 8475.50600883551,
+  "plan_bytes": 476664,
+  "selected_edges": 5414,
+  "qk_width": 33,
+  "value_width": 67,
+  "remainder_schedule": "online",
+  "short_qk_tile": 32,
+  "resident_setup": {
+    "resident-packed": {
+      "setup_us": 1079.8430012073368,
+      "allocated_bytes": 482304
+    },
+    "resident-packed-online": {
+      "setup_us": 753.5329932579771,
+      "allocated_bytes": 482304
+    },
+    "resident-auto": {
+      "setup_us": 3658.6389906005934,
+      "allocated_bytes": 477184
+    }
+  }
+}

@@ -1,0 +1,5 @@
+matrix,phase,method,plan_bytes,packed_bytes,prepare_us,upload_us
+cage12.tar.gz,3,separate,9248612,9248896,0,1017.681
+cage12.tar.gz,3,repack,9248612,9248896,0,1996.812
+cage12.tar.gz,3,prepared,9248612,9248896,484.993,882.512
+cage12.tar.gz,3,pinned,9248612,9248896,643.886,766.351

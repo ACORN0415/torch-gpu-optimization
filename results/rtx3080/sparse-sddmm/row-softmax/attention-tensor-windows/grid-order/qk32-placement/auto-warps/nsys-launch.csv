@@ -1,0 +1,3 @@
+capture,gridX,gridY,gridZ,blockX,blockY,blockZ,registersPerThread,staticSharedMemory,dynamicSharedMemory,localMemoryPerThread,calls,median_us
+bcsstk17-auto-auto,2123,1,1,64,1,1,255,0,40960,0,128,375.279
+bcsstk17-online-auto,2123,1,1,128,1,1,255,0,40960,0,128,114.3415

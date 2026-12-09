@@ -1,0 +1,3 @@
+matrix,mode,kernel,launches,graphs,min_grid_x,max_grid_x,min_block_x,max_block_x,min_registers,max_registers,shared_bytes
+bcsstk14,inline,_attention_window_mixed,128,1,200,200,128,128,255,255,40960
+bcsstk14,cache,_attention_window_mixed,128,1,200,200,128,128,255,255,40960

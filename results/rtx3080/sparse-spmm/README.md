@@ -17,6 +17,8 @@ The hybrid path writes short rows directly and splits rows longer than 64 entrie
 
 [Row tile depth and warp count sweep](row-tiles/)
 
+[COO edge chunks and segmented scans at small output widths](skinny-coo-grid/)
+
 [CSR row schedules for clustered and independent indices](row-locality/)
 
 [Skipping empty rows on public matrices](active-rows/)

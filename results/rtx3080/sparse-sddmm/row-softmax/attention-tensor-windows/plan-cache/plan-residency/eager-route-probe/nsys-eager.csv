@@ -1,0 +1,3 @@
+fixture,value_width,kernel_launches,recorded_events,host_event_waits,kernel_total_us,median_interkernel_gap_us,max_interkernel_gap_us
+bcsstk14,32,84,48,1,787.124,97.703,250.032
+wiki-Vote,67,72,48,1,9157.728,2.368,112.323

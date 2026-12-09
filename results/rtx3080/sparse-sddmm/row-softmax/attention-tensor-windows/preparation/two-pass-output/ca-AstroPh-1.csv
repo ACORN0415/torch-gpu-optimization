@@ -1,0 +1,5 @@
+matrix,seed,dtype,method,max_degree,output_bytes,peak_extra_bytes,graph_reserved_bytes,graph_us
+ca-AstroPh.txt.gz,1,torch.float32,copy,504,35719040,37729280,58720256,1016.864
+ca-AstroPh.txt.gz,1,torch.float32,direct,504,35719040,4020224,20971520,908.752
+ca-AstroPh.txt.gz,1,torch.bfloat16,copy,504,17859520,19869696,39845888,951.216
+ca-AstroPh.txt.gz,1,torch.bfloat16,direct,504,17859520,4020224,20971520,898.368

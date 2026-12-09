@@ -1,9 +1,13 @@
 """Triton CSR SpMM experiments with optional row segmentation."""
 
+from operator import index
+
+import numpy as np
 import torch
 import triton
 import triton.language as tl
 
+from torch_gpu_optimization.linear.linear_splitk import _storage_alias
 from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import _has_pitched_rows
 
 
@@ -128,29 +132,40 @@ def _csr_spmm(row_ptr, cols, values, dense, out, segments, row_order, width, N: 
 
 def make_segment_plan(offsets, size, *, long_rows_only=False):
     """Build static (row, first-entry) metadata from CPU CSR offsets."""
+    size = index(size)
     if (size < 1 or offsets.device.type != "cpu" or offsets.ndim != 1
             or offsets.dtype != torch.int32 or not offsets.numel()):
         raise ValueError("Expected one-dimensional CPU int32 offsets and a positive segment size")
-    bounds = offsets.tolist()
-    if bounds[0] != 0 or any(right < left for left, right in zip(bounds, bounds[1:])):
+    bounds = offsets.resolve_neg().numpy().astype(np.int64)
+    degrees = np.diff(bounds)
+    if bounds[0] != 0 or np.any(degrees < 0):
         raise ValueError("Expected nondecreasing CSR offsets starting at zero")
-    plan = []
-    for row, (left, right) in enumerate(zip(bounds, bounds[1:])):
-        if long_rows_only and right - left <= size:
-            plan.append((row, -1))
-        else:
-            plan.extend((row, start) for start in range(left, right, size))
-    return torch.tensor(plan, dtype=torch.int32).reshape(-1, 2)
+    # Clamping to the largest degree preserves the plan for arbitrarily large sizes.
+    stride = min(size, max(1, int(degrees.max(initial=0))))
+    counts = (degrees + stride - 1) // stride
+    if long_rows_only:
+        counts = np.maximum(counts, 1)
+    starts = np.cumsum(counts) - counts
+    rows = np.repeat(np.arange(degrees.size, dtype=np.int32), counts)
+    entries = bounds[rows] + (np.arange(rows.size) - starts[rows]) * stride
+    if long_rows_only:
+        entries[degrees[rows] <= stride] = -1
+    result = np.empty((rows.size, 2), dtype=np.int32)
+    result[:, 0] = rows
+    result[:, 1] = entries
+    return torch.from_numpy(result)
 
 
 def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
              block_k=8, num_warps=4, block_n=64, row_order=None, active_rows=None, empty_rows=None, fuse_empty=False,
-             output_dtype=torch.float32):
+             output_dtype=torch.float32, out=None):
     """Multiply FP32 GPU CSR by row-major FP32 or BF16 features.
 
     Feature rows may have a gap between them.
 
     Accumulate in FP32 and store in output_dtype. Segmented SpMM requires FP32 output.
+    A supplied out must be contiguous, match the output shape and dtype,
+    and share no storage with the inputs or row plans.
 
     Columns may use int32, uint8 or uint16 and must satisfy CSR invariants.
     Offsets are int32. A segment plan must be
@@ -203,13 +218,24 @@ def csr_spmm(offsets, columns, values, dense, *, segments=None, segment_size=0,
         raise ValueError("Expected contiguous CUDA int32 empty rows that complement active rows")
     if fuse_empty and empty_rows is None:
         raise ValueError("Fused SpMM requires complementary empty rows")
+    if out is not None and (
+        not isinstance(out, torch.Tensor) or out.layout != torch.strided or out.shape != (rows, width)
+        or out.device != dense.device or out.dtype != output_dtype or not out.is_contiguous()
+        or out.is_neg() or out.requires_grad
+        or any(t is not None and _storage_alias(out, t)
+               for t in (offsets, columns, values, dense, segments, row_order, active_rows, empty_rows))
+    ):
+        raise ValueError("Expected a non-aliasing contiguous CSR SpMM output buffer")
     if segment_size and torch.are_deterministic_algorithms_enabled():
         segments, segment_size = None, 0
     if active_rows is not None:
         row_order = active_rows
     full_fill = segment_size or (active_rows is not None and empty_rows is None)
-    out = (dense.new_zeros((rows, width), dtype=output_dtype) if full_fill
-           else dense.new_empty((rows, width), dtype=output_dtype))
+    if out is None:
+        out = (dense.new_zeros((rows, width), dtype=output_dtype) if full_fill
+               else dense.new_empty((rows, width), dtype=output_dtype))
+    elif full_fill:
+        out.zero_()
     programs = segments.shape[0] if segment_size else row_order.numel() if row_order is not None else rows
     empty_count = empty_rows.numel() if empty_rows is not None else 0
     active_tiles = programs * triton.cdiv(width, block_n)

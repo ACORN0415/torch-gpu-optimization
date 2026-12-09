@@ -1,0 +1,10 @@
+883c0a70ee2262782dfa86c526330f2f6a6356e1
+Idle evidence source: windows-confirmed
+2.14.1+cu126 12.6 3.8.0
+name, driver_version, memory.total [MiB]
+NVIDIA GeForce RTX 3080, 610.88, 10240 MiB
+NVIDIA Nsight Systems version 2025.5.2.266-255236693005v0
+51bf1e2cace269b884481a8502474efa67c0fd01d998ff7f5a154d7d3e527f27  /home/python-gpu-audit/results/local/spmm-matrices/ca-AstroPh.txt.gz
+4b47acdb80197b085fe63c819c357ae488131ee904ed93d1b219a68b0f9e245f  /home/python-gpu-audit/results/local/spmm-matrices/email-Eu-core.txt.gz
+7d3e53626e14b8b09fb3b396bece9d481ad606bd64ceab066349ff57d4ada7fc  /home/python-gpu-audit/results/local/spmm-matrices/wiki-Vote.txt.gz
+43c457b54e7f3a431099911bf64f3dd108df9e9936e4f7d887e0f85e8a2bd012  /home/python-gpu-audit/results/local/spmm-matrices/cage12.tar.gz

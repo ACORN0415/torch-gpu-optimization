@@ -2,7 +2,17 @@
 
 [English](README.md) · [개발 진행표](PROGRESS.ko.md)
 
-PyTorch와 Triton으로 GPU 커널을 구현하고 재현 가능한 벤치마크로 비교합니다. 현재 고정 크기 히스토그램, 그룹 행렬곱, 토큰 읽기 융합을 다룹니다.
+PyTorch와 Triton으로 GPU 커널을 구현하고 재현 가능한 벤치마크로 비교합니다. GPU 스케줄링, 희소 선형대수와 CSR Attention, 융합·양자화 커널을 사용한 MoE 추론을 다룹니다.
+
+## 주요 결과
+
+| 분야 | 구현과 검증 범위 |
+| --- | --- |
+| GPU 스케줄링 | GPU에서 그룹 경계를 읽는 그룹 GEMM, 토큰 읽기 융합, Split-K를 비교했습니다. 빠른 스케줄은 입력 크기에 따라 달라집니다. [그룹 GEMM 실험](results/rtx3080/grouped-gemm-schedule/README.md) · [RTX 4090 Split-K](results/rtx4090/splitk-attention-followup/README.ko.md) |
+| 희소 연산 | CSR SpMM·SDDMM, Tensor Core 창과 잔여 CSR 행을 결합한 Attention, 묶음 QKV를 구현했습니다. 혼합 스케줄, V 타일링과 CTA 배치는 선택 가능한 실험 경로입니다. [RTX 4090 CSR Attention](results/rtx4090/csr-attention-followup/README.ko.md) |
+| AI 추론 | MoE 전문가 융합, INT8·INT4 실험, Granite 디코드를 검증했습니다. 전문가 순방향 측정에서는 임시 할당량이 줄었고 속도는 토큰 수와 라우팅에 따라 달랐습니다. [RTX 3080 vLLM 비교](#rtx-3080에서-vllm과-비교) · [RTX 4090 Granite 디코드](results/rtx4090/granite-decode/README.md) |
+
+Python·Triton 경로는 설치된 PyTorch에서 실행합니다. 네이티브 CUDA 비교 구현은 각 실험의 빌드 안내를 따릅니다. 대부분 순방향 연산을 검증했으며 실험 경로는 주로 명시적 옵션으로 제공합니다. [RTX 4090 실측](results/rtx4090/README.md) · [개발 진행표와 남은 검증](PROGRESS.ko.md)
 
 
 ## 저장소 구조

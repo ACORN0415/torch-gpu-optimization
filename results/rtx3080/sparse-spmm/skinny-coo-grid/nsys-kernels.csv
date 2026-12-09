@@ -1,0 +1,6 @@
+matrix,width,dtype,seed,method,kernel,grid_x,grid_y,threads,registers,shared_bytes,launches,median_kernel_us
+wiki-Vote,1,bf16,53,natural,_natural_csr_spmm,2075,1,64,41,0,32,14.24
+wiki-Vote,1,bf16,53,coo128,_coo_column,811,1,128,16,0,32,8.192
+wiki-Vote,1,bf16,53,coo128,vectorized_elementwise_kernel,9,1,128,16,0,32,1.152
+wiki-Vote,1,bf16,53,scan128,_coo_column,811,1,128,26,48,32,3.776
+wiki-Vote,1,bf16,53,scan128,vectorized_elementwise_kernel,9,1,128,16,0,32,1.152

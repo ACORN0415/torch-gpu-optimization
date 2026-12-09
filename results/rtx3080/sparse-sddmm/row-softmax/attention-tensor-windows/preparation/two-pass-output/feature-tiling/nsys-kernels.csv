@@ -1,0 +1,10 @@
+method,kernel,calls,median_us
+separate,_csr_spmm,128,64.487
+separate,_row_probabilities,128,22.37
+separate,_sampled_dot_csr,128,150.192
+tile16,_csr_spmm,128,70.487
+tile16,_dispatch_bands,128,226.232
+tile32,_csr_spmm,128,77.293
+tile32,_dispatch_bands,128,286.614
+band,_band_feature_softmax,128,386.305
+band,_csr_spmm,128,76.692

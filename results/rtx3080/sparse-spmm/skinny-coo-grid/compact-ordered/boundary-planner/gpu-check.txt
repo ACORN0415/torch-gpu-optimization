@@ -1,0 +1,2 @@
+72 compact and ordered layouts passed FP64 and deterministic repeat checks
+Captured allocation and replay with changed columns, weights and dense inputs passed

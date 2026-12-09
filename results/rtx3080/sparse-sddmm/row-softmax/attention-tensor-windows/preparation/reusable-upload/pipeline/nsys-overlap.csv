@@ -1,0 +1,5 @@
+capture,h2d_copies,kernels,h2d_bytes,h2d_us,overlap_us,overlap_pct,overlapping_copy_streams
+structural-serial,64,64,42217472,3342.787,0.0,0.0,0
+structural-overlap,64,64,42217472,3341.944,1498.495,44.839,1
+uneven-serial,64,64,316760064,24365.812,0.0,0.0,0
+uneven-overlap,64,64,316760064,24399.097,2521.025,10.332,1

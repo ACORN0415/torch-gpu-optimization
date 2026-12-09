@@ -1,0 +1,5 @@
+phase,timestamp,pstate,utilization.gpu [%],power.draw [W],clocks.current.graphics [MHz]
+start,2026/12/07 05:28:51.016, P5, 30 %, 26.52 W, 570 MHz
+end,2026/12/07 05:30:21.635, P0, 6 %, 90.75 W, 1710 MHz
+pairs-start,2026/12/07 05:30:21.735, P0, 6 %, 90.85 W, 1710 MHz
+pairs-end,2026/12/07 05:30:33.887, P3, 12 %, 84.41 W, 1305 MHz

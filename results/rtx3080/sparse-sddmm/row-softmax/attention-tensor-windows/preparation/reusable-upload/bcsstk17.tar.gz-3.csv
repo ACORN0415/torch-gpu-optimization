@@ -1,0 +1,5 @@
+matrix,phase,method,plan_bytes,packed_bytes,prepare_us,upload_us
+bcsstk17.tar.gz,3,separate,649836,649856,0,230.129
+bcsstk17.tar.gz,3,repack,649836,649856,0,216.149
+bcsstk17.tar.gz,3,prepared,649836,649856,81.666,123.018
+bcsstk17.tar.gz,3,pinned,649836,649856,72.078,96.144

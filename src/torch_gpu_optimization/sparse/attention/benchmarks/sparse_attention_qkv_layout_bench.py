@@ -30,13 +30,14 @@ def round_up(size, alignment):
     return (size + alignment - 1) // alignment * alignment
 
 
-def bind(source, weights, block_alignment, row_alignment):
+def bind(source, weights, block_alignment, row_alignment, *, value_alignment=None, minimum_pitch=0):
     starts, end = [], 0
-    for weight in weights:
-        start = round_up(end, block_alignment)
+    for index, weight in enumerate(weights):
+        alignment = value_alignment if index == 2 and value_alignment is not None else block_alignment
+        start = round_up(end, alignment)
         starts.append(start)
         end = start + weight.shape[1]
-    pitch = round_up(end, row_alignment)
+    pitch = round_up(max(end, minimum_pitch), row_alignment)
     packed = source.new_zeros((source.shape[1], pitch))
     out = source.new_empty((source.shape[0], pitch))
     views = tuple(out[:, start:start + weight.shape[1]] for start, weight in zip(starts, weights))

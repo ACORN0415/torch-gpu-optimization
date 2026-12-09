@@ -1,0 +1,5 @@
+matrix,dtype,separate_us,inplace_us,paired_reduction_pct,separate_peak_extra_bytes,inplace_peak_extra_bytes,separate_graph_reserved_bytes,inplace_graph_reserved_bytes
+wiki-Vote,torch.float32,222.912,221.936,0.438,830464,415232,2097152,2097152
+wiki-Vote,torch.bfloat16,220.096,219.941,0.07,830464,415232,2097152,2097152
+ca-AstroPh,torch.float32,908.496,901.264,0.696,4020224,2010112,20971520,20971520
+ca-AstroPh,torch.bfloat16,899.136,893.52,0.625,4020224,2010112,20971520,20971520

@@ -1,0 +1,32 @@
+{
+  "matrix": "cage12.tar.gz",
+  "rows": 130228,
+  "columns": 130228,
+  "edges": 2032536,
+  "phase": 4,
+  "gpu": "NVIDIA GeForce RTX 3080",
+  "torch": "2.14.1+cu126",
+  "profile": null,
+  "commit": "2a4bcd67e87149ee546be97cdc4c09b4d3733fd1",
+  "cache_miss_us": 109117.70099482965,
+  "plan_bytes": 9248612,
+  "selected_edges": 185275,
+  "qk_width": 33,
+  "value_width": 67,
+  "remainder_schedule": "online",
+  "short_qk_tile": 32,
+  "resident_setup": {
+    "resident-packed": {
+      "setup_us": 4429.786000400782,
+      "allocated_bytes": 9172992
+    },
+    "resident-packed-online": {
+      "setup_us": 2311.060990905389,
+      "allocated_bytes": 9172992
+    },
+    "resident-auto": {
+      "setup_us": 32524.844995350577,
+      "allocated_bytes": 9249280
+    }
+  }
+}

@@ -1,0 +1,9 @@
+matrix,method,median_graph_us,paired_reduction_pct,median_peak_extra_bytes,median_partition_prep_us,segment_bytes
+wiki-Vote,separate,219.792,0.0,415232,0.0,0
+wiki-Vote,segmented,205.568,6.58,415232,7124.293,87760
+wiki-Vote,split128,231.952,-5.54,415232,6959.856,18800
+wiki-Vote,split256,315.088,-43.405,415232,6760.332,7928
+ca-AstroPh,separate,908.864,0.0,2010112,0.0,0
+ca-AstroPh,segmented,826.159,8.943,2010112,110480.012,286960
+ca-AstroPh,split128,1064.048,-16.978,2010112,110134.768,25200
+ca-AstroPh,split256,1263.808,-38.784,2010112,109975.842,4600
