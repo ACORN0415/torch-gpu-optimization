@@ -6,6 +6,8 @@
 
 [RTX 4090 CSR attention follow-up](csr-attention-followup/) covers online CSR scheduling, QK tiling and packed QKV.
 
+[RTX 4090 CSR attention on graph masks](sparse-long-rows/) covers rows above 1,024 entries, tensor planners, per-degree launches and timings against Fused3S and turbo-gnn.
+
 Quantized expert forward benchmarks are documented in the [INT8 report](../rtx4090-int8/README.md) and [packed INT4 report](int4/README.md).
 
 One GeForce RTX 4090 (Ada, compute capability 8.9, 24 GiB) on Linux, measured on 2026-12-04. The reference source revision is `a53f8b0a0c2a5f62bd8f7567a8c60cf4da656006`. The runtime stack is Python 3.10.12, NVIDIA driver 560.28.03, PyTorch 2.14.1+cu126, and Triton 3.8.0. The GPU also served desktop and CUDA workloads during the run. [GPU telemetry](gpu-telemetry.csv) reports device-wide samples every two seconds. [Command status](status.csv) lists the exit codes. Compare implementations within each workload first. The archived RTX 3080 measurements are from a separate host and driver, and some archived MoE CSVs aggregate more process runs.

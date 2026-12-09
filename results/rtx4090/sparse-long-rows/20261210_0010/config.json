@@ -1,0 +1,8 @@
+{
+ "purpose": "A/B of entry points that existed before this branch (bare sampled_csr_attention, its online options, hybrid single launch) on masks without rows above 1,024 entries",
+ "sources": {"main": "868332c", "branch": "8abaeab plus the empty-row plan change"},
+ "protocol": "3 processes per source, alternating main and branch; per process 15 shuffled rounds of 20 eager calls and 20 CUDA Graph replays; width 64, BF16",
+ "command": "PYTHONPATH=<tree>/src flock -x /tmp/rtx4090-research.lock taskset -c 0-15 python ab.py <label> unchanged-routes.csv PubMed.npz ogbn-arxiv.npz com-amazon.ungraph.npz amazon0505.npz",
+ "gpu": "NVIDIA GeForce RTX 4090, shared with a desktop application holding about 2.5 GB",
+ "torch": "2.14.1+cu126"
+}
