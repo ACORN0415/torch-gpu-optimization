@@ -1,5 +1,7 @@
 # PyTorch GPU optimization
 
+[![CI](https://github.com/ACORN0415/torch-gpu-optimization/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ACORN0415/torch-gpu-optimization/actions/workflows/ci.yml)
+
 [한국어](README.ko.md) · [Development progress](PROGRESS.md)
 
 GPU kernel experiments and reproducible benchmarks for PyTorch and Triton. The project covers GPU scheduling, sparse linear algebra and CSR attention, and MoE inference with fused and quantized kernels.
@@ -39,6 +41,8 @@ export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_suite --help
 python -m torch_gpu_optimization.grouped.checks.grouped_gemm_test
 ```
+
+CI runs on GitHub-hosted runners, which have no GPU. It checks the syntax of every Python file and undefined names, the install and module imports in a CPU-only PyTorch and Triton environment, the FP16 cases of the grouped GEMM reference check on the Triton CPU interpreter, and relative links in the documentation. It does not run the CUDA kernels, the BF16 and CUDA Graph paths, the native CUDA builds or any benchmark. Verify those on a GPU with the `checks/` and `benchmarks/` modules.
 
 ## Fixed-size histogram
 

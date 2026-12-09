@@ -1,0 +1,3 @@
+# Relative Markdown links that point at a missing file, one "file: target" per line.
+# check_markdown_links.py reports these without failing.
+results/rtx3080/sparse-sddmm/row-softmax/attention-tensor-windows/plan-cache/plan-residency/eager-route-probe/README.md: fixtures.sha256

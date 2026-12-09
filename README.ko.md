@@ -1,5 +1,7 @@
 # PyTorch GPU 최적화
 
+[![CI](https://github.com/ACORN0415/torch-gpu-optimization/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ACORN0415/torch-gpu-optimization/actions/workflows/ci.yml)
+
 [English](README.md) · [개발 진행표](PROGRESS.ko.md)
 
 PyTorch와 Triton으로 GPU 커널을 구현하고 재현 가능한 벤치마크로 비교합니다. GPU 스케줄링, 희소 선형대수와 CSR Attention, 융합·양자화 커널을 사용한 MoE 추론을 다룹니다.
@@ -39,6 +41,8 @@ export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 python -m torch_gpu_optimization.sparse.spmm.benchmarks.sparse_spmm_suite --help
 python -m torch_gpu_optimization.grouped.checks.grouped_gemm_test
 ```
+
+CI는 GPU가 없는 GitHub 러너에서 실행합니다. 모든 Python 파일의 구문과 정의되지 않은 이름, CPU 전용 PyTorch·Triton 환경에서의 설치와 모듈 import, Triton CPU 인터프리터로 실행하는 그룹 GEMM 참조 구현의 FP16 검증, 문서의 상대 링크를 검사합니다. CUDA 커널의 실행 결과와 BF16·CUDA Graph 경로, 네이티브 CUDA 소스 빌드, 벤치마크 수치는 검사하지 않습니다. 이 항목은 GPU에서 `checks/`와 `benchmarks/`를 실행해 확인합니다.
 
 ## 고정 크기 히스토그램
 

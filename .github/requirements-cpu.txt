@@ -1,0 +1,8 @@
+# CPU-only environment for the CI import and interpreter checks.
+# torch and triton match the versions the README was validated with;
+# the +cpu wheel comes from the PyTorch CPU index and has no CUDA runtime.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.14.1+cpu
+triton==3.8.0
+numpy
+scipy

@@ -1,0 +1,6 @@
+# CI runs only the error classes: syntax errors, invalid comparisons and
+# statements, and undefined names. Style rules are not enforced.
+target-version = "py310"
+
+[lint]
+select = ["E9", "F63", "F7", "F82"]
