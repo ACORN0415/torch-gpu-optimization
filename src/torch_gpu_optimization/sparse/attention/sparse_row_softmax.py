@@ -928,6 +928,28 @@ def _band_group(bands, above, upto):
     return begin, tuple((tile, first - begin, count) for tile, first, count in chosen)
 
 
+@lru_cache(maxsize=128)
+def _banded_launches(bands, nnz, whole_degree, pack_degree, whole_warps, stream_edges, stream_warps, merge_streams):
+    """Launch geometry per degree class: (first row, grid, tiles, row ends, grid ends, pack limit, online, warps)."""
+    whole_begin, whole = _band_group(bands, 0, whole_degree)
+    stream_begin, stream = _band_group(bands, whole_degree, LONG_ROW_DEGREE)
+    if merge_streams is None:
+        padded = sum(tile * count for tile, _, count in stream)
+        merge_streams = 16 * padded <= nnz or padded <= 4096
+    groups = ((whole_begin, whole, pack_degree, 0, whole_warps),
+              (stream_begin, stream, 0, stream_edges, stream_warps))
+    if merge_streams and whole and stream:
+        # One launch: bands above the streaming tile use the online path with the whole-row warps.
+        groups = ((0, _band_group(bands, 0, LONG_ROW_DEGREE)[1], min(pack_degree, stream_edges),
+                   stream_edges, whole_warps),)
+    launches = []
+    for begin, group, limit, online, warps in groups:
+        if group:
+            grid, tiles, row_ends, grid_ends, *_ = _packed_grid_layout(group, 4, limit, 0, 0, None)
+            launches.append((begin, grid, tiles, row_ends, grid_ends, limit, online, warps))
+    return tuple(launches)
+
+
 def sampled_csr_attention_banded(a, b, values, offsets, cols, plan, *, empty_rows=None,
                                  output_dtype=torch.float32, out=None, whole_degree=None, pack_degree=None,
                                  whole_warps=1, stream_edges=32, stream_warps=2, merge_streams=None,
@@ -949,7 +971,7 @@ def sampled_csr_attention_banded(a, b, values, offsets, cols, plan, *, empty_row
     per CTA, the limits measured on an RTX 4090. merge_streams runs the
     streamed bands inside the whole-row launch. By default that happens when
     their padded entries are at most 1/16 of the mask, where a second launch
-    costs more host time than its warp count saves.
+    costs more host time than its warp count saves, or at most 4,096.
     """
     _validate(a, b, offsets, cols, low_precision=True, allow_pitched=True)
     _validate_row_buckets(a, offsets, cols, plan)
@@ -988,17 +1010,9 @@ def sampled_csr_attention_banded(a, b, values, offsets, cols, plan, *, empty_row
     if pack_degree is None:
         pack_degree = 2048 // (4 * widest)
     pack_degree = min(pack_degree if pack_degree >= 4 else 0, whole_degree)
-    whole_begin, whole = _band_group(plan.bands, 0, whole_degree)
-    stream_begin, stream = _band_group(plan.bands, whole_degree, LONG_ROW_DEGREE)
-    if merge_streams is None:
-        merge_streams = 16 * sum(tile * count for tile, _, count in stream) <= plan.nnz
-    groups = ((whole_begin, whole, pack_degree, 0, whole_warps),
-              (stream_begin, stream, 0, stream_edges, stream_warps))
-    if merge_streams and whole and stream:
-        # One launch: bands above the streaming tile use the online path with the whole-row warps.
-        groups = ((0, _band_group(plan.bands, 0, LONG_ROW_DEGREE)[1], min(pack_degree, stream_edges),
-                   stream_edges, whole_warps),)
-    fused_fill = empty_rows is not None and bool(whole or stream)
+    launches = _banded_launches(plan.bands, plan.nnz, whole_degree, pack_degree, whole_warps,
+                                stream_edges, stream_warps, merge_streams)
+    fused_fill = empty_rows is not None and bool(launches)
     separate_fill = active_count != a.shape[0] and not fused_fill
     if out is None:
         out = (torch.zeros if separate_fill else torch.empty)(shape, device=a.device, dtype=output_dtype)
@@ -1008,10 +1022,7 @@ def sampled_csr_attention_banded(a, b, values, offsets, cols, plan, *, empty_row
     zero_tiles = triton.cdiv(empty_count, 16) * triton.cdiv(width, 128)
     scale = a.shape[1]**-0.5
     with torch.cuda.device(a.device):
-        for begin, bands, limit, online, warps in groups:
-            if not bands:
-                continue
-            grid, tiles, row_ends, grid_ends, *_ = _packed_grid_layout(bands, 4, limit, 0, 0, None)
+        for begin, grid, tiles, row_ends, grid_ends, limit, online, warps in launches:
             _packed_attention[(grid + zero_tiles,)](
                 a, b, values, offsets, cols, out, plan.row_ids[begin:] if begin else plan.row_ids,
                 row_ends, grid_ends,
