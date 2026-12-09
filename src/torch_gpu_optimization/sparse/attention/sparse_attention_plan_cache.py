@@ -14,8 +14,8 @@ from torch_gpu_optimization.sparse.attention.sparse_attention_hybrid import Atte
 from torch_gpu_optimization.sparse.attention.sparse_row_softmax import RowBuckets
 
 
-_FORMAT = 2  # Bump if the plan representation or planner semantics change.
-_TENSORS = ("starts", "columns", "masks", "offsets", "remaining", "row_ids", "empty_rows")
+_FORMAT = 3  # Bump if the plan representation or planner semantics change.
+_TENSORS = ("starts", "columns", "masks", "offsets", "remaining", "row_ids", "empty_rows", "long_slots")
 
 
 def _cache_key(offsets, columns, shape, options):
@@ -50,12 +50,14 @@ def _read_plan(path, key):
             raise ValueError("Invalid cache tensor layout")
         if data["payload_digest"].item() != _payload_digest(metadata, arrays):
             raise ValueError("Plan cache payload checksum mismatch")
-        starts, columns, masks, offsets, remaining, rows, empty = map(torch.from_numpy, arrays)
-    if any(t.ndim != 1 or t.dtype != torch.int32 for t in (starts, masks, offsets, remaining, rows, empty)):
+        starts, columns, masks, offsets, remaining, rows, empty, long_slots = map(torch.from_numpy, arrays)
+    if any(t.ndim != 1 or t.dtype != torch.int32
+           for t in (starts, masks, offsets, remaining, rows, empty, long_slots)):
         raise ValueError("Invalid cache index tensors")
     if columns.ndim != 1 or columns.dtype not in (torch.int16, torch.int32):
         raise ValueError("Invalid cache key tensor")
-    buckets = RowBuckets(*meta["bucket_counts"], rows, tuple(map(tuple, meta["bands"])))
+    buckets = RowBuckets(*meta["bucket_counts"], rows, tuple(map(tuple, meta["bands"])),
+                         *meta["long_rows"], long_slots)
     return AttentionWindowPlan(tuple(meta["shape"]), meta["covered_edges"],
                                tuple(map(tuple, meta["tile_groups"])),
                                starts, columns, masks, offsets, remaining, buckets, empty)
@@ -63,7 +65,8 @@ def _read_plan(path, key):
 
 def _write_plan(path, key, plan):
     meta = dict(format=_FORMAT, key=key, shape=plan.shape, covered_edges=plan.covered_edges,
-                tile_groups=plan.tile_groups, bucket_counts=plan.buckets[:3], bands=plan.buckets.bands)
+                tile_groups=plan.tile_groups, bucket_counts=plan.buckets[:3], bands=plan.buckets.bands,
+                long_rows=(plan.buckets.long_count, plan.buckets.long_chunk))
     arrays = {name: tensor.numpy() for name, tensor in zip(_TENSORS, plan._tensors(), strict=True)}
     metadata = json.dumps(meta)
     checksum = _payload_digest(metadata, arrays.values())

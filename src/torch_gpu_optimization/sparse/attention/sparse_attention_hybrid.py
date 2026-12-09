@@ -9,7 +9,8 @@ import triton
 import triton.language as tl
 
 from torch_gpu_optimization.sparse.attention.sparse_row_softmax import (
-    RowBuckets, _packed_attention, _validate_attention_output, make_row_buckets, sampled_csr_attention,
+    RowBuckets, _launch_long_rows, _packed_attention, _validate_attention_output, make_row_buckets,
+    sampled_csr_attention,
 )
 from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import _has_pitched_rows
 
@@ -28,7 +29,7 @@ class AttentionWindowPlan(NamedTuple):
 
     def _tensors(self):
         return (self.starts, self.columns, self.masks, self.offsets, self.remaining,
-                self.buckets.row_ids, self.empty_rows)
+                self.buckets.row_ids, self.empty_rows, self.buckets.long_slots)
 
     def to(self, device, *, packed=False, non_blocking=False):
         """Move the plan, optionally using one aligned CPU-to-CUDA copy.
@@ -40,12 +41,12 @@ class AttentionWindowPlan(NamedTuple):
             if torch.device(device).type != "cuda":
                 raise ValueError("Packed upload requires a CPU plan and CUDA destination")
             return self.prepare_upload().to(device, non_blocking=non_blocking)
-        starts, columns, masks, offsets, remaining, row_ids, empty_rows = (
+        starts, columns, masks, offsets, remaining, row_ids, empty_rows, long_slots = (
             t.to(device, non_blocking=non_blocking) for t in self._tensors()
         )
         return AttentionWindowPlan(
             self.shape, self.covered_edges, self.tile_groups, starts, columns, masks,
-            offsets, remaining, self.buckets._replace(row_ids=row_ids), empty_rows,
+            offsets, remaining, self.buckets._replace(row_ids=row_ids, long_slots=long_slots), empty_rows,
         )
 
     def prepare_upload(self, *, pin_memory=False):
@@ -71,7 +72,8 @@ class AttentionWindowPlan(NamedTuple):
             end = start + size
             host_bytes[start:end] = tensor.numpy().reshape(-1).view(np.uint8)
         return PackedAttentionWindowUpload(staged, tuple(layout), self.shape, self.covered_edges,
-                                           self.tile_groups, self.buckets[:3], self.buckets.bands)
+                                           self.tile_groups, self.buckets[:3], self.buckets.bands,
+                                           (self.buckets.long_count, self.buckets.long_chunk))
 
     @property
     def nbytes(self):
@@ -88,6 +90,7 @@ class PackedAttentionWindowUpload(NamedTuple):
     tile_groups: tuple
     bucket_counts: tuple
     bands: tuple
+    long_rows: tuple = (0, 0)
 
     def to(self, device, *, non_blocking=False, out=None):
         """Upload the snapshot, optionally reusing a caller-owned byte buffer.
@@ -124,13 +127,14 @@ class PackedAttentionWindowUpload(NamedTuple):
             raise ValueError("Expected an aligned CUDA byte buffer with the packed snapshot shape")
 
     def _plan_from_buffer(self, uploaded):
-        starts, columns, masks, offsets, remaining, row_ids, empty_rows = (
+        starts, columns, masks, offsets, remaining, row_ids, empty_rows, long_slots = (
             uploaded.narrow(0, start, size).view(dtype).reshape(shape)
             for start, size, dtype, shape in self.layout
         )
+        buckets = RowBuckets(*self.bucket_counts, row_ids, self.bands, *self.long_rows, long_slots)
         return AttentionWindowPlan(
             self.shape, self.covered_edges, self.tile_groups, starts, columns, masks,
-            offsets, remaining, RowBuckets(*self.bucket_counts, row_ids, self.bands), empty_rows,
+            offsets, remaining, buckets, empty_rows,
         )
 
 
@@ -152,68 +156,99 @@ def make_attention_window_plan(offsets, columns, shape, *, minimum=128, key_tile
 
     Compact key buffers use signed int16 when the selected IDs fit. Padding
     uses -1 in either representation. Residual CSR indices stay int32.
+    The plan is built with tensor operations on the device that holds the CSR
+    tensors and stays there, so CUDA inputs avoid both the host loop and the
+    plan upload. Rows above 1,024 remaining entries are planned as long rows.
     """
     m, n = shape
     if (offsets.shape != (m + 1,) or columns.ndim != 1 or min(m, n) < 0
-            or any(t.device.type != "cpu" or t.dtype != torch.int32 for t in (offsets, columns))
+            or any(t.dtype != torch.int32 for t in (offsets, columns)) or offsets.device != columns.device
             or type(adaptive_keys) is not bool or type(compact_keys) is not bool
             or type(key_tile) is not int or key_tile not in (32, 64, 128)
             or type(minimum) is not int or not 1 <= minimum <= 16 * key_tile):
-        raise ValueError("Expected CPU int32 CSR, a supported key tile and a valid edge minimum")
-    bounds, indices = offsets.numpy(), columns.numpy()
-    if (bounds[0] != 0 or bounds[-1] != len(indices) or np.any(bounds[1:] < bounds[:-1])
-            or np.any(indices < 0) or np.any(indices >= n)):
+        raise ValueError("Expected int32 CSR on one device, a supported key tile and a valid edge minimum")
+    device = offsets.device
+    nnz = columns.numel()
+    if (offsets[0].item() != 0 or offsets[-1].item() != nnz or (offsets[1:] < offsets[:-1]).any().item()
+            or (nnz and (columns.min().item() < 0 or columns.max().item() >= n))):
         raise ValueError("Invalid CSR structure")
-    degree = np.diff(bounds)
-    rows = np.repeat(np.arange(m, dtype=np.int32), degree)
-    if np.any((rows[1:] == rows[:-1]) & (indices[1:] <= indices[:-1])):
-        raise ValueError("Expected sorted distinct columns in each row")
-    keep = np.ones(len(indices), dtype=bool)
+    degree = offsets.diff()
+    if nnz > 1:
+        # Adjacent entries must increase unless the second one starts a row.
+        unordered = columns[1:] <= columns[:-1]
+        starts_row = offsets[1:-1].long()
+        unordered[starts_row[(starts_row > 0) & (starts_row < nnz)] - 1] = False
+        if unordered.any().item():
+            raise ValueError("Expected sorted distinct columns in each row")
     empty_rows = degree == 0
-    groups = {size: ([], [], []) for size in (32, 64, 128) if size <= key_tile}
-    for start in range(0, m - 15, 16):
-        begin, end = bounds[start], bounds[start + 16]
-        if end - begin < minimum:
-            continue
-        local_keys = indices[begin:end]
-        unique = np.unique(local_keys)
-        if len(unique) > key_tile:
-            continue
-        size = max(32, triton.next_power_of_2(len(unique))) if adaptive_keys else key_tile
-        starts, keys, masks = groups[size]
-        col = np.full(size, -1, dtype=np.int32)
-        col[:len(unique)] = unique
-        # Rejected windows need only the distinct key count.
-        inverse = np.searchsorted(unique, local_keys)
-        words = inverse // 32
-        lanes = (inverse % 32).astype(np.uint32)
-        bits = np.zeros((16, size // 32), dtype=np.uint32)
-        np.bitwise_or.at(bits, (rows[begin:end] - start, words), np.left_shift(np.uint32(1), lanes))
-        starts.append(start)
-        keys.append(col)
-        masks.append(bits.view(np.int32))
-        degree[start:start + 16] = 0
-        empty_rows[start:start + 16] = False
-        keep[begin:end] = False
-    remaining_offsets = torch.from_numpy(np.concatenate(([0], np.cumsum(degree))).astype(np.int32))
-    tile_groups = []
-    starts, keys, masks = [], [], []
-    for size, (group_starts, group_keys, group_masks) in groups.items():
-        if group_starts:
-            tile_groups.append((size, len(group_starts), len(starts), sum(col.size for col in keys)))
-            starts.extend(group_starts)
-            keys.extend(group_keys)
-            masks.extend(group_masks)
-    flat_keys = np.concatenate(keys) if keys else np.empty(0, dtype=np.int32)
-    if compact_keys and flat_keys.max(initial=-1) <= np.iinfo(np.int16).max:
-        flat_keys = flat_keys.astype(np.int16)
-    flat_masks = np.concatenate([bits.ravel() for bits in masks]) if masks else np.empty(0, dtype=np.int32)
+    keep = torch.ones(nnz, dtype=torch.bool, device=device)
+    sizes = tuple(size for size in (32, 64, 128) if size <= key_tile)
+    tile_groups, starts, keys, masks = [], [], [], []
+    windows = m // 16
+    bounds = offsets[:windows * 16 + 1:16].long()
+    edge_counts = bounds.diff()
+    # A window needs at least as many distinct keys as its longest row has entries.
+    longest = degree[:windows * 16].view(windows, 16).amax(dim=1) if windows else degree[:0]
+    candidates = torch.nonzero((edge_counts >= minimum) & (longest <= key_tile), as_tuple=True)[0]
+    if candidates.numel():
+        lengths = edge_counts[candidates]
+        first_edge = lengths.cumsum(0) - lengths
+        owner = torch.arange(candidates.numel(), device=device).repeat_interleave(lengths)
+        edge = bounds[candidates][owner] + torch.arange(owner.numel(), device=device) - first_edge[owner]
+        # Sorting (window, key) pairs yields each window's distinct keys in ascending order.
+        distinct, inverse = torch.unique(owner * max(n, 1) + columns[edge], sorted=True, return_inverse=True)
+        distinct_owner = distinct // max(n, 1)
+        key_counts = torch.bincount(distinct_owner, minlength=candidates.numel())
+        first_key = key_counts.cumsum(0) - key_counts
+        if adaptive_keys:
+            # Smallest power of two holding the distinct keys, at least 32.
+            padded = torch.full_like(key_counts, 32)
+            for size in sizes[1:]:
+                padded[key_counts > size // 2] = size
+        else:
+            padded = torch.full_like(key_counts, key_tile)
+        accepted = key_counts <= key_tile
+        edge_row = torch.searchsorted(offsets, edge.int(), right=True) - 1
+        key_base = 0
+        for size in sizes:
+            chosen = accepted & (padded == size)
+            count = int(chosen.sum().item())
+            if not count:
+                continue
+            rank = chosen.cumsum(0) - 1
+            window_start = candidates[chosen] * 16
+            use_key = chosen[distinct_owner]
+            key_owner = distinct_owner[use_key]
+            group_keys = torch.full((count, size), -1, dtype=torch.int32, device=device)
+            group_keys[rank[key_owner], torch.nonzero(use_key, as_tuple=True)[0] - first_key[key_owner]] = (
+                distinct[use_key] % max(n, 1)).int()
+            use_edge = chosen[owner]
+            edge_owner = owner[use_edge]
+            lane = inverse[use_edge] - first_key[edge_owner]
+            words = size // 32
+            word = (rank[edge_owner] * 16 + edge_row[use_edge] - candidates[edge_owner] * 16) * words + lane // 32
+            # Columns are distinct within a row, so every bit is set once and a sum is an OR.
+            bits = torch.zeros(count * 16 * words, dtype=torch.int64, device=device)
+            bits.index_add_(0, word, torch.ones_like(lane) << (lane % 32))
+            tile_groups.append((size, count, sum(group[1] for group in tile_groups), key_base))
+            key_base += count * size
+            starts.append(window_start.int())
+            keys.append(group_keys.view(-1))
+            masks.append(bits.int())
+            keep[edge[use_edge]] = False
+            covered = degree[:windows * 16].view(windows, 16)
+            covered[candidates[chosen]] = 0
+            empty_rows[:windows * 16].view(windows, 16)[candidates[chosen]] = False
+    empty = torch.empty(0, dtype=torch.int32, device=device)
+    remaining_offsets = torch.cat((degree.new_zeros(1), degree.cumsum(0, dtype=torch.int32)))
+    flat_keys = torch.cat(keys) if keys else empty
+    if compact_keys and (not flat_keys.numel() or flat_keys.max().item() <= torch.iinfo(torch.int16).max):
+        flat_keys = flat_keys.to(torch.int16)
     return AttentionWindowPlan(
-        shape, int((~keep).sum()), tuple(tile_groups), torch.tensor(starts, dtype=torch.int32),
-        torch.from_numpy(flat_keys),
-        torch.from_numpy(flat_masks),
-        remaining_offsets, torch.from_numpy(indices[keep]), make_row_buckets(remaining_offsets),
-        torch.from_numpy(np.flatnonzero(empty_rows).astype(np.int32)),
+        shape, nnz - int(keep.sum().item()), tuple(tile_groups), torch.cat(starts) if starts else empty,
+        flat_keys, torch.cat(masks) if masks else empty,
+        remaining_offsets, columns[keep], make_row_buckets(remaining_offsets),
+        torch.nonzero(empty_rows, as_tuple=True)[0].int(),
     )
 
 
@@ -441,7 +476,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
     full_value_tile = triton.next_power_of_2(width)
     value_tile = min(64, full_value_tile)
     window_value_tile = max(16, value_tile if split_window_values else full_value_tile)
-    max_tile = triton.next_power_of_2(max(1, plan.buckets.max_degree))
+    max_tile = plan.buckets.band_tile
     whole_elements = max_tile * max(feature_tile, value_tile)
     online = ((remainder_schedule == "online" and max_tile > 32)
               or (remainder_schedule == "auto" and max_tile >= 512 and whole_elements == 32768))
@@ -485,6 +520,7 @@ def sampled_csr_attention_hybrid(q, k, v, plan, *, fuse_remainder_fill=True,
                 if mixed_windows != windows:
                     _launch_attention_windows(q, k, v, result, plan, plan.tile_groups[len(mixed_groups):],
                                               qk_tile, peel_qk, window_value_tile)
+                _launch_long_rows(q, k, v, plan.offsets, plan.remaining, result, plan.buckets)
             return result
     if plan.remaining.numel() or (fuse_remainder_fill and plan.empty_rows.numel()):
         # Rows reserved for the Tensor Core kernel are intentionally left unwritten.

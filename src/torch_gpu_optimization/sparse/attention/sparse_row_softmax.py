@@ -50,17 +50,70 @@ def _write_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr,
 
 
 @triton.jit
+def _stream_row_scores(a, b, logits, cols, edge, valid, row, E: tl.constexpr, K: tl.constexpr,
+                       F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr,
+                       A_PITCH: tl.constexpr, B_PITCH: tl.constexpr):
+    if FUSED:
+        col = tl.load(cols + edge, valid, 0).to(tl.int64)
+        score = tl.full((E,), 0, tl.float32)
+        for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
+            feature = block * F + tl.arange(0, F)
+            x = tl.load(a + row * A_PITCH + feature, feature < K, 0).to(tl.float32)
+            y = tl.load(b + col[:, None] * B_PITCH + feature[None, :],
+                        valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
+            score += tl.sum(x[None, :] * y, axis=1)
+    else:
+        score = tl.load(logits + edge, valid, 0)
+    return tl.where(valid, score * SCALE, -float("inf"))
+
+
+@triton.jit
+def _stream_row(a, b, logits, cols, out, row, first, stop, E: tl.constexpr, K: tl.constexpr,
+                F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr,
+                A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None):
+    # A row longer than one tile is reduced in two sweeps: the first stores the
+    # scaled scores and accumulates the maximum and mass, the second normalizes.
+    a_pitch: tl.constexpr = K if A_PITCH is None else A_PITCH
+    b_pitch: tl.constexpr = K if B_PITCH is None else B_PITCH
+    lanes = tl.arange(0, E)
+    maximum = tl.full((), -float("inf"), tl.float32)
+    denominator = tl.full((), 0, tl.float32)
+    for begin in tl.range(first, stop, E, loop_unroll_factor=1):
+        edge = begin + lanes
+        valid = edge < stop
+        score = _stream_row_scores(a, b, logits, cols, edge, valid, row, E, K, F, SCALE, FUSED,
+                                   a_pitch, b_pitch)
+        tl.store(out + edge, score, valid)
+        next_maximum = tl.maximum(maximum, tl.max(score, axis=0))
+        denominator = denominator * tl.exp(maximum - next_maximum) + tl.sum(tl.exp(score - next_maximum), axis=0)
+        maximum = next_maximum
+    for begin in tl.range(first, stop, E, loop_unroll_factor=1):
+        edge = begin + lanes
+        valid = edge < stop
+        score = tl.load(out + edge, valid, -float("inf"))
+        tl.store(out + edge, tl.exp(score - maximum) / denominator, valid)
+
+
+@triton.jit
 def _row_probabilities(a, b, logits, offsets, cols, out, E: tl.constexpr, K: tl.constexpr,
                        F: tl.constexpr, SCALE: tl.constexpr, FUSED: tl.constexpr, row_ids=None, row_begin=0,
-                       A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None):
+                       A_PITCH: tl.constexpr = None, B_PITCH: tl.constexpr = None, STREAM: tl.constexpr = False):
     row = tl.program_id(0).to(tl.int64)
     if row_ids is not None:
         row = tl.load(row_ids + row_begin + row).to(tl.int64)
     first = tl.load(offsets + row).to(tl.int64)
     stop = tl.load(offsets + row + 1).to(tl.int64)
     if first < stop:
-        _write_row(a, b, logits, cols, out, row, first, stop, E, K, F, SCALE, FUSED,
-                   A_PITCH=A_PITCH, B_PITCH=B_PITCH)
+        if STREAM:
+            if stop - first > E:
+                _stream_row(a, b, logits, cols, out, row, first, stop, E, K, F, SCALE, FUSED,
+                            A_PITCH=A_PITCH, B_PITCH=B_PITCH)
+            else:
+                _write_row(a, b, logits, cols, out, row, first, stop, E, K, F, SCALE, FUSED,
+                           A_PITCH=A_PITCH, B_PITCH=B_PITCH)
+        else:
+            _write_row(a, b, logits, cols, out, row, first, stop, E, K, F, SCALE, FUSED,
+                       A_PITCH=A_PITCH, B_PITCH=B_PITCH)
 
 
 @triton.jit
@@ -305,18 +358,91 @@ def _packed_attention(a, b, v, offsets, cols, out, row_ids, row_ends, grid_ends,
             _store_spmm_zeros(pid - active_grid, out, empty_rows, empty_count, N, 16, 128)
 
 
+@triton.jit
+def _long_attention_partials(a, b, v, offsets, cols, work, stats, row_ids, long_slots, row_begin, long_count,
+                             CHUNK: tl.constexpr, E: tl.constexpr, K: tl.constexpr, F: tl.constexpr,
+                             N: tl.constexpr, V: tl.constexpr, SCALE: tl.constexpr, WORK_STRIDE: tl.constexpr,
+                             A_PITCH: tl.constexpr, B_PITCH: tl.constexpr, V_PITCH: tl.constexpr):
+    """Reduce one chunk of a row above the band limit to a maximum, a mass and a normalized value."""
+    slot = tl.program_id(0).to(tl.int64)
+    index = tl.load(long_slots + long_count + 1 + slot).to(tl.int64)
+    row = tl.load(row_ids + row_begin + index).to(tl.int64)
+    start = tl.load(offsets + row).to(tl.int64) + (slot - tl.load(long_slots + index)) * CHUNK
+    stop = tl.minimum(start + CHUNK, tl.load(offsets + row + 1).to(tl.int64))
+    lanes = tl.arange(0, E)
+    channels = tl.arange(0, V)
+    maximum = tl.full((), -float("inf"), tl.float32)
+    denominator = tl.full((), 0, tl.float32)
+    result = tl.full((V,), 0, tl.float32)
+    for first in tl.range(start, stop, E, loop_unroll_factor=1):
+        edge = first + lanes
+        valid = edge < stop
+        col = tl.load(cols + edge, valid, 0).to(tl.int64)
+        score = tl.full((E,), 0, tl.float32)
+        for block in tl.range(tl.cdiv(K, F), loop_unroll_factor=1):
+            feature = block * F + tl.arange(0, F)
+            query = tl.load(a + row * A_PITCH + feature, feature < K, 0).to(tl.float32)
+            keys = tl.load(b + col[:, None] * B_PITCH + feature[None, :],
+                           valid[:, None] & (feature[None, :] < K), 0).to(tl.float32)
+            score += tl.sum(query[None, :] * keys, axis=1)
+        score = tl.where(valid, score * SCALE, -float("inf"))
+        next_maximum = tl.maximum(maximum, tl.max(score, axis=0))
+        weights = tl.exp(score - next_maximum)
+        values = tl.load(v + col[:, None] * V_PITCH + channels[None, :],
+                         valid[:, None] & (channels[None, :] < N), 0)
+        previous = tl.exp(maximum - next_maximum) * denominator
+        denominator = previous + tl.sum(weights, axis=0)
+        result = (previous / denominator) * result + tl.sum((weights / denominator)[:, None] * values, axis=0)
+        maximum = next_maximum
+    tl.store(stats + slot * 2, maximum)
+    tl.store(stats + slot * 2 + 1, denominator)
+    tl.store(work + slot * WORK_STRIDE + channels, result, channels < N)
+
+
+@triton.jit
+def _merge_long_attention(work, stats, row_ids, long_slots, out, row_begin,
+                          P: tl.constexpr, N: tl.constexpr, V: tl.constexpr, WORK_STRIDE: tl.constexpr):
+    """Combine every chunk of one long row with a streaming softmax over the chunk statistics."""
+    index = tl.program_id(0).to(tl.int64)
+    begin = tl.load(long_slots + index).to(tl.int64)
+    end = tl.load(long_slots + index + 1).to(tl.int64)
+    lanes = tl.arange(0, P)
+    channels = tl.arange(0, V)
+    maximum = tl.full((), -float("inf"), tl.float32)
+    denominator = tl.full((), 0, tl.float32)
+    result = tl.full((V,), 0, tl.float32)
+    for first in tl.range(begin, end, P, loop_unroll_factor=1):
+        part = first + lanes
+        valid = part < end
+        part_maximum = tl.load(stats + part * 2, valid, -float("inf"))
+        mass = tl.load(stats + part * 2 + 1, valid, 0)
+        next_maximum = tl.maximum(maximum, tl.max(part_maximum, axis=0))
+        weights = tl.exp(part_maximum - next_maximum) * mass
+        values = tl.load(work + part[:, None] * WORK_STRIDE + channels[None, :],
+                         valid[:, None] & (channels[None, :] < N), 0)
+        previous = tl.exp(maximum - next_maximum) * denominator
+        denominator = previous + tl.sum(weights, axis=0)
+        result = (previous / denominator) * result + tl.sum((weights / denominator)[:, None] * values, axis=0)
+        maximum = next_maximum
+    row = tl.load(row_ids + row_begin + index).to(tl.int64)
+    tl.store(out + row * N + channels, result, channels < N)
+
+
+LONG_ROW_DEGREE = 1024  # Rows above this degree are chunked instead of banded.
+
+
 def _row_tile(max_degree, nnz):
-    if (type(max_degree) is not int or not 0 <= max_degree <= 1024
+    if (type(max_degree) is not int or max_degree < 0
             or (nnz and not max_degree)):
-        raise ValueError("Expected a valid static maximum CSR row degree up to 1024")
-    return triton.next_power_of_2(max(1, max_degree))
+        raise ValueError("Expected a valid static maximum CSR row degree")
+    return triton.next_power_of_2(max(1, min(max_degree, LONG_ROW_DEGREE)))
 
 
-def _launch_row_softmax(logits, offsets, tile, scale, out):
+def _launch_row_softmax(logits, offsets, tile, scale, out, stream=False):
     if logits.numel():
         with torch.cuda.device(logits.device):
             _row_probabilities[(offsets.numel() - 1,)](
-                None, None, logits, offsets, None, out, tile, 1, 1, scale, False,
+                None, None, logits, offsets, None, out, tile, 1, 1, scale, False, STREAM=stream,
             )
     return out
 
@@ -325,7 +451,8 @@ def csr_row_softmax(logits, offsets, max_degree, *, scale=1.0):
     """Return FP32 probabilities using valid CSR offsets and a static degree bound.
 
     Offsets must start at zero and end at logits.numel(). The supplied bound
-    must be at least as large as the degree of every row.
+    must be at least as large as the degree of every row. With a bound above
+    1,024, rows longer than 1,024 entries are reduced in two streaming sweeps.
     """
     if (logits.ndim != 1 or not logits.is_cuda or logits.dtype != torch.float32 or not logits.is_contiguous()
             or offsets.ndim != 1 or not offsets.numel() or offsets.device != logits.device
@@ -335,7 +462,8 @@ def csr_row_softmax(logits, offsets, max_degree, *, scale=1.0):
     if not math.isfinite(scale):
         raise ValueError("Expected a finite FP32 softmax scale")
     tile = _row_tile(max_degree, logits.numel())
-    return _launch_row_softmax(logits, offsets, tile, scale, torch.empty_like(logits))
+    return _launch_row_softmax(logits, offsets, tile, scale, torch.empty_like(logits),
+                               stream=max_degree > LONG_ROW_DEGREE)
 
 
 def sampled_csr_softmax(a, b, offsets, cols, max_degree):
@@ -343,6 +471,7 @@ def sampled_csr_softmax(a, b, offsets, cols, max_degree):
 
     Offsets and columns must form a valid CSR mask, and max_degree must
     bound every row. Tiles above 32768 padded elements fall back to two passes.
+    Rows longer than 1,024 entries are streamed when max_degree allows them.
     """
     _validate(a, b, offsets, cols, low_precision=True, allow_pitched=True)
     if offsets.numel() != a.shape[0] + 1:
@@ -353,52 +482,92 @@ def sampled_csr_softmax(a, b, offsets, cols, max_degree):
     if tile * features > 32768:
         logits = sampled_dot_csr(a, b, offsets, cols)
         # Each CTA reads and reduces its entire CSR row before replacing it.
-        return _launch_row_softmax(logits, offsets, tile, c_float(scale).value, logits)
+        return _launch_row_softmax(logits, offsets, tile, c_float(scale).value, logits,
+                                   stream=max_degree > LONG_ROW_DEGREE)
     out = torch.empty(cols.shape, dtype=torch.float32, device=a.device)
     if cols.numel():
         with torch.cuda.device(a.device):
             _row_probabilities[(a.shape[0],)](
                 a, b, None, offsets, cols, out, tile, a.shape[1], features,
                 scale, True, A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=4,
+                STREAM=max_degree > LONG_ROW_DEGREE,
             )
     return out
 
 
 class RowBuckets(NamedTuple):
+    """Active rows grouped by padded degree.
+
+    row_ids lists the rows of each band in turn and then the long_count rows
+    whose degree exceeds 1,024. long_slots holds the first chunk slot of each
+    long row plus a terminal count, followed by the long-row index of every
+    slot. A slot covers long_chunk consecutive entries of its row.
+    """
+
     row_count: int
     nnz: int
     max_degree: int
     row_ids: torch.Tensor
     bands: tuple
+    long_count: int = 0
+    long_chunk: int = 0
+    long_slots: torch.Tensor | None = None
 
     def to(self, device):
-        return self._replace(row_ids=self.row_ids.to(device))
+        slots = self.long_slots.to(device) if self.long_slots is not None else None
+        return self._replace(row_ids=self.row_ids.to(device), long_slots=slots)
+
+    @property
+    def banded_count(self):
+        return self.row_ids.numel() - self.long_count
+
+    @property
+    def band_tile(self):
+        return self.bands[-1][0] if self.bands else 1
 
 
-def make_row_buckets(offsets):
-    """Prepare degree buckets from CPU CSR offsets for a fixed mask."""
-    if (offsets.ndim != 1 or not offsets.numel() or offsets.device.type != "cpu"
+BAND_TILES = (4, 8, 16, 32, 64, 128, 256, 512, 1024)
+
+
+def make_row_buckets(offsets, *, long_chunk=512):
+    """Prepare degree buckets from CSR offsets for a fixed mask.
+
+    The plan is built with tensor operations on the device of offsets, so CUDA
+    offsets give a CUDA plan without a host round trip of the row lists. Rows
+    above 1,024 entries are cut into chunks of long_chunk entries.
+    """
+    if (offsets.ndim != 1 or not offsets.numel()
             or offsets.dtype != torch.int32 or offsets.numel() - 1 > torch.iinfo(torch.int32).max
             or offsets[0].item() != 0 or (offsets[1:] < offsets[:-1]).any().item()):
-        raise ValueError("Expected nondecreasing CPU int32 CSR offsets starting at zero")
+        raise ValueError("Expected nondecreasing int32 CSR offsets starting at zero")
+    if type(long_chunk) is not int or long_chunk not in (128, 256, 512, 1024, 2048, 4096):
+        raise ValueError("Expected a long-row chunk of 128 to 4096 entries")
     degrees = offsets.diff()
     max_degree = degrees.max().item() if degrees.numel() else 0
     nnz = offsets[-1].item()
-    maximum_tile = _row_tile(max_degree, nnz)
-    left = begin = 0
-    bands, groups = [], []
-    for tile in (4, 8, 16, 32, 64, 128, 256, 512, 1024):
-        tile = min(tile, maximum_tile)
-        rows = torch.nonzero((degrees > left) & (degrees <= tile), as_tuple=True)[0].int()
-        if rows.numel():
-            bands.append((tile, begin, rows.numel()))
-            groups.append(rows)
-            begin += rows.numel()
-        if tile == maximum_tile:
-            break
-        left = tile
-    ids = torch.cat(groups) if groups else torch.empty(0, dtype=torch.int32)
-    return RowBuckets(degrees.numel(), nnz, max_degree, ids, tuple(bands))
+    _row_tile(max_degree, nnz)
+    device = offsets.device
+    # Band b holds degrees in (BAND_TILES[b - 1], BAND_TILES[b]]; index 9 is the long tail.
+    edges = torch.tensor(BAND_TILES, dtype=torch.int32, device=device)
+    band = torch.bucketize(degrees, edges)
+    band[degrees == 0] = len(BAND_TILES) + 1
+    order = torch.sort(band, stable=True)
+    counts = torch.bincount(band, minlength=len(BAND_TILES) + 2).tolist()
+    active = degrees.numel() - counts[-1]
+    ids = order.indices[:active].int()
+    bands, begin = [], 0
+    maximum_tile = triton.next_power_of_2(max(1, min(max_degree, LONG_ROW_DEGREE)))
+    for tile, count in zip(BAND_TILES, counts):
+        if count:
+            # The last occupied band keeps the tile of the largest banded degree.
+            bands.append((min(tile, maximum_tile), begin, count))
+            begin += count
+    long_count = counts[len(BAND_TILES)]
+    chunks = (degrees[ids[begin:].long()] + (long_chunk - 1)) // long_chunk
+    first = torch.cat((chunks.new_zeros(1), chunks.cumsum(0, dtype=torch.int32)))
+    owners = torch.arange(long_count, dtype=torch.int32, device=device).repeat_interleave(chunks)
+    return RowBuckets(degrees.numel(), nnz, max_degree, ids, tuple(bands),
+                      long_count, long_chunk if long_count else 0, torch.cat((first, owners)))
 
 
 class AttentionEdgeSlots(NamedTuple):
@@ -421,14 +590,14 @@ def make_attention_edge_slots(offsets, plan, edge_tile, cutoff):
         raise ValueError("Expected matching CPU CSR offsets, row plan and edge parameters")
     cutoff = max(edge_tile, cutoff)
     selected = tuple(band for band in plan.bands if band[0] > cutoff)
-    first = selected[0][1] if selected else plan.row_ids.numel()
-    rows = plan.row_ids[first:]
+    first = selected[0][1] if selected else plan.banded_count
+    rows = plan.row_ids[first:plan.banded_count]
     degrees = offsets.diff()[rows]
     counts = (degrees + edge_tile - 1) // edge_tile
     row_slots = torch.cat((torch.zeros(1, dtype=torch.int32), counts.cumsum(0, dtype=torch.int32)))
     band_slots = tuple((row_slots[begin + count - first] - row_slots[begin - first]).item()
                        for _, begin, count in selected)
-    slot_rows = torch.arange(first, plan.row_ids.numel(), dtype=torch.int32).repeat_interleave(counts)
+    slot_rows = torch.arange(first, plan.banded_count, dtype=torch.int32).repeat_interleave(counts)
     return AttentionEdgeSlots(edge_tile, cutoff, band_slots, slot_rows, row_slots)
 
 
@@ -437,6 +606,39 @@ def _validate_row_buckets(a, offsets, cols, plan):
             or plan.row_ids.ndim != 1 or plan.row_ids.device != a.device
             or plan.row_ids.dtype != torch.int32 or not plan.row_ids.is_contiguous()):
         raise ValueError("Expected a matching CUDA row bucket plan")
+    slots = plan.long_slots
+    if plan.long_count and (
+        slots is None or slots.ndim != 1 or slots.device != a.device or slots.dtype != torch.int32
+        or not slots.is_contiguous() or slots.numel() <= plan.long_count
+        or not 0 < plan.long_count <= plan.row_ids.numel() or plan.long_chunk < 1
+    ):
+        raise ValueError("Expected matching CUDA chunk slots for the long rows of the plan")
+
+
+def _launch_long_rows(a, b, values, offsets, cols, out, plan, *, edge_tile=None, feature_tile=None,
+                      num_warps=4, merge_warps=4):
+    """Write the rows above 1,024 entries: one CTA per chunk, then one merge CTA per row."""
+    if not plan.long_count:
+        return
+    width = values.shape[1]
+    value_tile = triton.next_power_of_2(width)
+    edges = edge_tile or 32
+    features = min(feature_tile or 16, triton.next_power_of_2(a.shape[1]))
+    slot_count = plan.long_slots.numel() - plan.long_count - 1
+    # Vectors start on 16-float boundaries; the two statistics per slot follow them.
+    stride = triton.cdiv(width, 16) * 16
+    work = out.new_empty(slot_count * (stride + 2), dtype=torch.float32)
+    stats = work[slot_count * stride:]
+    banded = plan.banded_count
+    _long_attention_partials[(slot_count,)](
+        a, b, values, offsets, cols, work, stats, plan.row_ids, plan.long_slots, banded, plan.long_count,
+        plan.long_chunk, edges, a.shape[1], features, width, value_tile, a.shape[1]**-0.5, stride,
+        a.stride(0), b.stride(0), values.stride(0), num_warps=num_warps,
+    )
+    _merge_long_attention[(plan.long_count,)](
+        work, stats, plan.row_ids, plan.long_slots, out, banded,
+        max(1, min(16, 16384 // value_tile)), width, value_tile, stride, num_warps=merge_warps,
+    )
 
 
 def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, single_launch=False):
@@ -450,7 +652,7 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
         raise ValueError("Choose one_tile or single_launch")
     _validate(a, b, offsets, cols, low_precision=True, allow_pitched=True)
     _validate_row_buckets(a, offsets, cols, plan)
-    tile = _row_tile(plan.max_degree, plan.nnz)
+    tile = plan.band_tile
     features = triton.next_power_of_2(a.shape[1])
     if tile * features > 32768:
         return sampled_csr_softmax(a, b, offsets, cols, plan.max_degree)
@@ -462,18 +664,25 @@ def sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, *, one_tile=False, s
         if single_launch and len(plan.bands) > 1:
             tiles = tuple(size for size, _, _ in plan.bands)
             ends = tuple(begin + count for _, begin, count in plan.bands)
-            _dispatch_bands[(plan.row_ids.numel(),)](
+            _dispatch_bands[(plan.banded_count,)](
                 a, b, offsets, cols, result, plan.row_ids, ends, tiles, a.shape[1], features, scale,
                 A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=4,
             )
         else:
-            bands = ((tile, 0, plan.row_ids.numel()),) if one_tile else plan.bands
+            bands = ((tile, 0, plan.banded_count),) if one_tile else plan.bands
             for bucket_tile, begin, count in bands:
                 _row_probabilities[(count,)](
                     a, b, None, offsets, cols, result, bucket_tile, a.shape[1], features,
                     scale, True, row_ids=plan.row_ids, row_begin=begin,
                     A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=4,
                 )
+        if plan.long_count:
+            # Long rows stream through the largest tile that keeps E * F within one CTA.
+            _row_probabilities[(plan.long_count,)](
+                a, b, None, offsets, cols, result, min(LONG_ROW_DEGREE, 32768 // features), a.shape[1], features,
+                scale, True, row_ids=plan.row_ids, row_begin=plan.banded_count,
+                A_PITCH=a.stride(0), B_PITCH=b.stride(0), num_warps=4, STREAM=True,
+            )
     return result
 
 
@@ -544,6 +753,10 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     V may be FP32 or BF16. Weighted sums accumulate in FP32 and store in
     output_dtype, which can be FP32 or BF16. A supplied out must be contiguous
     and must not share storage with the inputs or plan.
+    Rows above 1,024 entries are not banded. Each is cut into the chunks of
+    the plan, every chunk is reduced by its own CTA with an online softmax,
+    and one CTA per row merges the chunk results. These two launches follow
+    the launch for the banded rows and leave its schedule unchanged.
     This is a forward-only operator.
     """
     _validate(a, b, offsets, cols, low_precision=True, allow_pitched=True)
@@ -611,7 +824,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
     value_tile = full_value_tile
     if block_v is not None and triton.cdiv(width, block_v) <= 8:
         value_tile = min(block_v, value_tile)
-    degree_tile = _row_tile(plan.max_degree, plan.nnz)
+    degree_tile = plan.band_tile
     online_tile = online_edges if online_edges is not None and degree_tile > online_edges else 0
     short_feature_tile = (min(short_qk_tile, triton.next_power_of_2(a.shape[1]))
                           if online_tile and short_qk_tile is not None else feature_tile)
@@ -628,7 +841,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         raise ValueError("Edge slot bands must match the row plan")
     tile_elements = (online_tile * max(feature_tile, full_value_tile) if online_tile
                      else degree_tile * max(feature_tile, value_tile))
-    if tile_elements > 32768:
+    if tile_elements > 32768 or (plan.long_count and full_value_tile > 1024):
         probabilities = sampled_csr_softmax_bucketed(a, b, offsets, cols, plan, single_launch=True)
         return csr_spmm(offsets, cols, probabilities, values, output_dtype=output_dtype, out=out)
     separate_fill = empty_rows is None and active_count != a.shape[0]
@@ -651,7 +864,7 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
         )
         if edge_slots is not None and parts and (
             edge_slots.slot_rows.numel() != grid - first_slot
-            or edge_slots.row_slots.numel() != active_count - first_row + 1
+            or edge_slots.row_slots.numel() != plan.banded_count - first_row + 1
         ):
             raise ValueError("Edge slot counts must match the split bands")
         work_stride = triton.cdiv(width, 16) * 16 if aligned_workspace else 0
@@ -671,11 +884,12 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                 SHORT_F=short_feature_tile if short_feature_tile != feature_tile else None, num_warps=num_warps,
             )
             if parts:
-                _merge_attention_partials[(active_count - first_row,)](
+                _merge_attention_partials[(plan.banded_count - first_row,)](
                     work, plan.row_ids, out, merge_rows, merge_grid,
                     first_row, first_slot, parts, width, full_value_tile, work_stride, stats_offset,
                     edge_slots.row_slots if edge_slots is not None else None, num_warps=merge_warps,
                 )
+            _launch_long_rows(a, b, values, offsets, cols, out, plan)
         return out
     groups = ((plan.bands, num_warps),)
     if split_degree is not None:
@@ -696,4 +910,5 @@ def sampled_csr_attention(a, b, values, offsets, cols, plan, *, empty_rows=None,
                     empty_rows if fill else None, active, empty_count if fill else 0,
                     row_begin, A_PITCH=a.stride(0), B_PITCH=b.stride(0), V_PITCH=values.stride(0), num_warps=warps,
                 )
+        _launch_long_rows(a, b, values, offsets, cols, out, plan)
     return out
