@@ -12,6 +12,8 @@
 
 [Multiple output features per CTA](feature-tiles/README.md)
 
+[Pitched dense inputs at width three](input-pitch/README.md)
+
 `edge_grid_csr_spmm` is an opt-in path for fixed CSR offsets and one to four output features. Each nonzero stores a single byte giving its row's ordinal within that CTA's edge chunk. The plan maps local ordinals to global rows and records which rows cross chunk boundaries. The kernel stores complete rows directly, assigns crossing rows to dedicated CTAs and fills empty rows in that same launch. Each output address has one writer. The benchmark also measures a compact atomic variant to separate row-index compression from the change in accumulation.
 
 ```python
@@ -24,7 +26,7 @@ plan = make_edge_grid_spmm_rows(cpu_offsets, block=128).to(dense.device)
 out = edge_grid_csr_spmm(offsets, columns, values, dense, plan)
 ```
 
-Prepare the plan from the same offsets as the CUDA CSR input. Rebuild it when offsets change. With fixed buffers, columns, values and dense features can change between CUDA Graph replays. The inputs are contiguous. Values and dense features accept FP16, BF16 or FP32, and output is FP32. The caller can supply a non-aliasing output buffer.
+Prepare the plan from the same offsets as the CUDA CSR input. Rebuild it when offsets change. With fixed buffers, columns, values and dense features can change between CUDA Graph replays. CSR indices and values are contiguous. Dense features are consecutive within each row, and rows may have padding. Values and dense features accept FP16, BF16 or FP32, and output is FP32. The caller can supply a contiguous non-aliasing output buffer.
 
 ### RTX 3080 results
 

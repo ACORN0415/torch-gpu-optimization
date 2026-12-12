@@ -1,0 +1,5 @@
+mode,kernel,grid_x,grid_y,threads,registers,shared_bytes,launches,median_us
+contiguous,_compact_spmm,6981,1,128,40,1024,128,33.667
+pitch4,_compact_spmm,6981,1,128,42,2048,128,27.97
+copy4,elementwise_kernel,781,1,128,16,0,128,3.809
+copy4,_compact_spmm,6981,1,128,42,2048,128,28.552

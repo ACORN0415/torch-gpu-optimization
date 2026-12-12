@@ -8,6 +8,7 @@ import triton
 import triton.language as tl
 
 from torch_gpu_optimization.linear.linear_splitk import _storage_alias
+from torch_gpu_optimization.sparse.sddmm.sparse_sddmm import _has_pitched_rows
 from torch_gpu_optimization.sparse.spmm.sparse_spmm import _CSR_COLUMN_DTYPES
 
 
@@ -112,7 +113,7 @@ def _join_segments(left_row, left_sum, right_row, right_sum):
 @triton.jit
 def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense, out,
                    tile, feature, lane, nnz, WIDTH: tl.constexpr, BLOCK: tl.constexpr, ORDERED: tl.constexpr,
-                   HAS_LIMITS: tl.constexpr, FEATURE_TILE: tl.constexpr):
+                   HAS_LIMITS: tl.constexpr, FEATURE_TILE: tl.constexpr, DENSE_PITCH: tl.constexpr):
     begin = tile.to(tl.int64) * BLOCK
     edge = begin + lane
     valid = edge < nnz
@@ -125,10 +126,10 @@ def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense
     column = tl.load(columns + edge, valid, 0).to(tl.int64)
     sparse = tl.load(values + edge, valid, 0).to(tl.float32)
     if FEATURE_TILE == 1:
-        feature_value = tl.load(dense + column * WIDTH + feature, valid, 0).to(tl.float32)
+        feature_value = tl.load(dense + column * DENSE_PITCH + feature, valid, 0).to(tl.float32)
         _, partial = tl.associative_scan((run, sparse * feature_value), 0, _join_segments)
     else:
-        feature_value = tl.load(dense + column[:, None] * WIDTH + feature[None, :],
+        feature_value = tl.load(dense + column[:, None] * DENSE_PITCH + feature[None, :],
                                 valid[:, None] & (feature[None, :] < WIDTH), 0).to(tl.float32)
         tag = tl.broadcast_to(run[:, None], (BLOCK, FEATURE_TILE))
         _, partial = tl.associative_scan((tag, sparse[:, None] * feature_value), 0, _join_segments)
@@ -152,7 +153,8 @@ def _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense
 
 @triton.jit
 def _complete_split_row(offsets, columns, values, dense, out, split_rows, index, feature, lane,
-                        WIDTH: tl.constexpr, BLOCK: tl.constexpr, FEATURE_TILE: tl.constexpr):
+                        WIDTH: tl.constexpr, BLOCK: tl.constexpr, FEATURE_TILE: tl.constexpr,
+                        DENSE_PITCH: tl.constexpr):
     row = tl.load(split_rows + index).to(tl.int64)
     start = tl.load(offsets + row).to(tl.int64)
     stop = tl.load(offsets + row + 1).to(tl.int64)
@@ -166,10 +168,10 @@ def _complete_split_row(offsets, columns, values, dense, out, split_rows, index,
         column = tl.load(columns + edge, valid, 0).to(tl.int64)
         sparse = tl.load(values + edge, valid, 0).to(tl.float32)
         if FEATURE_TILE == 1:
-            feature_value = tl.load(dense + column * WIDTH + feature, valid, 0).to(tl.float32)
+            feature_value = tl.load(dense + column * DENSE_PITCH + feature, valid, 0).to(tl.float32)
             accumulator += sparse * feature_value
         else:
-            feature_value = tl.load(dense + column[:, None] * WIDTH + feature[None, :],
+            feature_value = tl.load(dense + column[:, None] * DENSE_PITCH + feature[None, :],
                                     valid[:, None] & (feature[None, :] < WIDTH), 0).to(tl.float32)
             accumulator += sparse[:, None] * feature_value
     if FEATURE_TILE == 1:
@@ -182,7 +184,8 @@ def _complete_split_row(offsets, columns, values, dense, out, split_rows, index,
 def _compact_spmm(ordinals, rows, chunk_starts, split_rows, empty_rows, offsets, columns, values,
                   dense, out, nnz, edge_tiles, split_count, empty_count,
                   WIDTH: tl.constexpr, BLOCK: tl.constexpr, ORDERED: tl.constexpr,
-                  EMPTY_BITMAP: tl.constexpr, HAS_LIMITS: tl.constexpr, FEATURE_TILE: tl.constexpr):
+                  EMPTY_BITMAP: tl.constexpr, HAS_LIMITS: tl.constexpr, FEATURE_TILE: tl.constexpr,
+                  DENSE_PITCH: tl.constexpr):
     tile = tl.program_id(0)
     if FEATURE_TILE == 1:
         feature = tl.program_id(1)
@@ -192,10 +195,10 @@ def _compact_spmm(ordinals, rows, chunk_starts, split_rows, empty_rows, offsets,
     if ORDERED:
         if tile < edge_tiles:
             _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense, out,
-                           tile, feature, lane, nnz, WIDTH, BLOCK, True, HAS_LIMITS, FEATURE_TILE)
+                           tile, feature, lane, nnz, WIDTH, BLOCK, True, HAS_LIMITS, FEATURE_TILE, DENSE_PITCH)
         elif tile < edge_tiles + split_count:
             _complete_split_row(offsets, columns, values, dense, out, split_rows, tile - edge_tiles,
-                                feature, lane, WIDTH, BLOCK, FEATURE_TILE)
+                                feature, lane, WIDTH, BLOCK, FEATURE_TILE, DENSE_PITCH)
         else:
             empty_tile = (tile - edge_tiles - split_count).to(tl.int64)
             if EMPTY_BITMAP:
@@ -215,7 +218,7 @@ def _compact_spmm(ordinals, rows, chunk_starts, split_rows, empty_rows, offsets,
                          valid[:, None] & (feature[None, :] < WIDTH))
     else:
         _compact_chunk(ordinals, rows, chunk_starts, offsets, columns, values, dense, out,
-                       tile, feature, lane, nnz, WIDTH, BLOCK, False, HAS_LIMITS, FEATURE_TILE)
+                       tile, feature, lane, nnz, WIDTH, BLOCK, False, HAS_LIMITS, FEATURE_TILE, DENSE_PITCH)
 
 
 def _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, *, ordered, feature_tile=1):
@@ -234,19 +237,21 @@ def _launch_edge_grid_spmm(plan, offsets, columns, values, dense, out, *, ordere
         with torch.cuda.device(dense.device):
             _compact_spmm[(tiles, triton.cdiv(width, feature_tile))](
                 *plan[:5], offsets, columns, values, dense, out, columns.numel(), edge_tiles, split_count, empty_count,
-                width, block, ordered, ordered and bitmap, plan.chunk_starts.ndim == 2, feature_tile, num_warps=4,
+                width, block, ordered, ordered and bitmap, plan.chunk_starts.ndim == 2, feature_tile,
+                dense.stride(0), num_warps=4,
             )
     return out
 
 
 def edge_grid_csr_spmm(offsets, columns, values, dense, plan, *, out=None, feature_tile=1):
-    """Multiply a fixed CSR mask by one to four contiguous dense features.
+    """Multiply a fixed CSR mask by one to four consecutive dense features.
 
     Use a plan built from the same offsets and moved to the input device.
     The offsets must stay fixed. Values, columns and dense features can change
     in their existing buffers between CUDA Graph replays. Each row is written
     exactly once with deterministic FP32 accumulation.
     Use feature_tile=2 or 4 to process multiple features in each CTA.
+    Dense rows may have padding between them.
     """
     floating = (torch.float16, torch.bfloat16, torch.float32)
     inputs = offsets, columns, values, dense
@@ -254,9 +259,10 @@ def edge_grid_csr_spmm(offsets, columns, values, dense, plan, *, out=None, featu
             or columns.ndim != 1 or columns.dtype not in _CSR_COLUMN_DTYPES
             or values.shape != columns.shape or values.dtype not in floating
             or dense.ndim != 2 or not 1 <= dense.shape[1] <= 4 or dense.dtype not in floating
-            or not dense.is_cuda or any(t.device != dense.device or not t.is_contiguous()
-                                       or t.is_neg() or t.requires_grad for t in inputs)):
-        raise ValueError("Expected contiguous CUDA CSR tensors and one to four dense features")
+            or not dense.is_cuda or not _has_pitched_rows(dense) or dense.requires_grad
+            or any(t.device != dense.device or not t.is_contiguous() or t.is_neg() or t.requires_grad
+                   for t in inputs[:3])):
+        raise ValueError("Expected contiguous CUDA CSR tensors and one to four row-major dense features")
     rows, width = offsets.numel() - 1, dense.shape[1]
     if type(feature_tile) is not int or feature_tile not in (1, 2, 4):
         raise ValueError("Expected a feature tile of 1, 2 or 4")

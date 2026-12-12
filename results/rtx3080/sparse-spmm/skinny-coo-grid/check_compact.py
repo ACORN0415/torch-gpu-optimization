@@ -17,7 +17,9 @@ def check_mutating_graph_inputs():
     gpu_offsets = offsets.cuda()
     columns = torch.tensor([0, 2, 1], device="cuda", dtype=torch.int32)
     values = torch.tensor([1.0, 5.0, 7.0], device="cuda")
-    dense = torch.arange(12, device="cuda", dtype=torch.float32).reshape(4, 3)
+    storage = torch.full((4, 8), float("nan"), device="cuda")
+    dense = storage[:, 1:4]
+    dense.copy_(torch.arange(12, device="cuda", dtype=torch.float32).reshape(4, 3))
     graph, output = capture(lambda: edge_grid_csr_spmm(gpu_offsets, columns, values, dense, plan, feature_tile=4))
     columns.add_(1)
     values.neg_()
@@ -28,6 +30,13 @@ def check_mutating_graph_inputs():
     expected[0] = products[:2].sum(0)
     expected[1] = products[2]
     torch.testing.assert_close(output, expected, atol=0, rtol=0)
+    overlapping = storage.as_strided((4, 3), (2, 1))
+    try:
+        edge_grid_csr_spmm(gpu_offsets, columns, values, overlapping, plan)
+    except ValueError as exc:
+        assert "row-major dense features" in str(exc)
+    else:
+        raise AssertionError("Overlapping dense rows must be rejected")
 
 
 @torch.inference_mode()
@@ -75,7 +84,7 @@ def main():
         tests += 1
     print(f"{tests} compact and ordered layouts passed FP64 and deterministic repeat checks")
     check_mutating_graph_inputs()
-    print("Captured allocation and replay with changed columns, weights and dense inputs passed")
+    print("Shifted pitched input, changed-input Graph replay and overlapping-row rejection passed")
 
 
 if __name__ == "__main__":
